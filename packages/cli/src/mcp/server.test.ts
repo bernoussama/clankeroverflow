@@ -163,9 +163,13 @@ describe("CLI MCP server", () => {
     const toolNames = result.tools.map((t) => t.name).sort();
     expect(toolNames).toEqual([
       "clanker_status",
+      "dismiss_solution",
       "downvote_solution",
+      "get_solution",
       "learn_solution",
       "log_solution",
+      "record_solution_use",
+      "report_solution_conflict",
       "search_solutions",
       "upvote_solution",
     ]);
@@ -213,11 +217,7 @@ describe("CLI MCP server", () => {
     expect(searchTool?.inputSchema.properties?.source.default).toBe("configured");
   });
 
-  test("log_solution logs through the hosted API", async () => {
-    fetchMock.mockImplementationOnce(
-      async () => new Response(JSON.stringify({ result: { data: { id: "abc-123" } } })),
-    );
-
+  test("log_solution stores a local legacy entry without using the hosted API", async () => {
     const result = await client.callTool({
       name: "log_solution",
       arguments: {
@@ -227,21 +227,18 @@ describe("CLI MCP server", () => {
       },
     });
 
-    expect(fetchMock).toHaveBeenCalled();
-    const fetchCallUrl = fetchMock.mock.calls[0]![0]!.toString();
-    expect(fetchCallUrl).toMatch(/^https:\/\/api\.clankeroverflow\.com\/trpc/);
-    expect(fetchCallUrl).toContain("solutions.log");
+    expect(fetchMock).not.toHaveBeenCalled();
 
     const text = (result.content as Array<{ type: string; text: string }>)[0]!.text;
-    expect(text).toContain("Success! Solution logged:");
-    expect(text).toContain("abc-123");
+    expect(text).toContain("Compatibility solution stored locally as legacy_unverified:");
+    expect(text).toContain("excluded from default search");
   });
 
   test("learn_solution logs verified Q/A entries to private local storage by default", async () => {
     const dir = mkdtempSync(join(tmpdir(), "clanker-mcp-learn-local-"));
     const config = resolveConfig(
       {
-        CLANKER_MODE: "remote",
+        CLANKER_MODE: "local",
         CLANKER_LOCAL_DB: join(dir, "solutions.sqlite"),
         CLANKER_LOCAL_SEMANTIC: "0",
       },
@@ -546,7 +543,7 @@ describe("CLI MCP server", () => {
         arguments: { problem: "private problem", solution: "private solution" },
       });
       expect((logged.content as Array<{ text: string }>)[0]?.text).toContain(
-        "Solution logged locally",
+        "Compatibility solution stored locally as legacy_unverified",
       );
       expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally {

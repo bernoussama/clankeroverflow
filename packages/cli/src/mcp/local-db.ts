@@ -1,9 +1,20 @@
-import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
 
 import Database from "better-sqlite3";
 
 export type LocalDb = Database.Database;
+
+function hasColumn(db: LocalDb, table: string, column: string) {
+  return (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some(
+    (entry) => entry.name === column,
+  );
+}
+
+function addColumn(db: LocalDb, table: string, column: string, definition: string) {
+  if (!hasColumn(db, table, column))
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
 
 function initializeKeywordSchema(db: LocalDb) {
   db.pragma("foreign_keys = ON");
@@ -21,12 +32,80 @@ function initializeKeywordSchema(db: LocalDb) {
       tags TEXT,
       score INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      root_cause TEXT NOT NULL DEFAULT '',
+      verification TEXT NOT NULL DEFAULT '',
+      fingerprints TEXT NOT NULL DEFAULT '[]',
+      framework TEXT NOT NULL DEFAULT '',
+      runtime TEXT NOT NULL DEFAULT '',
+      package_manager TEXT NOT NULL DEFAULT '',
+      package_context TEXT NOT NULL DEFAULT '',
+      dependency_context TEXT NOT NULL DEFAULT '',
+      scope TEXT NOT NULL DEFAULT 'workspace' CHECK (scope IN ('repository', 'workspace')),
+      repository_id TEXT NOT NULL DEFAULT '',
+      confidence TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('high', 'medium')),
+      status TEXT NOT NULL DEFAULT 'legacy' CHECK (status IN ('provisional', 'verified', 'needs_revalidation', 'disputed', 'superseded', 'reverted', 'legacy', 'legacy_unverified')),
+      visibility TEXT NOT NULL DEFAULT 'local_only' CHECK (visibility IN ('local_only', 'workspace')),
+      revision INTEGER NOT NULL DEFAULT 1,
+      episode_evidence_ids TEXT NOT NULL DEFAULT '[]'
     );
 
     CREATE TABLE IF NOT EXISTS solution_vote (
       solution_id TEXT PRIMARY KEY NOT NULL,
       vote TEXT NOT NULL CHECK (vote IN ('up', 'down')),
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (solution_id) REFERENCES solution(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS solution_revision (
+      id TEXT PRIMARY KEY,
+      solution_id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      evidence TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (solution_id) REFERENCES solution(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS pending_queue (
+      id TEXT PRIMARY KEY,
+      operation TEXT NOT NULL CHECK (operation IN ('learn', 'dismiss', 'record_use', 'report_conflict')),
+      solution_id TEXT,
+      payload TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'in_flight', 'synced', 'failed')),
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS solution_dismissal (
+      id TEXT PRIMARY KEY,
+      solution_id TEXT NOT NULL,
+      episode_id TEXT NOT NULL,
+      reason TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (solution_id) REFERENCES solution(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS solution_use (
+      id TEXT PRIMARY KEY,
+      solution_id TEXT NOT NULL,
+      episode_id TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('decisive', 'partial', 'ineffective')),
+      applied_summary TEXT NOT NULL,
+      verification_evidence TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (solution_id) REFERENCES solution(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS solution_conflict (
+      id TEXT PRIMARY KEY,
+      solution_id TEXT NOT NULL,
+      episode_id TEXT,
+      conflict_summary TEXT NOT NULL,
+      evidence TEXT NOT NULL,
       created_at TEXT NOT NULL,
       FOREIGN KEY (solution_id) REFERENCES solution(id) ON DELETE CASCADE
     );
@@ -38,6 +117,35 @@ function initializeKeywordSchema(db: LocalDb) {
       content='solution',
       content_rowid='rowid'
     );
+  `);
+
+  // Existing v2 databases have the flat solution shape. Additive migrations
+  // preserve those rows as explicit legacy entries outside default search.
+  addColumn(db, "solution", "root_cause", "TEXT NOT NULL DEFAULT ''");
+  addColumn(db, "solution", "verification", "TEXT NOT NULL DEFAULT ''");
+  addColumn(db, "solution", "fingerprints", "TEXT NOT NULL DEFAULT '[]'");
+  addColumn(db, "solution", "framework", "TEXT NOT NULL DEFAULT ''");
+  addColumn(db, "solution", "runtime", "TEXT NOT NULL DEFAULT ''");
+  addColumn(db, "solution", "package_manager", "TEXT NOT NULL DEFAULT ''");
+  addColumn(db, "solution", "package_context", "TEXT NOT NULL DEFAULT ''");
+  addColumn(db, "solution", "dependency_context", "TEXT NOT NULL DEFAULT ''");
+  addColumn(db, "solution", "scope", "TEXT NOT NULL DEFAULT 'workspace'");
+  addColumn(db, "solution", "repository_id", "TEXT NOT NULL DEFAULT ''");
+  addColumn(db, "solution", "confidence", "TEXT NOT NULL DEFAULT 'medium'");
+  addColumn(db, "solution", "status", "TEXT NOT NULL DEFAULT 'legacy'");
+  addColumn(db, "solution", "visibility", "TEXT NOT NULL DEFAULT 'local_only'");
+  addColumn(db, "solution", "revision", "INTEGER NOT NULL DEFAULT 1");
+  addColumn(db, "solution", "episode_evidence_ids", "TEXT NOT NULL DEFAULT '[]'");
+
+  // Repair malformed values from hand-edited/early development databases.
+  db.exec(`
+    UPDATE solution SET scope = 'workspace' WHERE scope NOT IN ('repository', 'workspace') OR scope IS NULL;
+    UPDATE solution SET confidence = 'medium' WHERE confidence NOT IN ('high', 'medium') OR confidence IS NULL;
+    UPDATE solution SET status = 'legacy' WHERE status NOT IN ('provisional', 'verified', 'needs_revalidation', 'disputed', 'superseded', 'reverted', 'legacy', 'legacy_unverified') OR status IS NULL;
+    UPDATE solution SET visibility = 'local_only' WHERE visibility NOT IN ('local_only', 'workspace') OR visibility IS NULL;
+    UPDATE solution SET revision = 1 WHERE revision IS NULL OR revision < 1;
+    UPDATE solution SET fingerprints = '[]' WHERE fingerprints IS NULL;
+    UPDATE solution SET episode_evidence_ids = '[]' WHERE episode_evidence_ids IS NULL;
   `);
 }
 
@@ -202,6 +310,12 @@ export function openLocalDb(dbPath: string): LocalDb {
 
   const db = new Database(dbPath);
   initializeKeywordSchema(db);
+  // The local DB may contain queued credentials or workspace context. Keep the
+  // database and sidecar WAL files private to the current user.
+  chmodSync(dbPath, 0o600);
+  for (const sidecar of [`${dbPath}-wal`, `${dbPath}-shm`]) {
+    if (existsSync(sidecar)) chmodSync(sidecar, 0o600);
+  }
 
   return db;
 }

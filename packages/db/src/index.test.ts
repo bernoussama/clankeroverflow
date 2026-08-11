@@ -1,7 +1,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL as NodeURL } from "node:url";
 import { Pool } from "pg";
 import * as schema from "./schema";
 
@@ -14,8 +14,8 @@ describe("Database Integration", () => {
   beforeAll(async () => {
     const connectionString =
       process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/clankeroverflow";
-    const baseUrl = new URL(connectionString);
-    const adminUrl = new URL(baseUrl);
+    const baseUrl = new NodeURL(connectionString);
+    const adminUrl = new NodeURL(baseUrl);
     adminUrl.pathname = "/postgres";
 
     testDatabaseName = `clankeroverflow_db_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -23,14 +23,14 @@ describe("Database Integration", () => {
     adminPool = new Pool({ connectionString: adminUrl.toString() });
     await adminPool.query(`CREATE DATABASE "${testDatabaseName}"`);
 
-    const testUrl = new URL(baseUrl);
+    const testUrl = new NodeURL(baseUrl);
     testUrl.pathname = `/${testDatabaseName}`;
 
     pool = new Pool({ connectionString: testUrl.toString() });
     db = drizzle(pool, { schema });
 
     // Run migrations
-    const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
+    const migrationsFolder = fileURLToPath(new NodeURL("./migrations", import.meta.url));
     await migrate(db, { migrationsFolder });
   });
 

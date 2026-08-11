@@ -74,6 +74,9 @@ export async function createContext({ context }: CreateContextOptions) {
   }
 
   const apiKey = (verifiedApiKey?.valid ? verifiedApiKey.key : null) as VerifiedApiKey | null;
+  const installationId = apiKey?.id ?? null;
+  const workspaceId =
+    (apiKey as (VerifiedApiKey & { workspaceId?: string }) | null)?.workspaceId ?? "default";
   addRequestLogFields(
     { requestLog },
     {
@@ -84,6 +87,8 @@ export async function createContext({ context }: CreateContextOptions) {
       has_session_cookie: hasAuthContext,
       has_api_key_header: Boolean(apiKeyHeader),
       api_key_valid: apiKeyHeader ? Boolean(apiKey) : undefined,
+      installation_id: installationId,
+      workspace_id: workspaceId,
     },
   );
 
@@ -93,6 +98,8 @@ export async function createContext({ context }: CreateContextOptions) {
     posthog,
     session,
     apiKey,
+    installationId,
+    workspaceId,
     requestIdentity: getRequestIdentity(context.req.raw.headers),
     requestLog,
   };
@@ -104,6 +111,9 @@ export type Context = {
   posthog?: PostHogClient;
   session: Awaited<ReturnType<Auth["api"]["getSession"]>>;
   apiKey: VerifiedApiKey | null;
+  /** Stable per-installation identity. API key IDs are never secret values. */
+  installationId?: string | null;
+  workspaceId?: string;
   requestIdentity?: string;
   requestLog?: RequestLogFields;
 };

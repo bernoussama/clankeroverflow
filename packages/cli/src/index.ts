@@ -20,19 +20,21 @@ import { createSolutionBackend } from "./mcp/create-backend.js";
 import { startMcpServer } from "./mcp/server.js";
 import { formatSearchResults } from "./mcp/format.js";
 import { FtsQuerySyntaxError, LocalBackend } from "./mcp/local-backend.js";
-import { exportLocalSolutions, gitRepoRoot, learnSolution, syncRepoSolutions } from "./learn.js";
+import {
+  exportLocalSolutions,
+  gitRepoRoot,
+  learnSolution,
+  syncPendingSolutions,
+  syncRepoSolutions,
+} from "./learn.js";
+import { safeErrorMessage, sanitizeText } from "./mcp/sanitize.js";
 import { hasSetupFailures, setupAgents, type Agent, type SkillSelection } from "./setup.js";
+import { runHookEvent, type HookAdapter, type HookEventName } from "./hooks/controller.js";
 import pc from "picocolors";
 
 type CreateProgramOptions = {
   startMcpServer?: () => Promise<void>;
 };
-
-/** Strip C0/C1 control characters except newline/tab/cr from untrusted text */
-function sanitizeForTerminal(text: string): string {
-  // eslint-disable-next-line no-control-regex
-  return text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\x80-\x9F]/g, "");
-}
 
 function formatLocalStatus(dbPath: string, status: Awaited<ReturnType<LocalBackend["status"]>>) {
   return [
@@ -120,6 +122,15 @@ function parseBackendSource(value: string): BackendSource {
   return value as BackendSource;
 }
 
+async function readHookStdin() {
+  if (process.stdin.isTTY) return "";
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 function resolveCliConfig(...args: Parameters<typeof resolveConfig>) {
   const config = resolveConfig(...args);
   for (const warning of config.migrationWarnings) console.error(pc.yellow(warning));
@@ -143,9 +154,21 @@ async function setConfigValue(key: string, value: string) {
     case "remote.webUrl":
       persisted.remote.webUrl = value;
       break;
+    case "remote.workspaceUrl":
+      persisted.remote.workspaceUrl = value;
+      break;
+    case "remote.workspaceId":
+      persisted.remote.workspaceId = value;
+      break;
+    case "remote.installationId":
+      persisted.remote.installationId = value;
+      break;
+    case "repositoryId":
+      persisted.repositoryId = value;
+      break;
     default:
       throw new Error(
-        "unknown setting; use mode, local.databasePath, remote.serverUrl, or remote.webUrl",
+        "unknown setting; use mode, local.databasePath, remote.serverUrl, remote.webUrl, remote.workspaceUrl, remote.workspaceId, remote.installationId, or repositoryId",
       );
   }
   return writePersistedConfig(persisted);
@@ -163,14 +186,20 @@ async function searchAndPrint(
   const searchResult = await searchWithAutoFallback(backend, input);
   const sanitized = searchResult.results.map((result) => ({
     id: result.id,
-    problem: sanitizeForTerminal(result.problem),
-    solution: sanitizeForTerminal(result.solution),
+    problem: sanitizeText(result.problem, "problem").value,
+    solution: sanitizeText(result.solution, "solution").value,
     score: result.score,
-    tags: result.tags ? sanitizeForTerminal(result.tags) : null,
+    tags: result.tags ? sanitizeText(result.tags, "tags").value : null,
+    status: result.status,
+    confidence: result.confidence,
+    scope: result.scope,
+    whyMatched: result.whyMatched
+      ? sanitizeText(result.whyMatched, "why_matched").value
+      : undefined,
   }));
   const sanitizedAttempts = searchResult.attempts.map((attempt) => ({
     ...attempt,
-    error: attempt.error ? sanitizeForTerminal(attempt.error) : undefined,
+    error: attempt.error ? sanitizeText(attempt.error, "search_error").value : undefined,
   }));
 
   const formatted = formatSearchResults(sanitized, sanitizedAttempts);
@@ -221,7 +250,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
             solutionText = await fs.readFile(filePath, "utf-8");
           } catch {
             console.error(
-              pc.red(pc.bold("✖ Error: ")) + pc.red(`Could not read file at ${filePath}`),
+              pc.red(pc.bold("✖ Error: ")) + pc.red("Could not read the requested solution file."),
             );
             process.exit(1);
           }
@@ -235,27 +264,24 @@ export function createProgram(options: CreateProgramOptions = {}) {
         }
 
         const config = resolveCliConfig();
-        const backend = createSolutionBackend(config);
-        const result = await backend.log({
-          problem: options.problem,
-          solution: solutionText,
-          tags: options.tags,
-        });
-
-        if (config.mode === "local") {
-          console.log(
-            pc.green(pc.bold("✔ Success!")) + ` Solution logged locally: ${pc.cyan(result.id)}`,
-          );
-          if (result.warning) console.log(pc.yellow(result.warning));
-        } else {
+        const backend = new LocalBackend(config.localDbPath);
+        try {
+          const result = await backend.log({
+            problem: options.problem,
+            solution: solutionText,
+            tags: options.tags,
+          });
           console.log(
             pc.green(pc.bold("✔ Success!")) +
-              ` Solution logged: ${pc.cyan(pc.underline(`${config.webUrl}/solution/${result.id}`))}`,
+              ` Compatibility solution stored locally as legacy_unverified: ${pc.cyan(result.id)}`,
           );
+          if (result.warning) console.log(pc.yellow(result.warning));
+        } finally {
+          backend.close();
         }
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error logging solution:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -274,7 +300,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
     .option("--runtime <text>", "Runtime/deployment context")
     .option("--repo-note <text>", "Optional repo-specific note after sanitization")
     .option("--repo <path>", "Repository root for the Markdown mirror")
-    .option("--source <source>", "local, remote, or configured", "local")
+    .option("--source <source>", "local, remote, or configured", "configured")
     .option("--no-markdown", "Do not write .clankeroverflow/solutions Markdown mirror")
     .option("--no-dedupe", "Skip the pre-log duplicate search")
     .option("--no-upvote-existing", "Do not upvote a matching existing solution")
@@ -309,6 +335,11 @@ export function createProgram(options: CreateProgramOptions = {}) {
             pc.yellow(pc.bold("↻ Existing solution matched")) +
               ` ${pc.cyan(result.id)} (${result.source}); no duplicate logged.`,
           );
+        } else if (result.status === "queued") {
+          console.log(
+            pc.yellow(pc.bold("⏳ Captured locally")) +
+              ` and queued for remote publication: ${pc.cyan(result.id)}`,
+          );
         } else {
           console.log(
             pc.green(pc.bold("✔ Learned")) +
@@ -323,7 +354,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         }
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error learning solution:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -356,7 +387,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         );
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error syncing learned solutions:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -379,7 +410,26 @@ export function createProgram(options: CreateProgramOptions = {}) {
         );
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error exporting learned solutions:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
+  program
+    .command("sync")
+    .description("Retry pending local solution publications and evidence operations")
+    .action(async () => {
+      try {
+        const config = resolveCliConfig();
+        const result = await syncPendingSolutions({ config });
+        console.log(
+          pc.green(pc.bold("✔ Synced")) +
+            ` ${result.synced}/${result.attempted} pending operation(s); ${result.remaining} remaining.`,
+        );
+        for (const warning of result.warnings) console.log(pc.yellow(warning));
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error syncing pending operations:")));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -416,7 +466,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         } else {
           console.error(pc.red(pc.bold("✖ Error searching solutions:")));
         }
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -437,7 +487,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.log(pc.green(pc.bold("▲ Upvoted")) + ` solution ${pc.cyan(id)}`);
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error upvoting solution:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -458,7 +508,143 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.log(pc.red(pc.bold("▼ Downvoted")) + ` solution ${pc.cyan(id)}`);
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error downvoting solution:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
+  program
+    .command("get-solution")
+    .description("Get the full structured solution for a search result ID")
+    .argument("<id>", "The solution ID")
+    .option("--source <source>", "configured, local, or remote", "configured")
+    .action(async (id, options) => {
+      try {
+        const config = resolveCliConfig();
+        const backend = createSolutionBackend(
+          config,
+          modeForSource(config, parseBackendSource(options.source)),
+        );
+        try {
+          console.log(JSON.stringify(await backend.getSolution(id), null, 2));
+        } finally {
+          await backend.close();
+        }
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error getting solution:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
+  program
+    .command("dismiss")
+    .description("Close out a solution for a local episode")
+    .requiredOption("--solution-id <id>", "The solution ID")
+    .requiredOption("--episode-id <id>", "The episode ID")
+    .option("--reason <text>", "Optional sanitized reason")
+    .option("--source <source>", "configured, local, or remote", "configured")
+    .action(async (options) => {
+      try {
+        const config = resolveCliConfig();
+        const backend = createSolutionBackend(
+          config,
+          modeForSource(config, parseBackendSource(options.source)),
+        );
+        try {
+          await backend.dismissSolution({
+            solutionId: options.solutionId,
+            episodeId: options.episodeId,
+            reason: options.reason,
+          });
+        } finally {
+          await backend.close();
+        }
+        console.log(pc.green(pc.bold("✔ Dismissed")) + ` solution ${pc.cyan(options.solutionId)}`);
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error dismissing solution:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
+  program
+    .command("record-use")
+    .description("Record explicit applied-use evidence for a solution")
+    .requiredOption("--solution-id <id>", "The solution ID")
+    .requiredOption("--episode-id <id>", "The episode ID")
+    .requiredOption("--outcome <outcome>", "decisive, partial, or ineffective")
+    .requiredOption("--applied-summary <text>", "What was applied")
+    .requiredOption("--verification-evidence <text>", "Verification evidence")
+    .option("--verification-level <level>", "high or medium", "medium")
+    .option("--source <source>", "configured, local, or remote", "configured")
+    .action(async (options) => {
+      try {
+        if (!["decisive", "partial", "ineffective"].includes(options.outcome)) {
+          throw new Error("--outcome must be decisive, partial, or ineffective");
+        }
+        if (!["high", "medium"].includes(options.verificationLevel)) {
+          throw new Error("--verification-level must be high or medium");
+        }
+        const config = resolveCliConfig();
+        const backend = createSolutionBackend(
+          config,
+          modeForSource(config, parseBackendSource(options.source)),
+        );
+        try {
+          await backend.recordSolutionUse({
+            solutionId: options.solutionId,
+            episodeId: options.episodeId,
+            outcome: options.outcome,
+            appliedSummary: options.appliedSummary,
+            verificationEvidence: options.verificationEvidence,
+            verificationLevel: options.verificationLevel,
+          });
+        } finally {
+          await backend.close();
+        }
+        console.log(
+          pc.green(pc.bold("✔ Recorded")) +
+            ` ${options.outcome} use of solution ${pc.cyan(options.solutionId)}`,
+        );
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error recording solution use:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
+  program
+    .command("report-conflict")
+    .description("Report a conflict between a solution and the current environment")
+    .requiredOption("--solution-id <id>", "The solution ID")
+    .option("--episode-id <id>", "The episode ID")
+    .requiredOption("--conflict-summary <text>", "Conflict summary")
+    .requiredOption("--evidence <text>", "Conflict evidence")
+    .option("--source <source>", "configured, local, or remote", "configured")
+    .action(async (options) => {
+      try {
+        const config = resolveCliConfig();
+        const backend = createSolutionBackend(
+          config,
+          modeForSource(config, parseBackendSource(options.source)),
+        );
+        try {
+          await backend.reportSolutionConflict({
+            solutionId: options.solutionId,
+            episodeId: options.episodeId,
+            conflictSummary: options.conflictSummary,
+            evidence: options.evidence,
+          });
+        } finally {
+          await backend.close();
+        }
+        console.log(
+          pc.green(pc.bold("✔ Reported")) + ` conflict for solution ${pc.cyan(options.solutionId)}`,
+        );
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error reporting solution conflict:")));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -488,7 +674,14 @@ export function createProgram(options: CreateProgramOptions = {}) {
           local: {
             databasePath: config.localDbPath,
           },
-          remote: { serverUrl: config.serverUrl, webUrl: config.webUrl },
+          remote: {
+            serverUrl: config.serverUrl,
+            webUrl: config.webUrl,
+            workspaceUrl: config.workspaceUrl,
+            workspaceId: config.workspaceId,
+            installationId: config.installationId,
+          },
+          repositoryId: config.repositoryId,
           migrationWarnings: config.migrationWarnings,
         };
         if (options.json) console.log(JSON.stringify(output, null, 2));
@@ -500,10 +693,14 @@ export function createProgram(options: CreateProgramOptions = {}) {
           console.log(`Local database: ${output.local.databasePath}`);
           console.log(`Remote API: ${output.remote.serverUrl}`);
           console.log(`Remote web: ${output.remote.webUrl}`);
+          console.log(`Workspace URL: ${output.remote.workspaceUrl}`);
+          console.log(`Workspace ID: ${output.remote.workspaceId || "(default)"}`);
+          console.log(`Installation ID: ${output.remote.installationId || "(default)"}`);
+          console.log(`Repository ID: ${output.repositoryId || "(workspace default)"}`);
         }
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error reading configuration:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -524,7 +721,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.log(pc.green(pc.bold("✔ Configuration updated")) + ` - ${pc.cyan(configPath)}`);
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error updating configuration:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -554,7 +751,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.log(formatLocalStatus(config.localDbPath, status));
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error reading local status:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -591,7 +788,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.log(formatDoctor(checks));
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error running local doctor:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -630,7 +827,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         } else {
           console.error(pc.red(pc.bold("✖ Error searching local solutions:")));
         }
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -694,7 +891,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
       } catch (error: any) {
         console.error("");
         console.error(pc.red(pc.bold("✖ Error installing ClankerOverflow:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -768,8 +965,69 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.log(JSON.stringify(config, null, 2));
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
+      }
+    });
+
+  program
+    .command("hook-event")
+    .description("Process one normalized agent hook event through the local sidecar.")
+    .requiredOption("--adapter <adapter>", "Hook adapter: codex, claude, pi, or cursor")
+    .requiredOption(
+      "--event <event>",
+      "Hook event: UserPromptSubmit, PreToolUse, PostToolUse, Stop, or SessionEnd",
+    )
+    .action(async (options) => {
+      let payload = "";
+      try {
+        payload = await readHookStdin();
+      } catch {
+        // Some harnesses invoke an observe-only hook with an empty stdin.
+      }
+
+      let backend: ReturnType<typeof createSolutionBackend> | undefined;
+      try {
+        backend = createSolutionBackend(resolveConfig());
+      } catch {
+        // A malformed or absent config must not trap the agent session. The
+        // controller still records the episode and reports fail-open status.
+      }
+
+      try {
+        const search = backend
+          ? async (query: string, searchOptions: { limit: number; signal: AbortSignal }) => {
+              if (searchOptions.signal.aborted) throw new Error("search aborted");
+              const result = await searchWithAutoFallback(backend!, {
+                query,
+                limit: Math.min(3, searchOptions.limit),
+                mode: "auto",
+              });
+              if (searchOptions.signal.aborted) throw new Error("search aborted");
+              return result.results.slice(0, 3).map((item) => ({
+                id: item.id,
+                problem: item.problem,
+                title: item.problem,
+                tags: item.tags,
+                score: item.score,
+              }));
+            }
+          : undefined;
+        const result = await runHookEvent({
+          adapter: options.adapter as HookAdapter,
+          event: options.event as HookEventName,
+          payload,
+          search,
+        });
+        if (result.output) process.stdout.write(`${result.output}\n`);
+      } catch {
+        // Hooks are advisory. Never turn sidecar errors into a trapped session.
+      } finally {
+        try {
+          await backend?.close();
+        } catch {
+          // Best-effort cleanup only.
+        }
       }
     });
 

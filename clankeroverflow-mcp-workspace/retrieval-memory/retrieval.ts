@@ -46,10 +46,20 @@ export async function createBenchmarkIndex(
   const fixtureIdByBackendId = new Map<string, string>();
   try {
     for (const solution of dataset.solutions) {
-      const logged = await backend.log({
+      const logged = await backend.learn({
         problem: solution.problem,
-        solution: solutionDocumentText(solution),
-        tags: solution.tags.join(","),
+        rootCause: solution.rootCause,
+        solution: solution.solution,
+        verification: solution.verificationEvidence.join("; "),
+        fingerprints: solution.fingerprints,
+        tags: solution.tags,
+        runtime: solution.constraints.runtime,
+        packageManager: solution.constraints.packageManager,
+        dependencyContext: solutionDocumentText(solution),
+        scope: "repository",
+        repositoryId: solution.constraints.repository,
+        confidence: solution.confidence === "low" ? "medium" : solution.confidence,
+        episodeEvidenceIds: [`benchmark:${solution.id}`],
       });
       fixtureIdByBackendId.set(logged.id, solution.id);
     }

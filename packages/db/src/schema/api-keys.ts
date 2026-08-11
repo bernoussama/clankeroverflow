@@ -1,12 +1,17 @@
 import { relations } from "drizzle-orm";
 import { boolean, index, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import { user } from "./auth";
+import { workspace } from "./workspaces";
 
 export const apikey = pgTable(
   "api_key",
   {
     id: text("id").primaryKey(),
     configId: text("config_id").notNull().default("default"),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .default("default")
+      .references(() => workspace.id, { onDelete: "restrict" }),
     start: text("key_preview"),
     referenceId: text("user_id")
       .notNull()
@@ -35,6 +40,7 @@ export const apikey = pgTable(
   },
   (table) => [
     index("apiKey_configId_idx").on(table.configId),
+    index("apiKey_workspaceId_idx").on(table.workspaceId),
     index("apiKey_userId_idx").on(table.referenceId),
     index("apiKey_key_idx").on(table.key),
   ],

@@ -82,3 +82,4 @@ export async function createDb(): Promise<RequestDatabase> {
 }
 
 export { schema };
+export type { SolutionScope, SolutionStatus, SolutionUseOutcome } from "./schema/solutions";

@@ -9,7 +9,7 @@ describe("appRouter", () => {
     const caller = createCaller({
       session: null,
       apiKey: null,
-    });
+    } as never);
     const result = await caller.healthCheck();
     expect(result).toBe("OK");
   });
@@ -32,7 +32,7 @@ describe("appRouter", () => {
     const caller = createCaller({
       session: null,
       apiKey: null,
-    });
+    } as never);
 
     await expect(caller.privateData()).rejects.toThrow("Authentication required");
   });
@@ -43,6 +43,7 @@ describe("appRouter", () => {
         session: {
           id: "sess_1",
           userId: "user_1",
+          token: "token_1",
           expiresAt: new Date(),
           ipAddress: "127.0.0.1",
           userAgent: "Mozilla",
@@ -60,7 +61,7 @@ describe("appRouter", () => {
         },
       },
       apiKey: null,
-    });
+    } as never);
 
     const result = await caller.privateData();
     expect(result.message).toBe("This is private");

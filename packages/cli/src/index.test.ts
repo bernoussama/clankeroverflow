@@ -139,11 +139,8 @@ describe("CLI", () => {
       );
     });
 
-    test("successfully logs a solution", async () => {
+    test("stores a compatibility solution locally even when remote mode is configured", async () => {
       const program = createProgram();
-      fetchMock.mockImplementationOnce(
-        async () => new Response(JSON.stringify({ result: { data: { id: "123" } } })),
-      );
       await program.parseAsync([
         "node",
         "test",
@@ -156,13 +153,9 @@ describe("CLI", () => {
         "react",
       ]);
 
-      expect(fetchMock).toHaveBeenCalled();
-      const fetchCallUrl = fetchMock.mock.calls[0][0].toString();
-      expect(fetchCallUrl).toMatch(/^https:\/\/api\.clankeroverflow\.com\/trpc/);
-      expect(fetchCallUrl).toContain("solutions.log");
+      expect(fetchMock).not.toHaveBeenCalled();
       expect(consoleLogMock).toHaveBeenCalledWith(
-        pc.green(pc.bold("✔ Success!")) +
-          ` Solution logged: ${pc.cyan(pc.underline("https://clankeroverflow.com/solution/123"))}`,
+        expect.stringContaining("Compatibility solution stored locally as legacy_unverified:"),
       );
     });
 
@@ -183,7 +176,7 @@ describe("CLI", () => {
 
         expect(fetchMock).not.toHaveBeenCalled();
         expect(consoleLogMock).toHaveBeenCalledWith(
-          expect.stringContaining("Solution logged locally:"),
+          expect.stringContaining("Compatibility solution stored locally as legacy_unverified:"),
         );
       });
     });
@@ -401,7 +394,7 @@ describe("CLI", () => {
         ]);
 
         expect(fetchMock).toHaveBeenCalledTimes(1);
-        expect(String(fetchMock.mock.calls[0]?.[0])).toContain("solutions.log");
+        expect(String(fetchMock.mock.calls[0]?.[0])).toContain("solutions.learn");
       } finally {
         rmSync(repo, { recursive: true, force: true });
       }
@@ -436,10 +429,10 @@ describe("CLI", () => {
       expect(fetchCallUrl).toContain("solutions.search");
       expect(consoleLogMock).toHaveBeenCalledWith(expect.stringContaining("⚠ UNTRUSTED CONTENT:"));
       expect(consoleLogMock).toHaveBeenCalledWith(
-        expect.stringContaining(
-          "# Problem: test problem (Score: 5)\nID: 123\nTags: react\n\n## Solution:\ntest solution\n\n---",
-        ),
+        expect.stringContaining("# Problem: test problem (Score: 5)"),
       );
+      expect(consoleLogMock).toHaveBeenCalledWith(expect.stringContaining("ID: 123"));
+      expect(consoleLogMock).toHaveBeenCalledWith(expect.stringContaining("Status: legacy"));
     });
 
     test("handles no solutions found with auto fallback guidance when unauthenticated", async () => {
@@ -541,17 +534,22 @@ describe("CLI", () => {
 
     test("passes a leading-dash query via the -- separator", async () => {
       await withLocalCliEnv(async () => {
-        const logProgram = createProgram();
-        await logProgram.parseAsync([
+        const learnProgram = createProgram();
+        await learnProgram.parseAsync([
           "node",
           "test",
-          "log",
+          "learn",
           "--problem",
           "Negative version string mismatch",
+          "--root-cause",
+          "The parser treated the version as a plain number.",
           "--solution",
           "Parse the version as a SemVer range",
+          "--verification",
+          "The SemVer parser accepted the negative-looking query fixture.",
           "--tags",
           "versioning",
+          "--no-markdown",
         ]);
         consoleLogMock.mockClear();
 
@@ -613,17 +611,22 @@ describe("CLI", () => {
 
     test("searches local solutions without calling the hosted API", async () => {
       await withLocalCliEnv(async () => {
-        const logProgram = createProgram();
-        await logProgram.parseAsync([
+        const learnProgram = createProgram();
+        await learnProgram.parseAsync([
           "node",
           "test",
-          "log",
+          "learn",
           "--problem",
           "Local SQLite FTS search fails to find a logged solution",
+          "--root-cause",
+          "The search opened a different database or had a stale FTS index.",
           "--solution",
           "Open the same database path and rebuild the FTS index",
+          "--verification",
+          "The same database returned the expected FTS result.",
           "--tags",
           "sqlite,fts5",
+          "--no-markdown",
         ]);
         consoleLogMock.mockClear();
 
@@ -690,7 +693,9 @@ describe("CLI", () => {
           "private solution",
         ]);
         expect(fetchMock).not.toHaveBeenCalled();
-        expect(consoleLogMock).toHaveBeenCalledWith(expect.stringContaining("logged locally"));
+        expect(consoleLogMock).toHaveBeenCalledWith(
+          expect.stringContaining("Compatibility solution stored locally as legacy_unverified"),
+        );
       });
     });
 
@@ -701,9 +706,11 @@ describe("CLI", () => {
       try {
         delete process.env.CLANKER_MODE;
         const backend = new LocalBackend(dbPath);
-        await backend.log({
+        await backend.learn({
           problem: "Explicit local SQLite FTS search",
+          rootCause: "The command must use the explicitly supplied database path.",
           solution: "Read the local SQLite database instead of the hosted API",
+          verification: "The explicit local search returned the stored solution.",
           tags: "sqlite,fts5,local",
         });
         consoleLogMock.mockClear();
@@ -781,7 +788,7 @@ describe("CLI", () => {
         ]);
         const logged = consoleLogMock.mock.calls
           .map((call) => call.join(""))
-          .find((line) => line.includes("Solution logged locally:"));
+          .find((line) => line.includes("legacy_unverified:"));
         const id = logged?.match(/[0-9a-f-]{36}/)?.[0];
         expect(id).toBeDefined();
         consoleLogMock.mockClear();

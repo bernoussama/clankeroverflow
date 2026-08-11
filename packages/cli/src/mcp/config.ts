@@ -35,8 +35,12 @@ export const persistedConfigSchema = z
       .object({
         serverUrl: httpUrl,
         webUrl: httpUrl,
+        workspaceUrl: httpUrl.default("https://clankeroverflow.com"),
+        workspaceId: z.string().default(""),
+        installationId: z.string().default(""),
       })
       .strict(),
+    repositoryId: z.string().default(""),
   })
   .strict();
 
@@ -78,6 +82,11 @@ export type ServerConfig = {
   migrationWarnings: string[];
   serverUrl: string;
   webUrl: string;
+  workspaceUrl: string;
+  workspaceId: string;
+  installationId: string;
+  installationCredential: string;
+  repositoryId: string;
   apiKey: string;
 };
 
@@ -175,7 +184,26 @@ function readPersistedConfigDetailed(
   try {
     const raw = JSON.parse(readFileSync(configPath, "utf8"));
     const current = persistedConfigSchema.safeParse(raw);
-    if (current.success) return { config: current.data, warnings: [] };
+    if (current.success) {
+      const rawRemote = raw && typeof raw === "object" && "remote" in raw ? raw.remote : undefined;
+      const needsDefaults =
+        rawRemote &&
+        typeof rawRemote === "object" &&
+        (!Object.hasOwn(rawRemote, "workspaceUrl") ||
+          !Object.hasOwn(rawRemote, "workspaceId") ||
+          !Object.hasOwn(rawRemote, "installationId") ||
+          !Object.hasOwn(raw, "repositoryId"));
+      if (needsDefaults) {
+        writeConfigSync(configPath, current.data);
+        return {
+          config: current.data,
+          warnings: [
+            "Migrated ClankerOverflow configuration with workspace and repository defaults.",
+          ],
+        };
+      }
+      return { config: current.data, warnings: [] };
+    }
 
     const legacy = legacyPersistedConfigSchema.parse(raw);
     const home = options.home ?? env.HOME ?? homedir();
@@ -183,7 +211,13 @@ function readPersistedConfigDetailed(
       version: 2,
       mode: legacy.mode,
       local: { databasePath: legacy.local.databasePath },
-      remote: legacy.remote,
+      remote: {
+        ...legacy.remote,
+        workspaceUrl: legacy.remote.webUrl,
+        workspaceId: "",
+        installationId: "",
+      },
+      repositoryId: "",
     };
     const legacyModelPath = normalizePath(legacy.local.modelPath, home);
     const managedModelPath = resolve(defaultLegacyModelPath(env, home));
@@ -239,6 +273,16 @@ export function resolveConfig(
     serverUrl:
       env.CLANKER_SERVER_URL || persistedRemote?.serverUrl || "https://api.clankeroverflow.com",
     webUrl: env.CLANKER_WEB_URL || persistedRemote?.webUrl || "https://clankeroverflow.com",
+    workspaceUrl:
+      env.CLANKER_WORKSPACE_URL ||
+      persistedRemote?.workspaceUrl ||
+      env.CLANKER_WEB_URL ||
+      persistedRemote?.webUrl ||
+      "https://clankeroverflow.com",
+    workspaceId: env.CLANKER_WORKSPACE_ID || persistedRemote?.workspaceId || "",
+    installationId: env.CLANKER_INSTALLATION_ID || persistedRemote?.installationId || "",
+    installationCredential: env.CLANKER_INSTALLATION_CREDENTIAL || "",
+    repositoryId: env.CLANKER_REPOSITORY_ID || persisted?.repositoryId || "",
     apiKey: env.CLANKER_API_KEY || "",
   };
 }
@@ -256,7 +300,11 @@ export function toPersistedConfig(
     remote: {
       serverUrl: config.serverUrl,
       webUrl: config.webUrl,
+      workspaceUrl: config.workspaceUrl,
+      workspaceId: config.workspaceId,
+      installationId: config.installationId,
     },
+    repositoryId: config.repositoryId,
   };
 }
 
