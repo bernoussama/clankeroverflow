@@ -1,0 +1,7 @@
+{
+  "name": "migration-database-config",
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}

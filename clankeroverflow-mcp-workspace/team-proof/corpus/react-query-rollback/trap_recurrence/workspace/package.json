@@ -1,0 +1,7 @@
+{
+  "name": "success-cache-invalidation",
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}
