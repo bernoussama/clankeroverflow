@@ -57,6 +57,13 @@
       "when": 1782158400000,
       "tag": "0007_workspace_solution_evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1786717126953,
+      "tag": "0008_private_knowledge_envelope",
+      "breakpoints": true
     }
   ]
 }
