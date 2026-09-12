@@ -366,6 +366,20 @@ function mapItem(row: Record<string, unknown>): KnowledgeItem {
   };
 }
 
+/**
+ * Reduce a raw agent query to a safe FTS5 MATCH expression: each token is
+ * quoted so FTS syntax characters (`"`, `*`, `^`, `-`, `AND`/`OR`/`NOT`)
+ * stay literal text, and tokens are implicit ANDs.
+ */
+export function ftsMatchQuery(query: string): string | undefined {
+  const tokens = query
+    .normalize("NFKC")
+    .split(/[^\p{L}\p{N}_]+/u)
+    .filter(Boolean)
+    .map((token) => `"${token}"`);
+  return tokens.length ? tokens.join(" ") : undefined;
+}
+
 export type LocalKnowledgeBackendOptions = {
   dbPath: string;
   workspaceId?: string;
@@ -628,55 +642,78 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   async search(input: SearchKnowledgeInput): Promise<KnowledgeSearchResult[]> {
     assertScope(input, this.repositoryId);
     const statuses = input.statuses?.length ? input.statuses : ["verified", "provisional"];
-    const clauses = [
-      "knowledge.workspace_id = ?",
-      "(knowledge.title LIKE ? OR knowledge.summary LIKE ? OR knowledge_revision.content LIKE ?)",
-      `knowledge.status IN (${statuses.map(() => "?").join(", ")})`,
-    ];
-    const params: Array<string | number> = [
-      this.workspaceId,
-      `%${input.query}%`,
-      `%${input.query}%`,
-      `%${input.query}%`,
-      ...statuses,
-    ];
+    const repositoryId = input.repositoryId ?? this.repositoryId;
+    const filterClauses = [`knowledge.workspace_id = ?`];
+    const filterParams: Array<string | number> = [this.workspaceId];
     if (input.kind) {
-      clauses.push("knowledge.kind = ?");
-      params.push(input.kind);
+      filterClauses.push("knowledge.kind = ?");
+      filterParams.push(input.kind);
     }
     if (input.scope) {
-      clauses.push("knowledge.scope = ?");
-      params.push(input.scope);
+      filterClauses.push("knowledge.scope = ?");
+      filterParams.push(input.scope);
     }
-    clauses.push("knowledge.deleted_at IS NULL");
-    const repositoryId = input.repositoryId ?? this.repositoryId;
+    filterClauses.push("knowledge.deleted_at IS NULL");
     if (repositoryId) {
-      clauses.push("(knowledge.scope = 'workspace' OR knowledge.repository_id = ?)");
-      params.push(repositoryId);
+      filterClauses.push("(knowledge.scope = 'workspace' OR knowledge.repository_id = ?)");
+      filterParams.push(repositoryId);
     }
     if (!input.includeStale) {
-      clauses.push("knowledge.source_validity NOT IN ('stale', 'invalid')");
+      filterClauses.push("knowledge.source_validity NOT IN ('stale', 'invalid')");
       // `valid` is not an indefinite assertion.  Keep the local fallback in
       // lockstep with hosted search by excluding entries whose validity window
       // has elapsed, while allowing open-ended sources.
-      clauses.push(
+      filterClauses.push(
         "(knowledge.source_valid_until IS NULL OR julianday(knowledge.source_valid_until) >= julianday(?))",
       );
-      params.push(nowIso());
+      filterParams.push(nowIso());
     }
-    params.push(Math.min(Math.max(input.limit, 1), 50));
-    const rows = this.db
-      .prepare(
-        `SELECT knowledge.*, knowledge_revision.content
-           FROM knowledge
-           JOIN knowledge_revision
-             ON knowledge_revision.knowledge_id = knowledge.id
-            AND knowledge_revision.revision = knowledge.current_revision
-          WHERE ${clauses.join(" AND ")}
-          ORDER BY knowledge.updated_at DESC
-          LIMIT ?`,
-      )
-      .all(...params) as Array<Record<string, unknown>>;
+    const statusClause = `knowledge.status IN (${statuses.map(() => "?").join(", ")})`;
+    const limit = Math.min(Math.max(input.limit, 1), 50);
+
+    const select = `
+           SELECT knowledge.*, knowledge_revision.content
+             FROM knowledge
+             JOIN knowledge_revision
+               ON knowledge_revision.knowledge_id = knowledge.id
+              AND knowledge_revision.revision = knowledge.current_revision
+            WHERE %%CLAUSE%%
+            ORDER BY knowledge.updated_at DESC
+            LIMIT ?`;
+    const run = (clauses: string[], params: Array<string | number>) =>
+      this.db
+        .prepare(select.replace("%%CLAUSE%%", clauses.join(" AND ")))
+        .all(...params, limit) as Array<Record<string, unknown>>;
+
+    // Full-text match over the maintained knowledge_fts index, with the
+    // query reduced to quoted tokens so FTS syntax characters in agent
+    // queries stay literal text.
+    const matchQuery = ftsMatchQuery(input.query);
+    let rows: Array<Record<string, unknown>> = [];
+    if (matchQuery) {
+      rows = run(
+        [
+          ...filterClauses,
+          statusClause,
+          "knowledge.rowid IN (SELECT rowid FROM knowledge_fts WHERE knowledge_fts MATCH ?)",
+        ],
+        [...filterParams, ...statuses, matchQuery],
+      );
+    }
+    // Substring recall: identifiers and compound error codes may not
+    // tokenize into the query's terms, so fall back to a LIKE scan when the
+    // index finds nothing.
+    if (!rows.length) {
+      const like = `%${input.query}%`;
+      rows = run(
+        [
+          ...filterClauses,
+          statusClause,
+          "(knowledge.title LIKE ? OR knowledge.summary LIKE ? OR knowledge_revision.content LIKE ?)",
+        ],
+        [...filterParams, ...statuses, like, like, like],
+      );
+    }
     return rows.map(mapItem);
   }
 

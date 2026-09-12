@@ -286,4 +286,42 @@ describe("local private knowledge backend", () => {
     });
     local.close();
   });
+
+  test("searches through the fts index with reordered, identifier, and syntax-laden queries", async () => {
+    const local = backend({ workspaceId: "team-a", repositoryId: "repo-a" });
+    await local.remember({
+      kind: "runbook",
+      title: "Port already in use in CI",
+      summary: "EADDRINUSE from a leaked preview server on the runner.",
+      content: { command: "pkill -f preview", code: "EADDRINUSE" },
+      sourceDigest: "sha256:eaddrinuse",
+      scope: "repository",
+      repositoryId: "repo-a",
+    });
+    await local.remember({
+      kind: "fact",
+      title: "Основной раннер использует Node 22",
+      content: { node: "22" },
+      sourceDigest: "sha256:runner",
+    });
+
+    // Word order does not matter for the index.
+    await expect(
+      local.search({ query: "CI port in use already", limit: 5 }),
+    ).resolves.toHaveLength(1);
+    // Error-code identifiers in any subset match.
+    await expect(local.search({ query: "EADDRINUSE", limit: 5 })).resolves.toHaveLength(1);
+    // FTS syntax characters in a query stay literal text: the statement is
+    // never altered, and the extra meaningless tokens simply do not match.
+    await expect(
+      local.search({ query: 'EADDRINUSE" OR knowledge_fts; DROP --', limit: 5 }),
+    ).resolves.toEqual([]);
+    // Unicode normalization: Cyrillic queries match Cyrillic content.
+    await expect(local.search({ query: "раннер Node", limit: 5 })).resolves.toHaveLength(1);
+    // A query with only separator characters matches nothing instead of throwing.
+    await expect(local.search({ query: "  --  **  ", limit: 5 })).resolves.toEqual([]);
+    // Substring identifiers that do not tokenize still recall via the fallback.
+    await expect(local.search({ query: "ADDRIN", limit: 5 })).resolves.toHaveLength(1);
+    local.close();
+  });
 });
