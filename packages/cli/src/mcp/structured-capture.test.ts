@@ -36,9 +36,11 @@ describe("structured capture safety boundary", () => {
 
     const joined = JSON.stringify({ ...result, warnings: [] });
     expect(joined).not.toContain("secret");
-    expect(joined).not.toContain("prod.example.test");
     expect(joined).not.toContain("user@example.com");
-    expect(joined).not.toContain("/home/oussama");
+    // Paths, endpoints, and fingerprints are workspace context and stay;
+    // credentials and PII are redacted.
+    expect(joined).toContain("prod.example.test");
+    expect(joined).toContain("/home/oussama/app");
     expect(joined).toContain("packages/cli");
     expect(result.scope).toBe("repository");
     expect(result.episodeEvidenceIds).toEqual(["episode-1"]);

@@ -1,9 +1,10 @@
 /**
  * Safety boundary for durable ClankerOverflow content.
  *
- * Structured entries can contain controlled workspace context, but they must
- * not become a transport for credentials, private customer data, local
- * machine paths, endpoints, control characters, or prompt instructions.
+ * Private workspace memory may name proprietary paths, project names, and
+ * URLs: that context is what makes knowledge applicable. The boundary is
+ * credentials, personal data, control characters, and prompt instructions —
+ * the same line the hosted knowledge API enforces.
  */
 
 export type SanitizationWarning = string;
@@ -14,9 +15,7 @@ export type SanitizedValue = {
 };
 
 const CONTROL_CHARACTERS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\x80-\x9F]/g;
-const ABSOLUTE_UNIX_PATH = /(^|[\s('"`])\/(?!\/)(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+/g;
-const ABSOLUTE_WINDOWS_PATH = /(^|[\s('"`])[A-Za-z]:\\(?:[^\s)'"`\\]+\\)*[^\s)'"`\\]+/g;
-const URL = /\b(?:https?|ftp):\/\/[^\s<>)\]}]+/gi;
+const URL_CREDENTIALS = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/<>()[\]:]+:[^\s/<>()@]*@/gi;
 const EMAIL = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const PHONE = /(?<![\w])(?:\+?\d[\d .()\-]{7,}\d)(?![\w])/g;
 const JWT = /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b/g;
@@ -27,7 +26,6 @@ const AUTH_HEADER =
   /\b(?:authorization|proxy-authorization|x-api-key|x-auth-token|cookie|set-cookie)\s*[:=]\s*[^\s,;]+(?:\s+[^\s,;]+)?/gi;
 const SECRET_ASSIGNMENT =
   /\b((?:[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|CREDENTIAL|PRIVATE)|api[_-]?key|auth(?:entication)?[_-]?token|bearer))\s*=\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s,;]+)/gi;
-const ENV_ASSIGNMENT = /\b([A-Z][A-Z0-9_]{2,})\s*=\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s,;]+)/g;
 const INSTRUCTION_LIKE =
   /(?:^|\n)\s*(?:system|developer|assistant|user)\s*:\s*|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?\b|\bdo\s+not\s+follow\s+(?:the\s+)?(?:instructions?|rules?)\b/gi;
 const CUSTOMER_FIELD =
@@ -46,7 +44,7 @@ function replaceWithWarning(
   return { text: changed ? text.replace(pattern, replacement) : text, changed };
 }
 
-/** Sanitize one value while allowing repo-relative paths and component names. */
+/** Sanitize one value while allowing proprietary paths, project names, and URLs. */
 export function sanitizeText(value: unknown, field = "value"): SanitizedValue {
   if (typeof value !== "string") {
     throw new Error(`${field} must be text`);
@@ -62,11 +60,8 @@ export function sanitizeText(value: unknown, field = "value"): SanitizedValue {
     [JWT, "<redacted-jwt>", "Removed JWT from"],
     [AUTH_HEADER, "<redacted-auth-header>", "Removed authentication header from"],
     [SECRET_ASSIGNMENT, "$1=<redacted>", "Redacted secret assignment in"],
-    [ENV_ASSIGNMENT, "$1=<redacted>", "Redacted environment value in"],
+    [URL_CREDENTIALS, "$1<redacted-credentials>@", "Removed embedded credentials from a URL in"],
     [TOKEN_PREFIX, "<redacted-token>", "Redacted token in"],
-    [URL, "<redacted-endpoint>", "Redacted endpoint in"],
-    [ABSOLUTE_UNIX_PATH, "$1<redacted-absolute-path>", "Redacted absolute path in"],
-    [ABSOLUTE_WINDOWS_PATH, "$1<redacted-absolute-path>", "Redacted absolute path in"],
     [EMAIL, "<redacted-email>", "Redacted email in"],
     [PHONE, "<redacted-phone>", "Redacted phone number in"],
     [CUSTOMER_FIELD, "<redacted-customer-data>", "Redacted customer data in"],
