@@ -390,6 +390,58 @@ function evidenceHasSignal(value: string | EvidenceInput) {
   );
 }
 
+function buildReuseRecommendation(input: {
+  status: SolutionStatus | undefined;
+  incompatible?: boolean;
+  outcome: SolutionUseOutcome;
+  episodeId: string;
+  promoted: boolean;
+  needsRevalidation: boolean;
+}) {
+  const context = {
+    status: input.status,
+    incompatible: input.incompatible,
+    outcome: input.outcome,
+    episodeId: input.episodeId,
+  };
+
+  if (input.incompatible || ["disputed", "reverted", "superseded"].includes(input.status ?? "")) {
+    return {
+      decision: "avoid" as const,
+      reason: "The solution is quarantined for this workspace and should not be reused.",
+      context,
+    };
+  }
+
+  if (
+    input.needsRevalidation ||
+    input.status === "needs_revalidation" ||
+    input.outcome === "ineffective"
+  ) {
+    return {
+      decision: "revalidate" as const,
+      reason: "Additional verification is required before reusing this solution.",
+      context,
+    };
+  }
+
+  if (input.outcome === "decisive" && input.status === "verified") {
+    return {
+      decision: "reuse" as const,
+      reason: input.promoted
+        ? "The verified use promoted this solution and supports reuse in a matching context."
+        : "A verified solution supplied a decisive fix in this context.",
+      context,
+    };
+  }
+
+  return {
+    decision: "revalidate" as const,
+    reason: "The recorded use was not sufficient to establish safe reuse in another context.",
+    context,
+  };
+}
+
 function normalizeSolutionResponse<T extends Record<string, unknown>>(
   value: T,
 ): T & {
@@ -717,6 +769,7 @@ export const solutionsRouter = router({
         .select({
           id: schema.solution.id,
           status: schema.solution.status,
+          incompatible: schema.solution.incompatible,
           installationId: schema.solution.installationId,
           workspaceId: schema.solution.workspaceId,
         })
@@ -814,6 +867,14 @@ export const solutionsRouter = router({
       status: nextStatus,
       promoted,
       needsRevalidation,
+      reuseRecommendation: buildReuseRecommendation({
+        status: nextStatus,
+        incompatible: solutionRecord?.incompatible,
+        outcome: input.outcome,
+        episodeId: input.episodeId,
+        promoted,
+        needsRevalidation,
+      }),
     };
   }),
 
@@ -835,6 +896,10 @@ export const solutionsRouter = router({
       throw new TRPCError({ code: "NOT_FOUND", message: "Solution not found" });
     }
     const conflictId = crypto.randomUUID();
+    // A conflict is an automatic quarantine transition. The request's
+    // compatibility hint is retained only for input compatibility; callers
+    // cannot opt a disputed solution back into active retrieval.
+    const quarantined = true;
     await ctx.db.insert(schema.solutionConflict).values({
       id: conflictId,
       solutionId: input.solutionId,
@@ -843,13 +908,13 @@ export const solutionsRouter = router({
       episodeId: input.episodeId ?? null,
       reason: reason ?? null,
       evidence,
-      incompatible: input.incompatible,
+      incompatible: quarantined,
       userId: getAuthenticatedUserId(ctx),
       createdAt: new Date(),
     });
     await ctx.db
       .update(schema.solution)
-      .set({ status: "disputed", incompatible: input.incompatible, updatedAt: new Date() })
+      .set({ status: "disputed", incompatible: quarantined, updatedAt: new Date() })
       .where(
         and(
           eq(schema.solution.id, input.solutionId),
@@ -860,8 +925,15 @@ export const solutionsRouter = router({
       trpc_procedure: "solutions.reportConflict",
       solution_id: input.solutionId,
       conflict_id: conflictId,
+      quarantined,
     });
-    return { id: conflictId, solutionId: input.solutionId, status: "disputed" as const };
+    return {
+      id: conflictId,
+      solutionId: input.solutionId,
+      status: "disputed" as const,
+      incompatible: quarantined,
+      quarantined,
+    };
   }),
 
   dismiss: agentProcedure
@@ -875,7 +947,7 @@ export const solutionsRouter = router({
     .mutation(async ({ ctx, input }) => {
       assertSafeContent({ reason: input.reason });
       const [solutionRecord] = await ctx.db
-        .select({ id: schema.solution.id })
+        .select({ id: schema.solution.id, status: schema.solution.status })
         .from(schema.solution)
         .where(
           and(
@@ -886,16 +958,20 @@ export const solutionsRouter = router({
         .limit(1);
       if (!solutionRecord)
         throw new TRPCError({ code: "NOT_FOUND", message: "Solution not found" });
-      await ctx.db
-        .update(schema.solution)
-        .set({ status: "reverted", updatedAt: new Date() })
-        .where(
-          and(
-            eq(schema.solution.id, input.solutionId),
-            eq(schema.solution.workspaceId, ctx.workspaceId),
-          ),
-        );
-      return { solutionId: input.solutionId, status: "reverted" as const };
+      // Dismissal closes the current episode only. The hosted schema has no
+      // global dismissal state, so never mutate the team solution status here.
+      addRequestLogFields(ctx, {
+        trpc_procedure: "solutions.dismiss",
+        solution_id: input.solutionId,
+        episode_id: input.episodeId,
+        dismissed: true,
+      });
+      return {
+        solutionId: input.solutionId,
+        episodeId: input.episodeId,
+        status: solutionRecord.status as SolutionStatus,
+        dismissed: true as const,
+      };
     }),
 
   search: workspaceProcedure

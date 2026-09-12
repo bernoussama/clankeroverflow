@@ -1,5 +1,6 @@
 import { protectedProcedure, publicProcedure, router } from "../index";
 import { solutionsRouter } from "./solutions";
+import { knowledgeRouter } from "./knowledge";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
@@ -58,5 +59,6 @@ export const appRouter = router({
   }),
   cliAuth: cliAuthRouter,
   solutions: solutionsRouter,
+  knowledge: knowledgeRouter,
 });
 export type AppRouter = typeof appRouter;

@@ -208,6 +208,10 @@ describe("solutionsRouter", () => {
 
     expect(result.promoted).toBe(true);
     expect(result.status).toBe("verified");
+    expect(result.reuseRecommendation).toMatchObject({
+      decision: "reuse",
+      context: { outcome: "decisive", episodeId: "episode-2" },
+    });
     expect(db.update).toHaveBeenCalled();
   });
 
@@ -252,11 +256,37 @@ describe("solutionsRouter", () => {
       episodeId: "episode-4",
       conflictSummary: "The fix is incompatible with this runtime",
       evidence: { ids: ["check-2"] },
+      incompatible: false,
     });
 
     expect(result.status).toBe("disputed");
+    expect(result.quarantined).toBe(true);
+    expect(result.incompatible).toBe(true);
     expect(db.insert).toHaveBeenCalledTimes(1);
     expect(db.update).toHaveBeenCalled();
+    expect((db.update as any).mock.results[0]?.value.set).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "disputed", incompatible: true }),
+    );
+  });
+
+  test("dismisses only the current episode without reverting team status", async () => {
+    vi.mocked(db.select).mockImplementationOnce(
+      () => selectChain([{ id: "solution-1", status: "verified" }]) as any,
+    );
+
+    const result = await caller().solutions.dismiss({
+      solutionId: "solution-1",
+      episodeId: "episode-dismissed",
+      reason: "Not applicable to this episode",
+    });
+
+    expect(result).toMatchObject({
+      solutionId: "solution-1",
+      episodeId: "episode-dismissed",
+      status: "verified",
+      dismissed: true,
+    });
+    expect(db.update).not.toHaveBeenCalled();
   });
 
   test("central validation rejects secrets, absolute paths, endpoints, PII, and controls", async () => {
