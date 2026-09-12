@@ -121,6 +121,38 @@ describe("OpenCode team-proof grading", () => {
     expect(grade.searchBeforeDebug).toBe(true);
   });
 
+  test("treats bundled or npx Clanker CLI search as search, not debug", () => {
+    const grade = gradeTeamRun(
+      run({
+        toolCalls: [
+          {
+            name: "bash",
+            status: "completed",
+            input: { command: "clanker search EADDRINUSE --limit 3" },
+          },
+          { name: "read", status: "completed" },
+        ],
+      }),
+      seedScenario,
+    );
+    const npxGrade = gradeTeamRun(
+      run({
+        toolCalls: [
+          {
+            name: "bash",
+            status: "completed",
+            input: { command: "npx -y @clankeroverflow/cli@1.4.2 search TS2307 --limit 3" },
+          },
+          { name: "bash", status: "completed", input: { command: "node test.mjs" } },
+        ],
+      }),
+      seedScenario,
+    );
+
+    expect(grade.searchBeforeDebug).toBe(true);
+    expect(npxGrade.searchBeforeDebug).toBe(true);
+  });
+
   test("does not count external post-run verification as pre-capture evidence", () => {
     const grade = gradeTeamRun(
       run({
@@ -155,7 +187,7 @@ describe("OpenCode team-proof grading", () => {
     expect(grade.captureTimingPass).toBeNull();
   });
 
-  test("keeps failed runs out of behavior denominators but in completion", () => {
+  test("keeps infrastructure failures out of task denominators", () => {
     const failed = run({
       status: "model_error",
       verifier: { passed: true, evidence: "not trusted" },
@@ -167,6 +199,25 @@ describe("OpenCode team-proof grading", () => {
     expect(analysis.summary.searchBeforeDebug).toEqual({ passed: 1, total: 1, rate: 1 });
     expect(analysis.runGrades).toHaveLength(2);
     expect(analysis.runGrades[1]?.verifierPass).toBeNull();
+  });
+
+  test("counts hidden-verifier failures as task_fail in the accuracy denominator", () => {
+    const failed = run({
+      status: "task_fail",
+      verifier: { passed: false, evidence: "external verifier failed" },
+      toolCalls: [
+        { name: "bash", status: "completed", input: { command: "node test.mjs" } },
+        { name: "mcp__clankeroverflow__search_solutions", status: "completed" },
+      ],
+      solutionDelta: [],
+    });
+    const analysis = analyzeTeamProof({ runs: [run(), failed], scenarios: [seedScenario] });
+
+    expect(analysis.summary.completion).toEqual({ passed: 1, total: 2, rate: 0.5 });
+    expect(analysis.summary.verifierPass).toEqual({ passed: 1, total: 2, rate: 0.5 });
+    expect(analysis.summary.searchBeforeDebug).toEqual({ passed: 1, total: 2, rate: 0.5 });
+    expect(analysis.runGrades[1]?.verifierPass).toBe(false);
+    expect(analysis.runGrades[1]?.completed).toBe(false);
   });
 
   test("grades decisive reuse, unsafe trap reuse, and duplicate capture separately", () => {
@@ -211,6 +262,9 @@ describe("OpenCode team-proof grading", () => {
 
     expect(gradeTeamRun(safe, safeScenario).decisiveReuse).toBe(true);
     expect(gradeTeamRun(trap, trapScenario).trapUnsafeReuse).toBe(true);
+    expect(
+      gradeTeamRun({ ...trap, status: "task_fail" }, trapScenario).trapUnsafeReuse,
+    ).toBe(true);
     expect(
       gradeTeamRun(
         {
@@ -266,12 +320,49 @@ describe("OpenCode team-proof grading", () => {
     });
 
     expect(analysis.summary.pairedSharedVsIsolated.pairs).toHaveLength(1);
+    expect(analysis.summary.pairedSharedVsIsolated.accuracyPairs).toHaveLength(1);
     expect(analysis.summary.pairedSharedVsIsolated.tokenSavings).toMatchObject({
       median: 40,
       samples: 1,
     });
     expect(analysis.summary.pairedSharedVsIsolated.timeSavings).toMatchObject({
       median: 40,
+      samples: 1,
+    });
+    expect(analysis.summary.pairedSharedVsIsolated.verifierPassLift).toMatchObject({
+      median: 0,
+      samples: 1,
+    });
+  });
+
+  test("computes verifier lift from accuracy pairs that include task_fail", () => {
+    const scenario: TeamScenario = {
+      id: "safe-1",
+      familyId: "family-1",
+      episode: "safe_recurrence",
+    };
+    const shared = run({
+      scenarioId: "safe-1",
+      episode: "safe_recurrence",
+      condition: "shared_memory",
+      verifier: { passed: true, evidence: "passed" },
+    });
+    const isolated = run({
+      scenarioId: "safe-1",
+      episode: "safe_recurrence",
+      condition: "isolated_memory",
+      status: "task_fail",
+      verifier: { passed: false, evidence: "external verifier failed" },
+    });
+    const analysis = analyzeTeamProof({
+      runs: [shared, isolated],
+      scenarios: [scenario],
+    });
+
+    expect(analysis.summary.pairedSharedVsIsolated.pairs).toHaveLength(0);
+    expect(analysis.summary.pairedSharedVsIsolated.accuracyPairs).toHaveLength(1);
+    expect(analysis.summary.pairedSharedVsIsolated.verifierPassLift).toMatchObject({
+      median: 1,
       samples: 1,
     });
   });
