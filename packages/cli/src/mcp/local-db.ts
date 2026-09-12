@@ -119,6 +119,8 @@ function initializeKeywordSchema(db: LocalDb) {
     );
   `);
 
+  initializeKnowledgeSchema(db);
+
   // Existing v2 databases have the flat solution shape. Additive migrations
   // preserve those rows as explicit legacy entries outside default search.
   addColumn(db, "solution", "root_cause", "TEXT NOT NULL DEFAULT ''");
@@ -147,6 +149,182 @@ function initializeKeywordSchema(db: LocalDb) {
     UPDATE solution SET fingerprints = '[]' WHERE fingerprints IS NULL;
     UPDATE solution SET episode_evidence_ids = '[]' WHERE episode_evidence_ids IS NULL;
   `);
+}
+
+/**
+ * Local mirror for the private workspace knowledge envelope. SQLite is the
+ * source of truth in local mode; remote mode uses these same tables as a
+ * durable mirror/outbox. Content is stored as JSON text so the local adapter
+ * does not need a second serialization format beside the hosted JSONB model.
+ */
+function initializeKnowledgeSchema(db: LocalDb) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS knowledge (
+      id TEXT PRIMARY KEY,
+      origin_id TEXT,
+      remote_id TEXT,
+      workspace_id TEXT NOT NULL DEFAULT 'default',
+      scope TEXT NOT NULL DEFAULT 'workspace' CHECK (scope IN ('workspace', 'repository')),
+      repository_id TEXT,
+      kind TEXT NOT NULL CHECK (kind IN ('fact', 'decision', 'runbook', 'entity')),
+      status TEXT NOT NULL DEFAULT 'provisional' CHECK (status IN ('provisional', 'verified', 'needs_revalidation', 'disputed', 'superseded', 'reverted', 'legacy')),
+      title TEXT NOT NULL,
+      summary TEXT,
+      current_revision INTEGER NOT NULL DEFAULT 1,
+      source_digest TEXT NOT NULL,
+      source_ref TEXT,
+      source_validity TEXT NOT NULL DEFAULT 'unknown' CHECK (source_validity IN ('unknown', 'valid', 'stale', 'invalid')),
+      source_observed_at TEXT,
+      source_valid_from TEXT,
+      source_valid_until TEXT,
+      source_checked_at TEXT,
+      deleted_at TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      CHECK (scope = 'workspace' OR repository_id IS NOT NULL),
+      CHECK (current_revision > 0)
+    );
+
+    DROP INDEX IF EXISTS knowledge_origin_id_unique;
+    DROP INDEX IF EXISTS knowledge_remote_id_unique;
+    CREATE UNIQUE INDEX IF NOT EXISTS knowledge_workspace_origin_unique
+      ON knowledge(workspace_id, origin_id) WHERE origin_id IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS knowledge_workspace_remote_unique
+      ON knowledge(workspace_id, remote_id) WHERE remote_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS knowledge_workspace_scope_idx
+      ON knowledge(workspace_id, scope, repository_id);
+    CREATE INDEX IF NOT EXISTS knowledge_kind_status_idx
+      ON knowledge(workspace_id, kind, status);
+
+    CREATE TABLE IF NOT EXISTS knowledge_revision (
+      id TEXT PRIMARY KEY,
+      knowledge_id TEXT NOT NULL,
+      workspace_id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      scope TEXT NOT NULL CHECK (scope IN ('workspace', 'repository')),
+      repository_id TEXT,
+      kind TEXT NOT NULL CHECK (kind IN ('fact', 'decision', 'runbook', 'entity')),
+      status TEXT NOT NULL CHECK (status IN ('provisional', 'verified', 'needs_revalidation', 'disputed', 'superseded', 'reverted', 'legacy')),
+      title TEXT NOT NULL,
+      summary TEXT,
+      content TEXT NOT NULL,
+      provenance TEXT NOT NULL DEFAULT '{}',
+      source_digest TEXT NOT NULL,
+      source_ref TEXT,
+      source_validity TEXT NOT NULL DEFAULT 'unknown' CHECK (source_validity IN ('unknown', 'valid', 'stale', 'invalid')),
+      source_observed_at TEXT,
+      source_valid_from TEXT,
+      source_valid_until TEXT,
+      source_checked_at TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE (knowledge_id, revision),
+      FOREIGN KEY (knowledge_id) REFERENCES knowledge(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS knowledge_revision_workspace_idx
+      ON knowledge_revision(workspace_id);
+    CREATE INDEX IF NOT EXISTS knowledge_revision_knowledge_idx
+      ON knowledge_revision(knowledge_id, revision);
+
+    CREATE TABLE IF NOT EXISTS knowledge_evidence (
+      id TEXT PRIMARY KEY,
+      knowledge_id TEXT NOT NULL,
+      revision_id TEXT NOT NULL,
+      workspace_id TEXT NOT NULL,
+      type TEXT NOT NULL CHECK (type IN ('observation', 'verification', 'source', 'user_report', 'automated_check')),
+      source_ref TEXT NOT NULL,
+      source_digest TEXT NOT NULL,
+      source_validity TEXT NOT NULL DEFAULT 'unknown' CHECK (source_validity IN ('unknown', 'valid', 'stale', 'invalid')),
+      observed_at TEXT,
+      valid_until TEXT,
+      details TEXT NOT NULL DEFAULT '{}',
+      provenance TEXT NOT NULL DEFAULT '{}',
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (knowledge_id) REFERENCES knowledge(id) ON DELETE CASCADE,
+      FOREIGN KEY (revision_id) REFERENCES knowledge_revision(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS knowledge_evidence_knowledge_idx
+      ON knowledge_evidence(knowledge_id, revision_id);
+
+    CREATE TABLE IF NOT EXISTS knowledge_link (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL,
+      from_knowledge_id TEXT NOT NULL,
+      to_knowledge_id TEXT NOT NULL,
+      link_type TEXT NOT NULL CHECK (link_type IN ('related_to', 'supports', 'contradicts', 'supersedes', 'reverts', 'derived_from', 'references', 'depends_on', 'adapts', 'conflicts_with')),
+      evidence TEXT,
+      provenance TEXT NOT NULL DEFAULT '{}',
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      UNIQUE (workspace_id, from_knowledge_id, to_knowledge_id, link_type),
+      CHECK (from_knowledge_id <> to_knowledge_id),
+      FOREIGN KEY (from_knowledge_id) REFERENCES knowledge(id) ON DELETE CASCADE,
+      FOREIGN KEY (to_knowledge_id) REFERENCES knowledge(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS knowledge_use (
+      id TEXT PRIMARY KEY,
+      knowledge_id TEXT NOT NULL,
+      revision_id TEXT,
+      workspace_id TEXT NOT NULL,
+      installation_id TEXT NOT NULL,
+      episode_id TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('decisive', 'partial', 'ineffective')),
+      verification_level TEXT NOT NULL DEFAULT 'medium' CHECK (verification_level IN ('high', 'medium')),
+      applied_summary TEXT NOT NULL,
+      verification_evidence TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (knowledge_id) REFERENCES knowledge(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS knowledge_use_item_idx ON knowledge_use(knowledge_id);
+
+    CREATE TABLE IF NOT EXISTS knowledge_conflict (
+      id TEXT PRIMARY KEY,
+      knowledge_id TEXT NOT NULL,
+      revision_id TEXT,
+      workspace_id TEXT NOT NULL,
+      installation_id TEXT NOT NULL,
+      episode_id TEXT,
+      conflict_summary TEXT NOT NULL,
+      evidence TEXT NOT NULL,
+      incompatible INTEGER NOT NULL DEFAULT 1 CHECK (incompatible IN (0, 1)),
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (knowledge_id) REFERENCES knowledge(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS knowledge_conflict_item_idx ON knowledge_conflict(knowledge_id);
+
+    CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
+      title,
+      summary,
+      content,
+      tags
+    );
+
+    CREATE TABLE IF NOT EXISTS knowledge_pending_queue (
+      id TEXT PRIMARY KEY,
+      operation TEXT NOT NULL CHECK (operation IN ('remember', 'link', 'record_use', 'report_conflict', 'sync')),
+      workspace_id TEXT NOT NULL DEFAULT 'default',
+      knowledge_id TEXT,
+      origin_id TEXT,
+      remote_id TEXT,
+      payload TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'in_flight', 'synced', 'failed')),
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS knowledge_pending_status_idx
+      ON knowledge_pending_queue(status, updated_at);
+  `);
+  // Keep additive local migrations safe for databases created by an earlier
+  // build of the private knowledge pilot.
+  addColumn(db, "knowledge", "deleted_at", "TEXT");
+  addColumn(db, "knowledge_use", "revision_id", "TEXT");
+  addColumn(db, "knowledge_conflict", "revision_id", "TEXT");
+  addColumn(db, "knowledge_pending_queue", "workspace_id", "TEXT NOT NULL DEFAULT 'default'");
 }
 
 function hasLegacySemanticSchema(db: LocalDb) {
@@ -306,15 +484,17 @@ export function migrateLegacySemanticDb(dbPath: string) {
 
 export function openLocalDb(dbPath: string): LocalDb {
   mkdirSync(dirname(dbPath), { recursive: true });
-  migrateLegacySemanticDb(dbPath);
+  if (dbPath !== ":memory:") migrateLegacySemanticDb(dbPath);
 
   const db = new Database(dbPath);
   initializeKeywordSchema(db);
   // The local DB may contain queued credentials or workspace context. Keep the
   // database and sidecar WAL files private to the current user.
-  chmodSync(dbPath, 0o600);
-  for (const sidecar of [`${dbPath}-wal`, `${dbPath}-shm`]) {
-    if (existsSync(sidecar)) chmodSync(sidecar, 0o600);
+  if (dbPath !== ":memory:") {
+    chmodSync(dbPath, 0o600);
+    for (const sidecar of [`${dbPath}-wal`, `${dbPath}-shm`]) {
+      if (existsSync(sidecar)) chmodSync(sidecar, 0o600);
+    }
   }
 
   return db;

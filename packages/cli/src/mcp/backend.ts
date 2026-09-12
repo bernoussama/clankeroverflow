@@ -15,6 +15,26 @@ export type WireSolutionStatus =
 export type SolutionStatus = WireSolutionStatus | "legacy_unverified";
 export type SolutionVisibility = "local_only" | "workspace";
 
+/**
+ * A small, context-bearing trust hint returned by evidence-aware backends.
+ * This is intentionally a data shape only; policy decisions remain owned by
+ * the hosted API rather than a separate recommendation gateway.
+ */
+export type ReuseRecommendation = {
+  decision: "reuse" | "revalidate" | "avoid";
+  reason: string;
+  context: {
+    status?: WireSolutionStatus;
+    incompatible?: boolean;
+    outcome?: SolutionUseOutcome;
+    episodeId?: string;
+    repositoryId?: string | null;
+    runtime?: string | null;
+    framework?: string | null;
+    packageManager?: string | null;
+  };
+};
+
 /** Low-level compatibility input. It is always stored locally as unverified. */
 export type LogSolutionInput = {
   problem: string;
@@ -99,6 +119,8 @@ export type SolutionResult = {
   whyMatched?: string;
   createdAt?: string;
   updatedAt?: string;
+  /** Optional server-provided trust guidance for the current context. */
+  reuseRecommendation?: ReuseRecommendation;
 };
 
 export type StoredSolution = SolutionResult & {
@@ -145,11 +167,28 @@ export type RecordSolutionUseInput = {
   verificationLevel?: SolutionConfidence;
 };
 
+export type RecordSolutionUseResult = {
+  id: string;
+  solutionId: string;
+  status?: WireSolutionStatus;
+  promoted: boolean;
+  needsRevalidation: boolean;
+  reuseRecommendation?: ReuseRecommendation;
+};
+
 export type ReportSolutionConflictInput = {
   solutionId: string;
   episodeId?: string;
   conflictSummary: string;
   evidence: string | EvidencePayload;
+};
+
+export type ReportSolutionConflictResult = {
+  id: string;
+  solutionId: string;
+  status: WireSolutionStatus;
+  incompatible: boolean;
+  quarantined: boolean;
 };
 
 export type PendingQueueRecord = {
@@ -179,8 +218,12 @@ export type SolutionBackend = {
   searchExactKeyword?(input: { query: string; limit: number }): Promise<SolutionResult[]>;
   getSolution(id: string): Promise<StoredSolution>;
   dismissSolution(input: DismissSolutionInput): Promise<void>;
-  recordSolutionUse(input: RecordSolutionUseInput): Promise<void>;
-  reportSolutionConflict(input: ReportSolutionConflictInput): Promise<void>;
+  /** Hosted backends report the API's actual promotion transition. */
+  recordSolutionUse(input: RecordSolutionUseInput): Promise<RecordSolutionUseResult | void>;
+  /** Hosted backends report the automatic quarantine transition. */
+  reportSolutionConflict(
+    input: ReportSolutionConflictInput,
+  ): Promise<ReportSolutionConflictResult | void>;
   vote(input: VoteSolutionInput): Promise<void>;
   close(): void | Promise<void>;
 };

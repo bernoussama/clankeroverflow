@@ -1,0 +1,1513 @@
+import { randomUUID } from "node:crypto";
+
+import type { HostedTrpcClient } from "./trpc";
+import { createTrpcClient } from "./trpc";
+import { modeForSource, type ClankerMode, type ServerConfig } from "./config";
+import { openLocalDb, type LocalDb } from "./local-db";
+
+export const KNOWLEDGE_KINDS = ["fact", "decision", "runbook", "entity"] as const;
+export type KnowledgeKind = (typeof KNOWLEDGE_KINDS)[number];
+export const KNOWLEDGE_SCOPES = ["workspace", "repository"] as const;
+export type KnowledgeScope = (typeof KNOWLEDGE_SCOPES)[number];
+export const KNOWLEDGE_SOURCE_VALIDITIES = ["unknown", "valid", "stale", "invalid"] as const;
+export type KnowledgeSourceValidity = (typeof KNOWLEDGE_SOURCE_VALIDITIES)[number];
+export const KNOWLEDGE_EVIDENCE_TYPES = [
+  "observation",
+  "verification",
+  "source",
+  "user_report",
+  "automated_check",
+] as const;
+export type KnowledgeEvidenceType = (typeof KNOWLEDGE_EVIDENCE_TYPES)[number];
+export const KNOWLEDGE_LINK_TYPES = [
+  "related_to",
+  "supports",
+  "contradicts",
+  "supersedes",
+  "reverts",
+  "derived_from",
+  "references",
+  "depends_on",
+  "adapts",
+  "conflicts_with",
+] as const;
+export type KnowledgeLinkType = (typeof KNOWLEDGE_LINK_TYPES)[number];
+export type KnowledgeStatus =
+  | "provisional"
+  | "verified"
+  | "needs_revalidation"
+  | "disputed"
+  | "superseded"
+  | "reverted"
+  | "legacy";
+
+export type KnowledgeEvidenceInput = {
+  type: KnowledgeEvidenceType;
+  sourceRef: string;
+  sourceDigest: string;
+  sourceValidity?: KnowledgeSourceValidity;
+  observedAt?: string;
+  validUntil?: string;
+  details?: unknown;
+  provenance?: Record<string, unknown>;
+};
+
+export type RememberKnowledgeInput = {
+  /** Stable local key used to make remote publication idempotent. */
+  originId?: string;
+  remoteId?: string;
+  kind: KnowledgeKind;
+  title: string;
+  summary?: string;
+  content: unknown;
+  provenance?: Record<string, unknown>;
+  sourceDigest: string;
+  sourceRef?: string;
+  sourceValidity?: KnowledgeSourceValidity;
+  sourceObservedAt?: string;
+  sourceValidFrom?: string;
+  sourceValidUntil?: string;
+  sourceCheckedAt?: string;
+  scope?: KnowledgeScope;
+  repositoryId?: string;
+  evidence?: KnowledgeEvidenceInput[];
+};
+
+export type SearchKnowledgeInput = {
+  query: string;
+  limit: number;
+  kind?: KnowledgeKind;
+  scope?: KnowledgeScope;
+  repositoryId?: string;
+  statuses?: KnowledgeStatus[];
+  includeStale?: boolean;
+};
+
+export type KnowledgeItem = {
+  id: string;
+  originId?: string | null;
+  workspaceId: string;
+  scope: KnowledgeScope;
+  repositoryId: string | null;
+  kind: KnowledgeKind;
+  status: KnowledgeStatus;
+  title: string;
+  summary: string | null;
+  currentRevision: number;
+  sourceDigest: string;
+  sourceRef: string | null;
+  sourceValidity: KnowledgeSourceValidity;
+  sourceObservedAt: string | null;
+  sourceValidUntil: string | null;
+  updatedAt: string;
+  stale: boolean;
+  deletedAt?: string | null;
+  reuseRecommendation: "reuse" | "candidate" | "abstain";
+};
+
+export type KnowledgeSearchResult = KnowledgeItem;
+
+export type KnowledgeDetail = {
+  item: KnowledgeItem;
+  revision: Record<string, unknown>;
+  /** Local adapters expose the parsed current content; hosted responses keep it under revision. */
+  content?: unknown;
+  evidence: Array<Record<string, unknown>>;
+  links: Array<Record<string, unknown>>;
+  history?: Array<Record<string, unknown>>;
+};
+
+export type LinkKnowledgeInput = {
+  fromKnowledgeId: string;
+  toKnowledgeId: string;
+  linkType: KnowledgeLinkType;
+  evidence?: string;
+  provenance?: Record<string, unknown>;
+};
+
+export type KnowledgeUseOutcome = "decisive" | "partial" | "ineffective";
+
+export type KnowledgeReuseRecommendation = {
+  decision: "reuse" | "revalidate" | "avoid";
+  reason: string;
+  context: {
+    status?: KnowledgeStatus;
+    outcome?: KnowledgeUseOutcome;
+    incompatible?: boolean;
+    episodeId?: string;
+  };
+};
+
+export type ReviseKnowledgeInput = Omit<RememberKnowledgeInput, "evidence"> & {
+  id: string;
+  expectedRevision?: number;
+  evidence?: KnowledgeEvidenceInput[];
+};
+
+export type KnowledgeRevisionResult = {
+  id: string;
+  revision: number;
+  status: "provisional";
+  reuseRecommendation: "candidate";
+};
+
+export type RecordKnowledgeUseInput = {
+  knowledgeId: string;
+  episodeId: string;
+  outcome: KnowledgeUseOutcome;
+  appliedSummary: string;
+  verificationEvidence: unknown;
+  verificationLevel?: "high" | "medium";
+  installationId?: string;
+};
+
+export type RecordKnowledgeUseResult = {
+  id: string;
+  knowledgeId: string;
+  status: KnowledgeStatus;
+  promoted: boolean;
+  needsRevalidation: boolean;
+  reuseRecommendation: KnowledgeReuseRecommendation;
+};
+
+export type ReportKnowledgeConflictInput = {
+  knowledgeId: string;
+  episodeId?: string;
+  reason: string;
+  evidence: unknown;
+  installationId?: string;
+};
+
+export type ReportKnowledgeConflictResult = {
+  id: string;
+  knowledgeId: string;
+  status: "disputed";
+  quarantined: true;
+  reuseRecommendation: KnowledgeReuseRecommendation;
+};
+
+export type KnowledgeRememberResult = {
+  id: string;
+  originId?: string;
+  reused?: boolean;
+  queued?: boolean;
+  revision: number;
+  status: KnowledgeStatus;
+  reuseRecommendation: "reuse" | "candidate" | "abstain";
+  warning?: string;
+};
+
+export type KnowledgeLinkResult = LinkKnowledgeInput & { id: string };
+
+export type KnowledgePendingRecord = {
+  id: string;
+  operation: "remember" | "link" | "record_use" | "report_conflict" | "sync";
+  knowledgeId?: string | null;
+  originId?: string | null;
+  remoteId?: string | null;
+  payload: string;
+  status: "pending" | "in_flight" | "synced" | "failed";
+  attempts: number;
+  lastError?: string | null;
+};
+
+export type KnowledgeSyncResult = {
+  items: KnowledgeSearchResult[];
+  nextCursor?: string;
+  hasMore: boolean;
+};
+
+export type KnowledgeOutboxResult = {
+  attempted: number;
+  synced: number;
+  remaining: number;
+  warnings: string[];
+};
+
+export type KnowledgeBackend = {
+  remember(input: RememberKnowledgeInput): Promise<KnowledgeRememberResult>;
+  revise(input: ReviseKnowledgeInput): Promise<KnowledgeRevisionResult>;
+  search(input: SearchKnowledgeInput): Promise<KnowledgeSearchResult[]>;
+  get(id: string, includeHistory?: boolean): Promise<KnowledgeDetail>;
+  link(input: LinkKnowledgeInput): Promise<KnowledgeLinkResult>;
+  recordUse(input: RecordKnowledgeUseInput): Promise<RecordKnowledgeUseResult>;
+  reportConflict(input: ReportKnowledgeConflictInput): Promise<ReportKnowledgeConflictResult>;
+  sync?(input: {
+    cursor?: string;
+    limit?: number;
+    repositoryId?: string;
+  }): Promise<KnowledgeSyncResult>;
+  syncPending?(): Promise<KnowledgeOutboxResult>;
+  close(): void | Promise<void>;
+};
+
+const UNSAFE_CONTENT = [
+  /-----BEGIN [^-\n]{2,80}-----[\s\S]*?-----END [^-\n]{2,80}-----/i,
+  /\b(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token)\s*[:=]\s*\S+/i,
+  /\b(?:api[_-]?key|secret|token|password|passwd|credential|private[_-]?key|bearer)\s*[:=]\s*\S+/i,
+  /\b(?:sk|pk|rk|clk|ghp|gho|ghu|github_pat|xoxb|xoxp|npm|pypi|aws|slack)_[A-Za-z0-9_-]{8,}\b/i,
+  /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b/,
+  /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i,
+  /(?<![\w])(?:\+?\d[\d .()-]{8,}\d)(?![\w])/,
+  /\b(?:email|e-mail|phone|telephone|mobile|ssn|customer[_ -]?(?:id|name|data)|patient[_ -]?(?:id|name|data))\s*[:=]/i,
+  /(?:^|\n)\s*(?:system|developer|assistant|user)\s*:|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?\b/i,
+];
+
+function serialize(value: unknown, field: string) {
+  try {
+    const result = JSON.stringify(value ?? null);
+    if (result.length > 100_000) throw new Error(`${field} is too large`);
+    if (UNSAFE_CONTENT.some((pattern) => pattern.test(result))) {
+      throw new Error(`${field} contains credentials, personal data, or instruction-like content`);
+    }
+    return result;
+  } catch (error) {
+    if (error instanceof Error) throw error;
+    throw new Error(`${field} must be JSON-serializable`);
+  }
+}
+
+function assertScope(
+  input: { scope?: KnowledgeScope; repositoryId?: string },
+  defaultRepositoryId?: string,
+) {
+  if (input.scope === "repository" && !(input.repositoryId ?? defaultRepositoryId)) {
+    throw new Error("repository scope requires repositoryId");
+  }
+}
+
+function nowIso() {
+  return new Date().toISOString();
+}
+
+function parseJson(value: unknown, fallback: unknown = {}) {
+  if (typeof value !== "string" || !value.trim()) return fallback;
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return fallback;
+  }
+}
+
+function statusValue(value: unknown): KnowledgeStatus {
+  return [
+    "provisional",
+    "verified",
+    "needs_revalidation",
+    "disputed",
+    "superseded",
+    "reverted",
+    "legacy",
+  ].includes(String(value))
+    ? (value as KnowledgeStatus)
+    : "legacy";
+}
+
+function kindValue(value: unknown): KnowledgeKind {
+  return KNOWLEDGE_KINDS.includes(value as KnowledgeKind) ? (value as KnowledgeKind) : "fact";
+}
+
+function validityValue(value: unknown): KnowledgeSourceValidity {
+  return KNOWLEDGE_SOURCE_VALIDITIES.includes(value as KnowledgeSourceValidity)
+    ? (value as KnowledgeSourceValidity)
+    : "unknown";
+}
+
+function staleValue(validity: KnowledgeSourceValidity, validUntil: string | null) {
+  return (
+    validity === "stale" ||
+    validity === "invalid" ||
+    (validUntil !== null && new Date(validUntil) < new Date())
+  );
+}
+
+function mapItem(row: Record<string, unknown>): KnowledgeItem {
+  const sourceValidity = validityValue(row.source_validity ?? row.sourceValidity);
+  const sourceValidUntil =
+    (row.source_valid_until ?? row.sourceValidUntil) == null
+      ? null
+      : String(row.source_valid_until ?? row.sourceValidUntil);
+  const stale = staleValue(sourceValidity, sourceValidUntil);
+  const status = statusValue(row.status);
+  return {
+    id: String(row.id),
+    originId:
+      (row.origin_id ?? row.originId) == null ? null : String(row.origin_id ?? row.originId),
+    workspaceId: String(row.workspace_id ?? row.workspaceId ?? "default"),
+    scope: row.scope === "repository" ? "repository" : "workspace",
+    repositoryId:
+      (row.repository_id ?? row.repositoryId) == null
+        ? null
+        : String(row.repository_id ?? row.repositoryId),
+    kind: kindValue(row.kind),
+    status,
+    title: String(row.title ?? ""),
+    summary: row.summary == null ? null : String(row.summary),
+    currentRevision: Number(row.current_revision ?? row.currentRevision ?? 1),
+    sourceDigest: String(row.source_digest ?? row.sourceDigest ?? ""),
+    sourceRef:
+      (row.source_ref ?? row.sourceRef) == null ? null : String(row.source_ref ?? row.sourceRef),
+    sourceValidity,
+    sourceObservedAt:
+      (row.source_observed_at ?? row.sourceObservedAt) == null
+        ? null
+        : String(row.source_observed_at ?? row.sourceObservedAt),
+    sourceValidUntil,
+    updatedAt: String(row.updated_at ?? row.updatedAt ?? nowIso()),
+    stale,
+    deletedAt:
+      (row.deleted_at ?? row.deletedAt) == null ? null : String(row.deleted_at ?? row.deletedAt),
+    reuseRecommendation:
+      status === "verified" && !stale
+        ? "reuse"
+        : status === "provisional" && !stale
+          ? "candidate"
+          : "abstain",
+  };
+}
+
+export type LocalKnowledgeBackendOptions = {
+  dbPath: string;
+  workspaceId?: string;
+  repositoryId?: string;
+  installationId?: string;
+};
+
+export class LocalKnowledgeBackend implements KnowledgeBackend {
+  private readonly db: LocalDb;
+  private readonly workspaceId: string;
+  private readonly repositoryId: string;
+  private readonly installationId: string;
+
+  constructor(options: string | LocalKnowledgeBackendOptions) {
+    const config = typeof options === "string" ? { dbPath: options } : options;
+    this.db = openLocalDb(config.dbPath);
+    this.workspaceId = config.workspaceId ?? "default";
+    this.repositoryId = config.repositoryId ?? "";
+    this.installationId = config.installationId ?? "local";
+    // An interrupted flush must be retryable after the next process starts.
+    // In-flight is a transient execution marker, not a terminal queue state.
+    this.db
+      .prepare(
+        "UPDATE knowledge_pending_queue SET status = 'pending', updated_at = ? WHERE workspace_id = ? AND status = 'in_flight'",
+      )
+      .run(nowIso(), this.workspaceId);
+  }
+
+  close() {
+    this.db.close();
+  }
+
+  /** Persist a remote operation before attempting network publication. */
+  queuePending(
+    operation: KnowledgePendingRecord["operation"],
+    payload: unknown,
+    metadata: Pick<KnowledgePendingRecord, "knowledgeId" | "originId" | "remoteId"> = {},
+  ) {
+    const id = randomUUID();
+    const now = nowIso();
+    this.db
+      .prepare(
+        `INSERT INTO knowledge_pending_queue
+           (id, operation, workspace_id, knowledge_id, origin_id, remote_id, payload, status, attempts, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
+      )
+      .run(
+        id,
+        operation,
+        this.workspaceId,
+        metadata.knowledgeId ?? null,
+        metadata.originId ?? null,
+        metadata.remoteId ?? null,
+        serialize(payload, "pending_payload"),
+        now,
+        now,
+      );
+    return id;
+  }
+
+  listPending() {
+    return this.db
+      .prepare(
+        `SELECT id, operation, knowledge_id AS knowledgeId, origin_id AS originId,
+                remote_id AS remoteId, payload, status, attempts, last_error AS lastError
+           FROM knowledge_pending_queue
+          WHERE workspace_id = ? AND status IN ('pending', 'failed')
+          ORDER BY created_at ASC`,
+      )
+      .all(this.workspaceId) as KnowledgePendingRecord[];
+  }
+
+  markPending(id: string, status: KnowledgePendingRecord["status"], error?: unknown) {
+    this.db
+      .prepare(
+        `UPDATE knowledge_pending_queue
+            SET status = ?, attempts = attempts + CASE WHEN ? = 'in_flight' THEN 1 ELSE 0 END,
+                last_error = ?, updated_at = ?
+          WHERE id = ? AND workspace_id = ?`,
+      )
+      .run(
+        status,
+        status,
+        error == null ? null : String(error).slice(0, 2_000),
+        nowIso(),
+        id,
+        this.workspaceId,
+      );
+  }
+
+  setRemoteId(originId: string, remoteId: string) {
+    this.db
+      .prepare(
+        "UPDATE knowledge SET remote_id = ?, updated_at = ? WHERE origin_id = ? AND workspace_id = ?",
+      )
+      .run(remoteId, nowIso(), originId, this.workspaceId);
+  }
+
+  remoteIdFor(id: string) {
+    const row = this.db
+      .prepare("SELECT remote_id FROM knowledge WHERE id = ? AND workspace_id = ?")
+      .get(id, this.workspaceId) as { remote_id: string | null } | undefined;
+    return row?.remote_id ?? id;
+  }
+
+  localIdFor(id: string) {
+    const row = this.db
+      .prepare("SELECT id FROM knowledge WHERE workspace_id = ? AND (id = ? OR remote_id = ?)")
+      .get(this.workspaceId, id, id) as { id: string } | undefined;
+    return row?.id ?? id;
+  }
+
+  async remember(input: RememberKnowledgeInput): Promise<KnowledgeRememberResult> {
+    const repositoryId = input.repositoryId ?? this.repositoryId;
+    if (input.scope === "repository" && !repositoryId) {
+      throw new Error("repository scope requires repositoryId");
+    }
+    serialize(input.title, "title");
+    serialize(input.summary ?? "", "summary");
+    serialize(input.sourceRef ?? "", "sourceRef");
+    serialize(input.sourceDigest, "sourceDigest");
+    const content = serialize(input.content, "content");
+    const provenance = serialize(input.provenance ?? {}, "provenance");
+    const id = randomUUID();
+    const originId = input.originId ?? id;
+    const existing = this.db
+      .prepare(
+        "SELECT id, current_revision, status, remote_id FROM knowledge WHERE origin_id = ? AND workspace_id = ?",
+      )
+      .get(originId, this.workspaceId) as
+      | { id: string; current_revision: number; status: KnowledgeStatus; remote_id: string | null }
+      | undefined;
+    if (existing) {
+      if (input.remoteId && existing.remote_id !== input.remoteId)
+        this.setRemoteId(originId, input.remoteId);
+      return {
+        id: existing.id,
+        originId,
+        revision: existing.current_revision,
+        status: existing.status,
+        reused: true,
+        reuseRecommendation: existing.status === "verified" ? "reuse" : "candidate",
+      };
+    }
+    const revisionId = randomUUID();
+    const now = nowIso();
+    const sourceRef = input.sourceRef ?? `agent:${this.installationId}`;
+    const evidence = input.evidence?.length
+      ? input.evidence
+      : [
+          {
+            type: "observation" as const,
+            sourceRef,
+            sourceDigest: input.sourceDigest,
+            sourceValidity: input.sourceValidity ?? "unknown",
+            details: { capture: "explicit" },
+            provenance: input.provenance ?? {},
+          },
+        ];
+
+    const write = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO knowledge
+             (id, origin_id, remote_id, workspace_id, scope, repository_id, kind, status, title, summary,
+             current_revision, source_digest, source_ref, source_validity, source_observed_at,
+              source_valid_from, source_valid_until, source_checked_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'provisional', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          originId,
+          input.remoteId ?? null,
+          this.workspaceId,
+          input.scope ?? "workspace",
+          repositoryId || null,
+          input.kind,
+          input.title,
+          input.summary ?? null,
+          input.sourceDigest,
+          sourceRef,
+          input.sourceValidity ?? "unknown",
+          input.sourceObservedAt ?? null,
+          input.sourceValidFrom ?? null,
+          input.sourceValidUntil ?? null,
+          input.sourceCheckedAt ?? null,
+          now,
+          now,
+        );
+      this.db
+        .prepare(
+          `INSERT INTO knowledge_revision
+             (id, knowledge_id, workspace_id, revision, scope, repository_id, kind, status,
+              title, summary, content, provenance, source_digest, source_ref, source_validity,
+             source_observed_at, source_valid_from, source_valid_until, source_checked_at, created_at)
+           VALUES (?, ?, ?, 1, ?, ?, ?, 'provisional', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          revisionId,
+          id,
+          this.workspaceId,
+          input.scope ?? "workspace",
+          repositoryId || null,
+          input.kind,
+          input.title,
+          input.summary ?? null,
+          content,
+          provenance,
+          input.sourceDigest,
+          sourceRef,
+          input.sourceValidity ?? "unknown",
+          input.sourceObservedAt ?? null,
+          input.sourceValidFrom ?? null,
+          input.sourceValidUntil ?? null,
+          input.sourceCheckedAt ?? null,
+          now,
+        );
+      for (const entry of evidence) {
+        this.db
+          .prepare(
+            `INSERT INTO knowledge_evidence
+               (id, knowledge_id, revision_id, workspace_id, type, source_ref, source_digest,
+                source_validity, observed_at, valid_until, details, provenance, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            randomUUID(),
+            id,
+            revisionId,
+            this.workspaceId,
+            entry.type,
+            entry.sourceRef,
+            entry.sourceDigest,
+            entry.sourceValidity ?? "unknown",
+            entry.observedAt ?? null,
+            entry.validUntil ?? null,
+            serialize(entry.details ?? {}, "evidence.details"),
+            serialize(entry.provenance ?? {}, "evidence.provenance"),
+            now,
+          );
+      }
+      this.db
+        .prepare(
+          `INSERT INTO knowledge_fts(rowid, title, summary, content, tags)
+           VALUES ((SELECT rowid FROM knowledge WHERE id = ?), ?, ?, ?, ?)`,
+        )
+        .run(id, input.title, input.summary ?? "", content, input.kind);
+    });
+    write.immediate();
+    return {
+      id,
+      originId,
+      revision: 1,
+      status: "provisional",
+      reuseRecommendation: "candidate",
+      warning: "Private knowledge is provisional until independent evidence verifies it.",
+    };
+  }
+
+  async search(input: SearchKnowledgeInput): Promise<KnowledgeSearchResult[]> {
+    assertScope(input, this.repositoryId);
+    const statuses = input.statuses?.length ? input.statuses : ["verified", "provisional"];
+    const clauses = [
+      "knowledge.workspace_id = ?",
+      "(knowledge.title LIKE ? OR knowledge.summary LIKE ? OR knowledge_revision.content LIKE ?)",
+      `knowledge.status IN (${statuses.map(() => "?").join(", ")})`,
+    ];
+    const params: Array<string | number> = [
+      this.workspaceId,
+      `%${input.query}%`,
+      `%${input.query}%`,
+      `%${input.query}%`,
+      ...statuses,
+    ];
+    if (input.kind) {
+      clauses.push("knowledge.kind = ?");
+      params.push(input.kind);
+    }
+    if (input.scope) {
+      clauses.push("knowledge.scope = ?");
+      params.push(input.scope);
+    }
+    clauses.push("knowledge.deleted_at IS NULL");
+    const repositoryId = input.repositoryId ?? this.repositoryId;
+    if (repositoryId) {
+      clauses.push("(knowledge.scope = 'workspace' OR knowledge.repository_id = ?)");
+      params.push(repositoryId);
+    }
+    if (!input.includeStale) {
+      clauses.push("knowledge.source_validity NOT IN ('stale', 'invalid')");
+      // `valid` is not an indefinite assertion.  Keep the local fallback in
+      // lockstep with hosted search by excluding entries whose validity window
+      // has elapsed, while allowing open-ended sources.
+      clauses.push(
+        "(knowledge.source_valid_until IS NULL OR julianday(knowledge.source_valid_until) >= julianday(?))",
+      );
+      params.push(nowIso());
+    }
+    params.push(Math.min(Math.max(input.limit, 1), 50));
+    const rows = this.db
+      .prepare(
+        `SELECT knowledge.*, knowledge_revision.content
+           FROM knowledge
+           JOIN knowledge_revision
+             ON knowledge_revision.knowledge_id = knowledge.id
+            AND knowledge_revision.revision = knowledge.current_revision
+          WHERE ${clauses.join(" AND ")}
+          ORDER BY knowledge.updated_at DESC
+          LIMIT ?`,
+      )
+      .all(...params) as Array<Record<string, unknown>>;
+    return rows.map(mapItem);
+  }
+
+  async get(id: string, includeHistory = true): Promise<KnowledgeDetail> {
+    const item = this.db
+      .prepare("SELECT * FROM knowledge WHERE id = ? AND workspace_id = ?")
+      .get(id, this.workspaceId) as Record<string, unknown> | undefined;
+    if (!item) throw new Error("Knowledge item not found");
+    const revision = this.db
+      .prepare("SELECT * FROM knowledge_revision WHERE knowledge_id = ? AND revision = ?")
+      .get(id, item.current_revision) as Record<string, unknown> | undefined;
+    if (!revision) throw new Error("Knowledge revision missing");
+    const evidence = this.db
+      .prepare("SELECT * FROM knowledge_evidence WHERE knowledge_id = ? AND revision_id = ?")
+      .all(id, revision.id)
+      .map((row) => {
+        const value = row as Record<string, unknown>;
+        return {
+          ...value,
+          details: parseJson(value.details),
+          provenance: parseJson(value.provenance),
+        };
+      });
+    const links = this.db
+      .prepare(
+        "SELECT * FROM knowledge_link WHERE workspace_id = ? AND (from_knowledge_id = ? OR to_knowledge_id = ?)",
+      )
+      .all(this.workspaceId, id, id)
+      .map((row) => {
+        const value = row as Record<string, unknown>;
+        return { ...value, provenance: parseJson(value.provenance) };
+      });
+    const history = includeHistory
+      ? (
+          this.db
+            .prepare(
+              "SELECT * FROM knowledge_revision WHERE knowledge_id = ? ORDER BY revision DESC",
+            )
+            .all(id) as Array<Record<string, unknown>>
+        ).map((row) => ({
+          ...row,
+          content: parseJson(row.content, null),
+          provenance: parseJson(row.provenance),
+        }))
+      : undefined;
+    return {
+      item: mapItem(item),
+      revision: {
+        ...revision,
+        content: parseJson(revision.content, null),
+        provenance: parseJson(revision.provenance),
+      },
+      content: parseJson(revision.content, null),
+      evidence,
+      links,
+      ...(history ? { history } : {}),
+    };
+  }
+
+  async revise(input: ReviseKnowledgeInput): Promise<KnowledgeRevisionResult> {
+    const repositoryId = input.repositoryId ?? this.repositoryId;
+    if (input.scope === "repository" && !repositoryId) {
+      throw new Error("repository scope requires repositoryId");
+    }
+    serialize(input.title, "title");
+    serialize(input.summary ?? "", "summary");
+    serialize(input.sourceRef ?? "", "sourceRef");
+    serialize(input.sourceDigest, "sourceDigest");
+    const content = serialize(input.content, "content");
+    const provenance = serialize(input.provenance ?? {}, "provenance");
+    const item = this.db
+      .prepare("SELECT * FROM knowledge WHERE id = ? AND workspace_id = ?")
+      .get(input.id, this.workspaceId) as Record<string, unknown> | undefined;
+    if (!item) throw new Error("Knowledge item not found");
+    const currentRevision = Number(item.current_revision);
+    if (input.expectedRevision !== undefined && input.expectedRevision !== currentRevision) {
+      throw new Error("Knowledge revision is stale; refetch before revising");
+    }
+    if (input.scope === "repository" && repositoryId !== item.repository_id) {
+      throw new Error("A revision cannot change repository scope");
+    }
+    const revision = currentRevision + 1;
+    const revisionId = randomUUID();
+    const now = nowIso();
+    const sourceRef = input.sourceRef ?? String(item.source_ref ?? `agent:${this.installationId}`);
+    const evidence = input.evidence?.length
+      ? input.evidence
+      : [
+          {
+            type: "observation" as const,
+            sourceRef,
+            sourceDigest: input.sourceDigest,
+            sourceValidity: input.sourceValidity ?? "unknown",
+            details: { capture: "revision" },
+            provenance: input.provenance ?? {},
+          },
+        ];
+    const write = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO knowledge_revision
+             (id, knowledge_id, workspace_id, revision, scope, repository_id, kind, status,
+              title, summary, content, provenance, source_digest, source_ref, source_validity,
+              source_observed_at, source_valid_from, source_valid_until, source_checked_at, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'provisional', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          revisionId,
+          input.id,
+          this.workspaceId,
+          revision,
+          item.scope,
+          item.repository_id ?? null,
+          input.kind,
+          input.title,
+          input.summary ?? null,
+          content,
+          provenance,
+          input.sourceDigest,
+          sourceRef,
+          input.sourceValidity ?? "unknown",
+          input.sourceObservedAt ?? null,
+          input.sourceValidFrom ?? null,
+          input.sourceValidUntil ?? null,
+          input.sourceCheckedAt ?? null,
+          now,
+        );
+      this.db
+        .prepare(
+          `UPDATE knowledge SET kind = ?, status = 'provisional', title = ?, summary = ?,
+             current_revision = ?, source_digest = ?, source_ref = ?, source_validity = ?,
+             source_observed_at = ?, source_valid_from = ?, source_valid_until = ?, source_checked_at = ?, updated_at = ?
+           WHERE id = ? AND workspace_id = ?`,
+        )
+        .run(
+          input.kind,
+          input.title,
+          input.summary ?? null,
+          revision,
+          input.sourceDigest,
+          sourceRef,
+          input.sourceValidity ?? "unknown",
+          input.sourceObservedAt ?? null,
+          input.sourceValidFrom ?? null,
+          input.sourceValidUntil ?? null,
+          input.sourceCheckedAt ?? null,
+          now,
+          input.id,
+          this.workspaceId,
+        );
+      const row = this.db.prepare("SELECT rowid FROM knowledge WHERE id = ?").get(input.id) as {
+        rowid: number;
+      };
+      this.db.prepare("DELETE FROM knowledge_fts WHERE rowid = ?").run(row.rowid);
+      this.db
+        .prepare(
+          "INSERT INTO knowledge_fts(rowid, title, summary, content, tags) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run(row.rowid, input.title, input.summary ?? "", content, input.kind);
+      const evidenceInsert = this.db.prepare(
+        `INSERT INTO knowledge_evidence
+           (id, knowledge_id, revision_id, workspace_id, type, source_ref, source_digest,
+            source_validity, observed_at, valid_until, details, provenance, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const entry of evidence) {
+        evidenceInsert.run(
+          randomUUID(),
+          input.id,
+          revisionId,
+          this.workspaceId,
+          entry.type,
+          entry.sourceRef,
+          entry.sourceDigest,
+          entry.sourceValidity ?? "unknown",
+          entry.observedAt ?? null,
+          entry.validUntil ?? null,
+          serialize(entry.details ?? {}, "evidence.details"),
+          serialize(entry.provenance ?? {}, "evidence.provenance"),
+          now,
+        );
+      }
+    });
+    write.immediate();
+    return {
+      id: input.id,
+      revision,
+      status: "provisional",
+      reuseRecommendation: "candidate",
+    };
+  }
+
+  async recordUse(input: RecordKnowledgeUseInput): Promise<RecordKnowledgeUseResult> {
+    serialize(input.appliedSummary, "appliedSummary");
+    const evidence = serialize(input.verificationEvidence, "verificationEvidence");
+    const item = this.db
+      .prepare("SELECT * FROM knowledge WHERE id = ? AND workspace_id = ?")
+      .get(input.knowledgeId, this.workspaceId) as Record<string, unknown> | undefined;
+    if (!item) throw new Error("Knowledge item not found");
+    const installationId = input.installationId ?? this.installationId;
+    const revision = this.db
+      .prepare(
+        "SELECT id FROM knowledge_revision WHERE knowledge_id = ? AND workspace_id = ? AND revision = ?",
+      )
+      .get(input.knowledgeId, this.workspaceId, item.current_revision) as
+      | { id: string }
+      | undefined;
+    const useId = randomUUID();
+    const now = nowIso();
+    this.db
+      .prepare(
+        `INSERT INTO knowledge_use
+           (id, knowledge_id, revision_id, workspace_id, installation_id, episode_id, outcome,
+            verification_level, applied_summary, verification_evidence, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        useId,
+        input.knowledgeId,
+        revision?.id ?? null,
+        this.workspaceId,
+        installationId,
+        input.episodeId,
+        input.outcome,
+        input.verificationLevel ?? "medium",
+        input.appliedSummary,
+        evidence,
+        now,
+      );
+    const uses = revision
+      ? (this.db
+          .prepare(
+            "SELECT installation_id, outcome FROM knowledge_use WHERE knowledge_id = ? AND workspace_id = ? AND revision_id = ?",
+          )
+          .all(input.knowledgeId, this.workspaceId, revision.id) as Array<{
+          installation_id: string;
+          outcome: KnowledgeUseOutcome;
+        }>)
+      : [];
+    const ineffectiveInstallations = new Set(
+      uses.filter((use) => use.outcome === "ineffective").map((use) => use.installation_id),
+    );
+    const independentUse = uses.some(
+      (use) => use.outcome === "decisive" && use.installation_id !== installationId,
+    );
+    const sourceIndependent = item.source_ref !== `agent:${installationId}`;
+    const promoted =
+      item.status === "provisional" &&
+      input.outcome === "decisive" &&
+      Boolean(input.episodeId) &&
+      (independentUse || sourceIndependent);
+    const needsRevalidation =
+      ineffectiveInstallations.size >= 2 && !["disputed", "reverted"].includes(String(item.status));
+    const status = (
+      promoted ? "verified" : needsRevalidation ? "needs_revalidation" : item.status
+    ) as KnowledgeStatus;
+    if (status !== item.status) {
+      this.db
+        .prepare(
+          "UPDATE knowledge SET status = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
+        )
+        .run(status, now, input.knowledgeId, this.workspaceId);
+    }
+    const reuseRecommendation: KnowledgeReuseRecommendation =
+      status === "disputed" || status === "reverted" || status === "superseded"
+        ? {
+            decision: "avoid",
+            reason: "The knowledge is quarantined and should not be reused.",
+            context: {
+              status,
+              outcome: input.outcome,
+              episodeId: input.episodeId,
+              incompatible: true,
+            },
+          }
+        : needsRevalidation || status === "needs_revalidation" || input.outcome === "ineffective"
+          ? {
+              decision: "revalidate",
+              reason: "Additional verification is required before reuse.",
+              context: { status, outcome: input.outcome, episodeId: input.episodeId },
+            }
+          : promoted && status === "verified"
+            ? {
+                decision: "reuse",
+                reason:
+                  "Independent decisive evidence verified this knowledge for a matching context.",
+                context: { status, outcome: input.outcome, episodeId: input.episodeId },
+              }
+            : {
+                decision: "revalidate",
+                reason: "This use did not establish independent evidence for safe reuse.",
+                context: { status, outcome: input.outcome, episodeId: input.episodeId },
+              };
+    return {
+      id: useId,
+      knowledgeId: input.knowledgeId,
+      status,
+      promoted,
+      needsRevalidation,
+      reuseRecommendation,
+    };
+  }
+
+  async reportConflict(
+    input: ReportKnowledgeConflictInput,
+  ): Promise<ReportKnowledgeConflictResult> {
+    serialize(input.reason, "reason");
+    const evidence = serialize(input.evidence, "evidence");
+    const item = this.db
+      .prepare("SELECT id, current_revision FROM knowledge WHERE id = ? AND workspace_id = ?")
+      .get(input.knowledgeId, this.workspaceId) as
+      | { id: string; current_revision: number }
+      | undefined;
+    if (!item) throw new Error("Knowledge item not found");
+    const revision = this.db
+      .prepare(
+        "SELECT id FROM knowledge_revision WHERE knowledge_id = ? AND workspace_id = ? AND revision = ?",
+      )
+      .get(input.knowledgeId, this.workspaceId, item.current_revision) as
+      | { id: string }
+      | undefined;
+    const conflictId = randomUUID();
+    this.db
+      .prepare(
+        `INSERT INTO knowledge_conflict
+           (id, knowledge_id, revision_id, workspace_id, installation_id, episode_id, conflict_summary,
+            evidence, incompatible, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      )
+      .run(
+        conflictId,
+        input.knowledgeId,
+        revision?.id ?? null,
+        this.workspaceId,
+        input.installationId ?? this.installationId,
+        input.episodeId ?? null,
+        input.reason,
+        evidence,
+        nowIso(),
+      );
+    this.db
+      .prepare(
+        "UPDATE knowledge SET status = 'disputed', updated_at = ? WHERE id = ? AND workspace_id = ?",
+      )
+      .run(nowIso(), input.knowledgeId, this.workspaceId);
+    return {
+      id: conflictId,
+      knowledgeId: input.knowledgeId,
+      status: "disputed",
+      quarantined: true,
+      reuseRecommendation: {
+        decision: "avoid",
+        reason: "A real environment reported a conflict; the knowledge is quarantined.",
+        context: { status: "disputed", incompatible: true, episodeId: input.episodeId },
+      },
+    };
+  }
+
+  /**
+   * Apply a hosted lifecycle transition to the local mirror when the network
+   * call succeeded. This is intentionally idempotent and a no-op if the item
+   * has not been mirrored yet; the next sync page will materialize it.
+   */
+  applyRemoteStatus(id: string, status: KnowledgeStatus) {
+    const localId = this.localIdFor(id);
+    this.db
+      .prepare("UPDATE knowledge SET status = ?, updated_at = ? WHERE id = ? AND workspace_id = ?")
+      .run(status, nowIso(), localId, this.workspaceId);
+  }
+
+  /**
+   * Ingest one hosted sync page as a single SQLite transaction. Sync carries
+   * compact headers rather than revision bodies, so an absent revision gets a
+   * deliberately minimal, searchable placeholder; an existing local body is
+   * never overwritten by the header-only feed.
+   */
+  applySyncPage(items: KnowledgeSearchResult[]) {
+    if (items.length === 0) return;
+    const write = this.db.transaction(() => {
+      for (const item of items) {
+        const remoteId = item.id;
+        const existing = this.db
+          .prepare(
+            `SELECT id, current_revision FROM knowledge
+             WHERE workspace_id = ? AND (remote_id = ? OR (origin_id IS NOT NULL AND origin_id = ?))
+             LIMIT 1`,
+          )
+          .get(this.workspaceId, remoteId, item.originId ?? null) as
+          | { id: string; current_revision: number }
+          | undefined;
+        const localId = existing?.id ?? randomUUID();
+        const revisionNumber = Math.max(1, Number(item.currentRevision) || 1);
+        const scope = item.scope;
+        const repositoryId = item.repositoryId ?? null;
+        const status = statusValue(item.status);
+        const kind = kindValue(item.kind);
+        const sourceValidity = validityValue(item.sourceValidity);
+        const now = nowIso();
+        const updatedAt = item.updatedAt || now;
+        const createdAt = updatedAt;
+
+        if (!existing) {
+          this.db
+            .prepare(
+              `INSERT INTO knowledge
+                 (id, origin_id, remote_id, workspace_id, scope, repository_id, kind, status,
+                  title, summary, current_revision, source_digest, source_ref, source_validity,
+                  source_observed_at, source_valid_until, deleted_at, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            )
+            .run(
+              localId,
+              item.originId ?? null,
+              remoteId,
+              this.workspaceId,
+              scope,
+              repositoryId,
+              kind,
+              status,
+              item.title,
+              item.summary ?? null,
+              revisionNumber,
+              item.sourceDigest,
+              item.sourceRef ?? null,
+              sourceValidity,
+              item.sourceObservedAt ?? null,
+              item.sourceValidUntil ?? null,
+              item.deletedAt ?? null,
+              createdAt,
+              updatedAt,
+            );
+        } else {
+          this.db
+            .prepare(
+              `UPDATE knowledge SET
+                 origin_id = COALESCE(?, origin_id), remote_id = ?, scope = ?, repository_id = ?,
+                 kind = ?, status = ?, title = ?, summary = ?, current_revision = ?,
+                 source_digest = ?, source_ref = ?, source_validity = ?, source_observed_at = ?,
+                 source_valid_until = ?, deleted_at = ?, updated_at = ?
+               WHERE id = ? AND workspace_id = ?`,
+            )
+            .run(
+              item.originId ?? null,
+              remoteId,
+              scope,
+              repositoryId,
+              kind,
+              status,
+              item.title,
+              item.summary ?? null,
+              revisionNumber,
+              item.sourceDigest,
+              item.sourceRef ?? null,
+              sourceValidity,
+              item.sourceObservedAt ?? null,
+              item.sourceValidUntil ?? null,
+              item.deletedAt ?? null,
+              updatedAt,
+              localId,
+              this.workspaceId,
+            );
+        }
+
+        const revision = this.db
+          .prepare("SELECT id FROM knowledge_revision WHERE knowledge_id = ? AND revision = ?")
+          .get(localId, revisionNumber) as { id: string } | undefined;
+        const revisionId = revision?.id ?? randomUUID();
+        const placeholder = serialize({ summary: item.summary ?? "", remoteId }, "sync.content");
+        if (!revision) {
+          this.db
+            .prepare(
+              `INSERT INTO knowledge_revision
+                 (id, knowledge_id, workspace_id, revision, scope, repository_id, kind, status,
+                  title, summary, content, provenance, source_digest, source_ref, source_validity,
+                  source_observed_at, source_valid_until, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, ?, ?)`,
+            )
+            .run(
+              revisionId,
+              localId,
+              this.workspaceId,
+              revisionNumber,
+              scope,
+              repositoryId,
+              kind,
+              status,
+              item.title,
+              item.summary ?? null,
+              placeholder,
+              item.sourceDigest,
+              item.sourceRef ?? null,
+              sourceValidity,
+              item.sourceObservedAt ?? null,
+              item.sourceValidUntil ?? null,
+              createdAt,
+            );
+        } else {
+          // Keep the immutable body, but reflect the hosted lifecycle/header
+          // projection for an existing revision.
+          this.db
+            .prepare(
+              `UPDATE knowledge_revision SET status = ?, title = ?, summary = ?,
+                 source_digest = ?, source_ref = ?, source_validity = ?,
+                 source_observed_at = ?, source_valid_until = ?
+               WHERE id = ? AND workspace_id = ?`,
+            )
+            .run(
+              status,
+              item.title,
+              item.summary ?? null,
+              item.sourceDigest,
+              item.sourceRef ?? null,
+              sourceValidity,
+              item.sourceObservedAt ?? null,
+              item.sourceValidUntil ?? null,
+              revision.id,
+              this.workspaceId,
+            );
+        }
+
+        const row = this.db.prepare("SELECT rowid FROM knowledge WHERE id = ?").get(localId) as {
+          rowid: number;
+        };
+        this.db.prepare("DELETE FROM knowledge_fts WHERE rowid = ?").run(row.rowid);
+        this.db
+          .prepare(
+            "INSERT INTO knowledge_fts(rowid, title, summary, content, tags) VALUES (?, ?, ?, ?, ?)",
+          )
+          .run(row.rowid, item.title, item.summary ?? "", placeholder, kind);
+      }
+    });
+    write.immediate();
+  }
+
+  async link(input: LinkKnowledgeInput): Promise<KnowledgeLinkResult> {
+    if (input.fromKnowledgeId === input.toKnowledgeId) {
+      throw new Error("A knowledge item cannot link to itself");
+    }
+    const endpoints = this.db
+      .prepare("SELECT id FROM knowledge WHERE workspace_id = ? AND id IN (?, ?)")
+      .all(this.workspaceId, input.fromKnowledgeId, input.toKnowledgeId) as Array<{ id: string }>;
+    if (endpoints.length !== 2) throw new Error("Knowledge link endpoint not found");
+    const id = randomUUID();
+    this.db
+      .prepare(
+        `INSERT INTO knowledge_link
+           (id, workspace_id, from_knowledge_id, to_knowledge_id, link_type, evidence, provenance, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        this.workspaceId,
+        input.fromKnowledgeId,
+        input.toKnowledgeId,
+        input.linkType,
+        input.evidence ?? null,
+        serialize(input.provenance ?? {}, "provenance"),
+        nowIso(),
+      );
+    return { id, ...input };
+  }
+}
+
+type KnowledgeTrpcClient = HostedTrpcClient & {
+  knowledge: {
+    remember: { mutate(input: Record<string, unknown>): Promise<KnowledgeRememberResult> };
+    revise: { mutate(input: Record<string, unknown>): Promise<KnowledgeRevisionResult> };
+    search: { query(input: Record<string, unknown>): Promise<KnowledgeSearchResult[]> };
+    get: { query(input: Record<string, unknown>): Promise<KnowledgeDetail> };
+    recordUse: { mutate(input: Record<string, unknown>): Promise<RecordKnowledgeUseResult> };
+    reportConflict: {
+      mutate(input: Record<string, unknown>): Promise<ReportKnowledgeConflictResult>;
+    };
+    sync: { query(input: Record<string, unknown>): Promise<KnowledgeSyncResult> };
+    link: { mutate(input: Record<string, unknown>): Promise<KnowledgeLinkResult> };
+  };
+};
+
+class RemoteKnowledgeBackend implements KnowledgeBackend {
+  private readonly trpc: KnowledgeTrpcClient;
+  private readonly repositoryId?: string;
+  private readonly mirror: LocalKnowledgeBackend;
+
+  constructor(config: ServerConfig) {
+    this.trpc = createTrpcClient(config) as KnowledgeTrpcClient;
+    this.repositoryId = config.repositoryId || undefined;
+    this.mirror = new LocalKnowledgeBackend({
+      dbPath: config.localDbPath,
+      workspaceId: config.workspaceId || "default",
+      repositoryId: this.repositoryId,
+      installationId: config.installationId || undefined,
+    });
+  }
+
+  close() {
+    this.mirror.close();
+  }
+
+  async remember(input: RememberKnowledgeInput) {
+    assertScope(input, this.repositoryId);
+    serialize(input.content, "content");
+    const originId = input.originId ?? randomUUID();
+    const payload = {
+      ...input,
+      originId,
+      sourceRef: input.sourceRef,
+      sourceValidity: input.sourceValidity ?? "unknown",
+      scope: input.scope ?? "workspace",
+      repositoryId: input.repositoryId ?? this.repositoryId,
+      provenance: input.provenance ?? {},
+      evidence: input.evidence ?? [],
+    };
+    try {
+      const result = await this.trpc.knowledge.remember.mutate(payload);
+      const mirror = await this.mirror.remember({ ...input, originId, remoteId: result.id });
+      this.mirror.setRemoteId(originId, result.id);
+      return {
+        ...result,
+        originId: result.originId ?? originId,
+        id: result.id,
+        reused: result.reused ?? mirror.reused,
+      };
+    } catch (error) {
+      const local = await this.mirror.remember({ ...input, originId });
+      this.mirror.queuePending("remember", payload, { knowledgeId: local.id, originId });
+      return {
+        ...local,
+        queued: true,
+        warning: `Remote publication queued locally: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  }
+
+  async revise(input: ReviseKnowledgeInput) {
+    assertScope(input, this.repositoryId);
+    serialize(input.content, "content");
+    const payload = {
+      ...input,
+      knowledgeId: input.id,
+      sourceValidity: input.sourceValidity ?? "unknown",
+      scope: input.scope ?? "workspace",
+      repositoryId: input.repositoryId ?? this.repositoryId,
+      provenance: input.provenance ?? {},
+      evidence: input.evidence ?? [],
+    };
+    try {
+      return await this.trpc.knowledge.revise.mutate(payload);
+    } catch (error) {
+      const localId = this.mirror.localIdFor(input.id);
+      this.mirror.queuePending("sync", payload, { knowledgeId: localId });
+      throw new Error(
+        `Remote knowledge revision queued locally: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  async search(input: SearchKnowledgeInput) {
+    assertScope(input, this.repositoryId);
+    try {
+      return await this.trpc.knowledge.search.query({
+        ...input,
+        limit: input.limit,
+        repositoryId: input.repositoryId ?? this.repositoryId,
+        statuses: input.statuses ?? ["verified", "provisional"],
+        includeStale: input.includeStale ?? false,
+      });
+    } catch {
+      return this.mirror.search(input);
+    }
+  }
+
+  get(id: string, includeHistory = true) {
+    return this.trpc.knowledge.get
+      .query({ id, includeHistory })
+      .catch(() => this.mirror.get(this.mirror.localIdFor(id), includeHistory));
+  }
+
+  async recordUse(input: RecordKnowledgeUseInput) {
+    serialize(input.appliedSummary, "appliedSummary");
+    serialize(input.verificationEvidence, "verificationEvidence");
+    let result: RecordKnowledgeUseResult;
+    try {
+      result = await this.trpc.knowledge.recordUse.mutate({ ...input });
+    } catch {
+      const localInput = { ...input, knowledgeId: this.mirror.localIdFor(input.knowledgeId) };
+      const local = await this.mirror.recordUse(localInput);
+      this.mirror.queuePending("record_use", input, { knowledgeId: localInput.knowledgeId });
+      return {
+        ...local,
+        reuseRecommendation: {
+          ...local.reuseRecommendation,
+          decision: "revalidate" as const,
+          reason: "Evidence was recorded locally; remote verification is still pending.",
+        },
+      };
+    }
+    // A successful hosted transition must be reflected in the fallback
+    // mirror too. Record the evidence when the item is present, then apply
+    // the hosted status as the authority (the remote may have more uses).
+    try {
+      const localId = this.mirror.localIdFor(input.knowledgeId);
+      await this.mirror.recordUse({ ...input, knowledgeId: localId });
+      this.mirror.applyRemoteStatus(localId, result.status);
+    } catch {
+      // The item may not have been downloaded yet, or the mirror may be
+      // temporarily unavailable; the next sync page will repair it.
+    }
+    return result;
+  }
+
+  async reportConflict(input: ReportKnowledgeConflictInput) {
+    serialize(input.reason, "reason");
+    serialize(input.evidence, "evidence");
+    let result: ReportKnowledgeConflictResult;
+    try {
+      result = await this.trpc.knowledge.reportConflict.mutate({ ...input });
+    } catch {
+      const localInput = { ...input, knowledgeId: this.mirror.localIdFor(input.knowledgeId) };
+      const local = await this.mirror.reportConflict(localInput);
+      this.mirror.queuePending("report_conflict", input, { knowledgeId: localInput.knowledgeId });
+      return {
+        ...local,
+        reuseRecommendation: {
+          ...local.reuseRecommendation,
+          reason: "Conflict was recorded locally; remote quarantine is still pending.",
+        },
+      };
+    }
+    // Quarantine is a hosted state transition, not merely an outbox event.
+    // Apply it locally so network fallback cannot resurrect the item.
+    try {
+      const localId = this.mirror.localIdFor(input.knowledgeId);
+      await this.mirror.reportConflict({ ...input, knowledgeId: localId });
+      this.mirror.applyRemoteStatus(localId, result.status);
+    } catch {
+      // The next sync page will add the remote item if it was not mirrored.
+    }
+    return result;
+  }
+
+  link(input: LinkKnowledgeInput) {
+    serialize(input.provenance ?? {}, "provenance");
+    const payload = { ...input, provenance: input.provenance ?? {} };
+    return this.trpc.knowledge.link.mutate(payload).catch(async () => {
+      const localInput = {
+        ...input,
+        fromKnowledgeId: this.mirror.localIdFor(input.fromKnowledgeId),
+        toKnowledgeId: this.mirror.localIdFor(input.toKnowledgeId),
+      };
+      const local = await this.mirror.link(localInput);
+      this.mirror.queuePending("link", payload, { knowledgeId: localInput.fromKnowledgeId });
+      return local;
+    });
+  }
+
+  async sync(input: { cursor?: string; limit?: number; repositoryId?: string }) {
+    const result = await this.trpc.knowledge.sync.query({
+      ...input,
+      repositoryId: input.repositoryId ?? this.repositoryId,
+      limit: input.limit ?? 50,
+    });
+    // The mirror is updated before the page is returned so callers can safely
+    // checkpoint nextCursor knowing the local fallback has converged through
+    // the same boundary.
+    this.mirror.applySyncPage(result.items);
+    return result;
+  }
+
+  async syncPending(): Promise<KnowledgeOutboxResult> {
+    const pending = this.mirror.listPending();
+    let synced = 0;
+    const warnings: string[] = [];
+    for (const item of pending) {
+      this.mirror.markPending(item.id, "in_flight");
+      try {
+        const payload = JSON.parse(item.payload) as Record<string, unknown>;
+        if (item.operation === "remember") {
+          const result = await this.trpc.knowledge.remember.mutate(payload);
+          if (item.originId) this.mirror.setRemoteId(item.originId, result.id);
+        } else if (item.operation === "link") {
+          await this.trpc.knowledge.link.mutate({
+            ...payload,
+            fromKnowledgeId: this.mirror.remoteIdFor(String(payload.fromKnowledgeId)),
+            toKnowledgeId: this.mirror.remoteIdFor(String(payload.toKnowledgeId)),
+          });
+        } else if (item.operation === "record_use") {
+          const result = await this.trpc.knowledge.recordUse.mutate({
+            ...payload,
+            knowledgeId: this.mirror.remoteIdFor(String(payload.knowledgeId)),
+          });
+          this.mirror.applyRemoteStatus(String(payload.knowledgeId), result.status);
+        } else if (item.operation === "report_conflict") {
+          const result = await this.trpc.knowledge.reportConflict.mutate({
+            ...payload,
+            knowledgeId: this.mirror.remoteIdFor(String(payload.knowledgeId)),
+          });
+          this.mirror.applyRemoteStatus(String(payload.knowledgeId), result.status);
+        } else if (item.operation === "sync") {
+          const remoteId = this.mirror.remoteIdFor(String(payload.knowledgeId ?? payload.id));
+          await this.trpc.knowledge.revise.mutate({
+            ...payload,
+            id: remoteId,
+            knowledgeId: remoteId,
+          });
+        }
+        this.mirror.markPending(item.id, "synced");
+        synced += 1;
+      } catch (error) {
+        this.mirror.markPending(item.id, "failed", error);
+        warnings.push(`Knowledge queue item ${item.id} remains pending.`);
+      }
+    }
+    return {
+      attempted: pending.length,
+      synced,
+      remaining: this.mirror.listPending().length,
+      warnings,
+    };
+  }
+}
+
+export function createKnowledgeBackend(
+  config: ServerConfig,
+  mode: ClankerMode = modeForSource(config, "configured"),
+): KnowledgeBackend {
+  return mode === "local"
+    ? new LocalKnowledgeBackend({
+        dbPath: config.localDbPath,
+        workspaceId: config.workspaceId || "default",
+        repositoryId: config.repositoryId || undefined,
+        installationId: config.installationId || undefined,
+      })
+    : new RemoteKnowledgeBackend(config);
+}

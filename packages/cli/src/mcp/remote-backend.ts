@@ -4,7 +4,10 @@ import type {
   LearnSolutionInput,
   LogSolutionInput,
   RecordSolutionUseInput,
+  RecordSolutionUseResult,
+  ReuseRecommendation,
   ReportSolutionConflictInput,
+  ReportSolutionConflictResult,
   SearchSolutionsInput,
   SolutionBackend,
   SolutionResult,
@@ -111,12 +114,16 @@ export class RemoteBackend implements SolutionBackend {
     await this.trpc.solutions.dismiss.mutate(sanitizeDismissal(input));
   }
 
-  async recordSolutionUse(input: RecordSolutionUseInput): Promise<void> {
-    await this.trpc.solutions.recordUse.mutate(sanitizeUse(input));
+  async recordSolutionUse(input: RecordSolutionUseInput): Promise<RecordSolutionUseResult> {
+    const result = await this.trpc.solutions.recordUse.mutate(sanitizeUse(input));
+    return normalizeRecordSolutionUseResult(result, input);
   }
 
-  async reportSolutionConflict(input: ReportSolutionConflictInput): Promise<void> {
-    await this.trpc.solutions.reportConflict.mutate(sanitizeConflict(input));
+  async reportSolutionConflict(
+    input: ReportSolutionConflictInput,
+  ): Promise<ReportSolutionConflictResult> {
+    const result = await this.trpc.solutions.reportConflict.mutate(sanitizeConflict(input));
+    return normalizeConflictResult(result, input);
   }
 
   async vote(input: VoteSolutionInput): Promise<void> {
@@ -212,5 +219,131 @@ function sanitizeConflict(input: ReportSolutionConflictInput): ReportSolutionCon
       typeof input.evidence === "string"
         ? sanitizeText(input.evidence, "evidence").value
         : input.evidence,
+  };
+}
+
+function normalizeRecordSolutionUseResult(
+  value: unknown,
+  input: RecordSolutionUseInput,
+): RecordSolutionUseResult {
+  if (!value || typeof value !== "object") {
+    throw new Error("Remote record-use response was not an object");
+  }
+
+  const record = value as Record<string, unknown>;
+  const id = sanitizeText(record.id, "use_id").value;
+  if (!id) throw new Error("Remote record-use response did not include a use ID");
+
+  const statusValues = new Set([
+    "provisional",
+    "verified",
+    "needs_revalidation",
+    "disputed",
+    "superseded",
+    "reverted",
+    "legacy",
+  ]);
+  const status = statusValues.has(String(record.status))
+    ? (record.status as RecordSolutionUseResult["status"])
+    : undefined;
+  const promoted = record.promoted === true;
+  const needsRevalidation = record.needsRevalidation === true;
+  const reuseRecommendation = normalizeReuseRecommendation(record.reuseRecommendation, {
+    status,
+    outcome: input.outcome,
+    episodeId: input.episodeId,
+    promoted,
+    needsRevalidation,
+  });
+
+  return {
+    id,
+    solutionId: sanitizeText(record.solutionId ?? input.solutionId, "solution_id").value,
+    status,
+    promoted,
+    needsRevalidation,
+    reuseRecommendation,
+  };
+}
+
+function normalizeConflictResult(
+  value: unknown,
+  input: ReportSolutionConflictInput,
+): ReportSolutionConflictResult {
+  if (!value || typeof value !== "object") {
+    throw new Error("Remote conflict response was not an object");
+  }
+  const record = value as Record<string, unknown>;
+  const id = sanitizeText(record.id, "conflict_id").value;
+  if (!id) throw new Error("Remote conflict response did not include a conflict ID");
+  const status = record.status === "disputed" ? "disputed" : undefined;
+  if (!status) throw new Error("Remote conflict response did not quarantine the solution");
+
+  return {
+    id,
+    solutionId: sanitizeText(record.solutionId ?? input.solutionId, "solution_id").value,
+    status,
+    incompatible: record.incompatible !== false,
+    quarantined: record.quarantined !== false,
+  };
+}
+
+function normalizeReuseRecommendation(
+  value: unknown,
+  fallback: {
+    status?: RecordSolutionUseResult["status"];
+    outcome: RecordSolutionUseInput["outcome"];
+    episodeId: string;
+    promoted: boolean;
+    needsRevalidation: boolean;
+  },
+): ReuseRecommendation {
+  const record = value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+  const decision =
+    record.decision === "reuse" || record.decision === "avoid" || record.decision === "revalidate"
+      ? record.decision
+      : fallback.promoted
+        ? "reuse"
+        : fallback.needsRevalidation || fallback.outcome === "ineffective"
+          ? "revalidate"
+          : "revalidate";
+  const reason = sanitizeText(
+    typeof record.reason === "string"
+      ? record.reason
+      : decision === "reuse"
+        ? "The hosted API confirmed a verified use suitable for reuse."
+        : decision === "avoid"
+          ? "The hosted API marked this solution unsafe for reuse."
+          : "The hosted API requires more verification before reuse.",
+    "reuse_recommendation_reason",
+  ).value;
+  const rawContext =
+    record.context && typeof record.context === "object"
+      ? (record.context as Record<string, unknown>)
+      : {};
+  const contextStatus = [
+    "provisional",
+    "verified",
+    "needs_revalidation",
+    "disputed",
+    "superseded",
+    "reverted",
+    "legacy",
+  ].includes(String(rawContext.status))
+    ? (rawContext.status as RecordSolutionUseResult["status"])
+    : fallback.status;
+  const contextEpisodeId = sanitizeText(
+    typeof rawContext.episodeId === "string" ? rawContext.episodeId : fallback.episodeId,
+    "episode_id",
+  ).value;
+
+  return {
+    decision,
+    reason,
+    context: {
+      status: contextStatus,
+      outcome: fallback.outcome,
+      episodeId: contextEpisodeId,
+    },
   };
 }
