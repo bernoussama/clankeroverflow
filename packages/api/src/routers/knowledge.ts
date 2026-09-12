@@ -407,7 +407,7 @@ export const knowledgeRouter = router({
   /** Capture an explicit, sanitized private envelope. New entries are provisional. */
   remember: agentProcedure.input(rememberSchema).mutation(async ({ ctx, input }) => {
     assertPrivateInput(input);
-    const workspaceId = ctx.workspaceId ?? "default";
+    const workspaceId = ctx.workspaceId;
     const originId = input.originId ?? crypto.randomUUID();
     const [existing] = await ctx.db
       .select({
@@ -540,7 +540,7 @@ export const knowledgeRouter = router({
   /** Append a new immutable revision and move the current projection forward. */
   revise: agentProcedure.input(reviseSchema).mutation(async ({ ctx, input }) => {
     assertPrivateInput(input);
-    const workspaceId = ctx.workspaceId ?? "default";
+    const workspaceId = ctx.workspaceId;
     const [current] = await ctx.db
       .select()
       .from(schema.knowledge)
@@ -665,7 +665,7 @@ export const knowledgeRouter = router({
   recordUse: agentProcedure.input(useSchema).mutation(async ({ ctx, input }) => {
     assertPrivateContent(input.appliedSummary, "appliedSummary");
     assertPrivateContent(input.verificationEvidence, "verificationEvidence");
-    const workspaceId = ctx.workspaceId ?? "default";
+    const workspaceId = ctx.workspaceId;
     const [item] = await ctx.db
       .select({
         id: schema.knowledge.id,
@@ -780,7 +780,7 @@ export const knowledgeRouter = router({
   reportConflict: agentProcedure.input(conflictSchema).mutation(async ({ ctx, input }) => {
     assertPrivateContent(input.reason, "reason");
     assertPrivateContent(input.evidence, "evidence");
-    const workspaceId = ctx.workspaceId ?? "default";
+    const workspaceId = ctx.workspaceId;
     const [item] = await ctx.db
       .select({ id: schema.knowledge.id, currentRevision: schema.knowledge.currentRevision })
       .from(schema.knowledge)
@@ -850,7 +850,7 @@ export const knowledgeRouter = router({
   }),
 
   search: workspaceProcedure.input(searchSchema).query(async ({ ctx, input }) => {
-    const workspaceId = ctx.workspaceId ?? "default";
+    const workspaceId = ctx.workspaceId;
     assertRepositoryFilter(input);
     const text = `%${input.query.replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
     const base = scopePredicate(workspaceId, input);
@@ -915,7 +915,7 @@ export const knowledgeRouter = router({
 
   /** Incremental private mirror feed. Reverted rows are tombstones, never hard deletes. */
   sync: workspaceProcedure.input(syncSchema).query(async ({ ctx, input }) => {
-    const workspaceId = ctx.workspaceId ?? "default";
+    const workspaceId = ctx.workspaceId;
     let cursorDate: Date | undefined;
     let cursorId: string | undefined;
     if (input.cursor) {
@@ -990,7 +990,7 @@ export const knowledgeRouter = router({
   }),
 
   get: workspaceProcedure.input(getSchema).query(async ({ ctx, input }) => {
-    const workspaceId = ctx.workspaceId ?? "default";
+    const workspaceId = ctx.workspaceId;
     const [item] = await ctx.db
       .select()
       .from(schema.knowledge)
@@ -1050,7 +1050,7 @@ export const knowledgeRouter = router({
     }
     assertPrivateContent(input.evidence, "evidence");
     assertPrivateContent(input.provenance, "provenance");
-    const workspaceId = ctx.workspaceId ?? "default";
+    const workspaceId = ctx.workspaceId;
     const rows = await ctx.db
       .select({ id: schema.knowledge.id })
       .from(schema.knowledge)

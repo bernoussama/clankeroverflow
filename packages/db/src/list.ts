@@ -33,7 +33,7 @@ export async function listSolutions(
     limit: number;
     cursor?: SolutionListCursor | null;
     sort?: SolutionListSort;
-    workspaceId?: string;
+    workspaceId: string;
     repositoryId?: string | null;
     includeLegacy?: boolean;
   },
@@ -51,7 +51,7 @@ export async function listSolutions(
       )
     : eq(schema.solution.scope, "workspace");
   let where = and(
-    eq(schema.solution.workspaceId, input.workspaceId ?? "default"),
+    eq(schema.solution.workspaceId, input.workspaceId),
     scope,
     inArray(
       schema.solution.status,

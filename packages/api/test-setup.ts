@@ -82,6 +82,16 @@ vi.mock("@clankeroverflow/db", () => {
   return {
     getDb: () => db,
     schema: {
+      apikey: {
+        id: "id",
+        workspaceId: "workspaceId",
+      },
+      workspace: {
+        id: "id",
+        slug: "slug",
+        name: "name",
+        createdAt: "createdAt",
+      },
       apiKey: {
         id: "id",
         key: "key",

@@ -333,7 +333,7 @@ function mapItem(row: Record<string, unknown>): KnowledgeItem {
     id: String(row.id),
     originId:
       (row.origin_id ?? row.originId) == null ? null : String(row.origin_id ?? row.originId),
-    workspaceId: String(row.workspace_id ?? row.workspaceId ?? "default"),
+    workspaceId: String(row.workspace_id ?? row.workspaceId ?? "local"),
     scope: row.scope === "repository" ? "repository" : "workspace",
     repositoryId:
       (row.repository_id ?? row.repositoryId) == null
@@ -382,7 +382,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   constructor(options: string | LocalKnowledgeBackendOptions) {
     const config = typeof options === "string" ? { dbPath: options } : options;
     this.db = openLocalDb(config.dbPath);
-    this.workspaceId = config.workspaceId ?? "default";
+    this.workspaceId = config.workspaceId || "local";
     this.repositoryId = config.repositoryId ?? "";
     this.installationId = config.installationId ?? "local";
     // An interrupted flush must be retryable after the next process starts.
@@ -1265,7 +1265,7 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     this.repositoryId = config.repositoryId || undefined;
     this.mirror = new LocalKnowledgeBackend({
       dbPath: config.localDbPath,
-      workspaceId: config.workspaceId || "default",
+      workspaceId: config.workspaceId || "local",
       repositoryId: this.repositoryId,
       installationId: config.installationId || undefined,
     });
@@ -1505,7 +1505,7 @@ export function createKnowledgeBackend(
   return mode === "local"
     ? new LocalKnowledgeBackend({
         dbPath: config.localDbPath,
-        workspaceId: config.workspaceId || "default",
+        workspaceId: config.workspaceId || "local",
         repositoryId: config.repositoryId || undefined,
         installationId: config.installationId || undefined,
       })

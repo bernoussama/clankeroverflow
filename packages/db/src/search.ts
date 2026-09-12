@@ -52,7 +52,7 @@ export async function searchSolutions(
     query: string;
     limit: number;
     strategy?: HostedKeywordStrategy;
-    workspaceId?: string;
+    workspaceId: string;
     repositoryId?: string | null;
     repository?: string | null;
     includeLegacy?: boolean;
@@ -71,7 +71,7 @@ export async function searchSolutions(
     strategy === "exact"
       ? sql`${TEXT_VECTOR} @@ ${strictQuery}`
       : sql`${TEXT_VECTOR} @@ ${relaxedQuery} OR word_similarity(${normalized}, ${TRIGRAM_TEXT}) >= 0.35`;
-  const workspaceId = input.workspaceId ?? "default";
+  const workspaceId = input.workspaceId;
   const repositoryId = input.repositoryId ?? input.repository ?? null;
   const scopePredicate = repositoryId
     ? sql`("scope" = 'workspace' OR ("scope" = 'repository' AND ("repository_id" = ${repositoryId} OR "repository" = ${repositoryId})))`

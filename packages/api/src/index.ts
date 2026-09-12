@@ -34,10 +34,20 @@ export const workspaceProcedure = t.procedure.use(({ ctx, next }) => {
     });
   }
 
+  // A credential without a server-side workspace binding grants nothing.
+  // There is deliberately no fallback workspace.
+  if (!ctx.workspaceId) {
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: "This credential is not bound to a workspace",
+      cause: "No workspace binding",
+    });
+  }
+
   return next({
     ctx: {
       ...ctx,
-      workspaceId: ctx.workspaceId ?? "default",
+      workspaceId: ctx.workspaceId,
     },
   });
 });

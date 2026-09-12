@@ -25,6 +25,19 @@ describe("knowledgeRouter", () => {
     });
   });
 
+  test("rejects a credential with no workspace binding instead of assuming one", async () => {
+    const unbound = caller({
+      workspaceId: undefined,
+      session: {
+        user: { id: "user-a" },
+      } as never,
+    });
+    await expect(unbound.knowledge.search({ query: "worker" })).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+      message: expect.stringContaining("not bound to a workspace"),
+    });
+  });
+
   test("allows proprietary paths but rejects credentials and instruction-like content", async () => {
     const team = caller();
     await expect(
