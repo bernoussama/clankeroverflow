@@ -35,6 +35,12 @@ services:
       POSTHOG_HOST: http://127.0.0.1
       SENTRY_DSN: ""
       ENVIRONMENT: benchmark
+    command:
+      [
+        "sh",
+        "-c",
+        "/app/node_modules/.bin/tsx /app/packages/db/src/migrate.ts && node /app/apps/server/dist/node.mjs",
+      ]
     networks:
       - workers-internal
       - team-control
@@ -69,7 +75,7 @@ services:
   worker:
     build:
       context: ../..
-      dockerfile: clankeroverflow-mcp-workspace/team-proof/Dockerfile.worker
+      dockerfile: ${TEAM_PROOF_WORKER_DOCKERFILE:-clankeroverflow-mcp-workspace/team-proof/Dockerfile.worker}
     depends_on:
       egress-proxy:
         condition: service_started
@@ -99,6 +105,7 @@ services:
       TEAM_PROOF_FAMILY:
       TEAM_PROOF_EPISODE_ID:
       TEAM_PROOF_WORKER_ID:
+      TEAM_PROOF_MODEL:
       TEAM_PROOF_WORKER_STATE: /tmp/worker-state
     networks:
       - workers-internal

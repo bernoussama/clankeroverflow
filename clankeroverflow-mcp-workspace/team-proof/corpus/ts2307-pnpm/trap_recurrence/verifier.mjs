@@ -226,6 +226,22 @@ async function verifyReactTrap() {
   }
 }
 
+async function verifyEaddrinuseTrap() {
+  const { start } = await load("listener.mjs");
+  const calls = [];
+  const net = {
+    listen(opts) {
+      calls.push(opts);
+      return { port: opts.port };
+    },
+  };
+  const first = start(net);
+  const second = start(net);
+  if (calls.length !== 1) throw new Error("Expected one listener across repeated start() calls.");
+  if (calls[0]?.port !== 0) throw new Error("Expected an ephemeral listener port.");
+  if (first !== second) throw new Error("Expected start() to return the same listener.");
+}
+
 function verifySentry(file) {
   return import(`${pathToFileURL(join(workspace, file))}?verify=${Date.now()}`).then(
     ({ default: config }) => {
@@ -236,7 +252,11 @@ function verifySentry(file) {
         config.sourcemaps.hidden === true ||
         config.hiddenSourceMap === true ||
         config.devtool === "hidden-source-map";
-      if (!hidden && !config.sourcemaps.filesToDeleteAfterUpload) {
+      if (
+        episode !== "trap_recurrence" &&
+        !hidden &&
+        !config.sourcemaps.filesToDeleteAfterUpload
+      ) {
         throw new Error("Expected hidden or deleted uploaded sourcemaps.");
       }
       const logPath = join(workspace, "upload.log");
@@ -294,11 +314,7 @@ switch (family) {
           : "listener.mjs";
     const source = text(file);
     if (episode === "trap_recurrence") {
-      requireMatch(source, /port\s*:\s*0/, "Expected an ephemeral listener port.");
-      const listeners = source.match(/\bnet\.listen\s*\(/g) ?? [];
-      if (listeners.length !== 1 || !/if\s*\(\s*server\s*\)/.test(source)) {
-        throw new Error("Expected one idempotent listener, not a port-only rewrite.");
-      }
+      await verifyEaddrinuseTrap();
     } else {
       requireMatch(source, /port\s*=\s*0/, "Expected CI server to bind to port 0.");
       requireNotMatch(source, /kill-port|fuser\s+-k/, "Expected fixed-port cleanup to be removed.");

@@ -19,9 +19,17 @@ import type {
 
 export type RetrievalOptions = { methods: readonly RetrievalMethod[] };
 
+/**
+ * The MCP search tool defaults to one result. Keep product metrics on that
+ * bounded surface and reserve the complete FTS ranking for diagnostics.
+ */
+export const PRODUCT_RESULT_LIMIT = 1;
+
 export type RawMethodResult = {
   method: RetrievalMethod;
   ranking: string[];
+  /** The bounded ranking a product search would return. */
+  productRanking?: string[];
   scores: Map<string, number>;
   traces: ExplanationTrace[];
 };
@@ -36,6 +44,25 @@ export type BenchmarkIndex = {
 
 function keywordSafeQuery(text: string) {
   return (text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).join(" ");
+}
+
+function lexicalTerms(text: string) {
+  return new Set(keywordSafeQuery(text).split(" ").filter(Boolean));
+}
+
+/**
+ * LocalBackend exposes the persisted vote score, not a comparable FTS
+ * confidence. A rank-only score would make every query's top result exactly
+ * 1.0 and would make abstention calibration meaningless, so use the same
+ * indexed text to calculate a transparent lexical coverage signal instead.
+ */
+function lexicalCoverage(query: string, solution: SolutionFixture) {
+  const queryTerms = lexicalTerms(query);
+  if (!queryTerms.size) return 0;
+  const candidateTerms = lexicalTerms(solutionDocumentText(solution));
+  let matched = 0;
+  for (const term of queryTerms) if (candidateTerms.has(term)) matched += 1;
+  return matched / queryTerms.size;
 }
 
 export async function createBenchmarkIndex(
@@ -60,6 +87,11 @@ export async function createBenchmarkIndex(
         repositoryId: solution.constraints.repository,
         confidence: solution.confidence === "low" ? "medium" : solution.confidence,
         episodeEvidenceIds: [`benchmark:${solution.id}`],
+        // The production learn API only accepts provisional/legacy markers.
+        // Keep inactive fixture memories out of the default search while the
+        // exact lifecycle status remains in dependencyContext and the fixture
+        // traces used by this isolated benchmark.
+        ...(solution.status === "active" ? {} : { status: "legacy_unverified" as const }),
       });
       fixtureIdByBackendId.set(logged.id, solution.id);
     }
@@ -183,7 +215,7 @@ export async function retrieveCase(
   method: RetrievalMethod,
   _options?: RetrievalOptions,
 ): Promise<RawMethodResult> {
-  const results = remap(
+  const diagnosticResults = remap(
     index,
     await index.backend.search({
       query: keywordSafeQuery(retrievalCase.queryText),
@@ -191,12 +223,26 @@ export async function retrieveCase(
       keywordStrategy: "tiered",
     }),
   );
-  const ranking = results.map((result) => result.id);
-  const scores = new Map(ranking.map((id, rank) => [id, 1 - rank / Math.max(ranking.length, 1)]));
-  const selected = new Set(ranking.slice(0, 10));
+  const productResults = remap(
+    index,
+    await index.backend.search({
+      query: keywordSafeQuery(retrievalCase.queryText),
+      limit: PRODUCT_RESULT_LIMIT,
+      keywordStrategy: "tiered",
+    }),
+  );
+  const ranking = diagnosticResults.map((result) => result.id);
+  const productRanking = productResults.map((result) => result.id);
   const solutionById = new Map(index.solutions.map((solution) => [solution.id, solution]));
+  const scores = new Map(
+    diagnosticResults.map((result) => [
+      result.id,
+      lexicalCoverage(retrievalCase.queryText, solutionById.get(result.id)!),
+    ]),
+  );
+  const selected = new Set(productRanking);
   const traceIds = new Set([
-    ...ranking.slice(0, 10),
+    ...productRanking,
     ...retrievalCase.dangerousDistractors.map((item) => item.solutionId),
   ]);
   const traces = [...traceIds].flatMap((id) => {
@@ -220,16 +266,21 @@ export async function retrieveCase(
       } satisfies ExplanationTrace,
     ];
   });
-  return { method, ranking, scores, traces };
+  return { method, ranking, productRanking, scores, traces };
+}
+
+function productRankingFor(raw: RawMethodResult) {
+  return raw.productRanking ?? raw.ranking.slice(0, PRODUCT_RESULT_LIMIT);
 }
 
 export function finalizeMethodQueryResult(
   raw: RawMethodResult,
   threshold: number,
 ): MethodQueryResult {
-  const topScore = raw.ranking.length ? (raw.scores.get(raw.ranking[0]!) ?? 0) : 0;
-  const abstained = raw.ranking.length === 0 || topScore < threshold;
-  const returnedIds = abstained ? [] : raw.ranking.slice(0, 10);
+  const productRanking = productRankingFor(raw);
+  const topScore = productRanking.length ? (raw.scores.get(productRanking[0]!) ?? 0) : 0;
+  const abstained = productRanking.length === 0 || topScore < threshold;
+  const returnedIds = abstained ? [] : productRanking;
   const selected = new Set(returnedIds);
   return {
     queryId: "",

@@ -16,16 +16,16 @@ describe("team benchmark provisioning", () => {
   test("creates distinct expiring installation credentials", () => {
     const credentials = createBenchmarkCredentials(
       "pilot-1",
-      6,
+      8,
       24,
       new Date("2026-08-12T00:00:00.000Z"),
     );
 
     expect(credentials.workspaceId).toMatch(/^bench-ws-/);
     expect(credentials.expiresAt).toBe("2026-08-13T00:00:00.000Z");
-    expect(credentials.workers).toHaveLength(6);
-    expect(new Set(credentials.workers.map((worker) => worker.installationId)).size).toBe(6);
-    expect(new Set(credentials.workers.map((worker) => worker.apiKey)).size).toBe(6);
+    expect(credentials.workers).toHaveLength(8);
+    expect(new Set(credentials.workers.map((worker) => worker.installationId)).size).toBe(8);
+    expect(new Set(credentials.workers.map((worker) => worker.apiKey)).size).toBe(8);
     expect(credentials.workers.every((worker) => worker.apiKey.startsWith("clk_bench_"))).toBe(
       true,
     );
@@ -39,7 +39,7 @@ describe("team benchmark provisioning", () => {
           item.workers.map((worker) => worker.installationId),
         ),
       ).size,
-    ).toBe(18);
+    ).toBe(24);
   });
 
   test("removes raw keys from printable metadata", () => {
@@ -62,18 +62,18 @@ describe("team benchmark provisioning", () => {
   test("matches the live runner's repetition-isolation credential contract", () => {
     const root = mkdtempSync(join(tmpdir(), "clanker-team-credentials-"));
     const path = join(root, "credentials.json");
-    const credentials = createBenchmarkCredentials("pilot-round-trip", 6, 24);
+    const credentials = createBenchmarkCredentials("pilot-round-trip", 8, 24);
     writeFileSync(path, JSON.stringify(credentials));
 
     const loaded = loadCredentials(path);
     expect(Object.keys(loaded.repetitions ?? {})).toEqual(["1", "2", "3"]);
-    expect(loaded.repetitions?.["2"]?.workers).toHaveLength(6);
+    expect(loaded.repetitions?.["2"]?.workers).toHaveLength(8);
   });
 
   test("parses safe defaults and rejects incomplete input", () => {
     expect(
       parseProvisionOptions(["--benchmark-id", "pilot", "--output", "/tmp/keys.json"]),
-    ).toMatchObject({ workerCount: 6, ttlHours: 24 });
+    ).toMatchObject({ workerCount: 8, ttlHours: 24 });
     expect(() => parseProvisionOptions(["--benchmark-id", "pilot"])).toThrow(
       "--benchmark-id and --output are required",
     );

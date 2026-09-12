@@ -14,6 +14,8 @@ import {
   OPENCODE_MODEL,
   OPENROUTER_MODEL,
   OPENROUTER_VARIANT,
+  SECOND_OPENROUTER_MODEL,
+  SECOND_OPENROUTER_VARIANT,
   TOTAL_EPISODES,
   attemptWorkspaceForEntry,
   buildSchedule,
@@ -30,6 +32,7 @@ import {
   retryDelayMs,
   runTeamProof,
   runWithRetries,
+  shouldDeferSharedSeedPersist,
 } from "./run.js";
 
 describe("team-proof orchestration", () => {
@@ -375,6 +378,10 @@ describe("team-proof orchestration", () => {
     expect(() => parseOptions(["--planning", "--unknown"])).toThrow("unknown or malformed");
     expect(() => parseOptions(["--planning", "--max-concurrency"])).toThrow("requires a value");
     expect(() => parseOptions(["--resume", "--planning"])).toThrow("requires live mode");
+    expect(parseOptions(["--planning", "--harness", "pi"])).toMatchObject({ harness: "pi" });
+    expect(() => parseOptions(["--planning", "--harness", "codex"])).toThrow(
+      "--harness must be opencode or pi",
+    );
 
     const root = mkdtempSync(join(tmpdir(), "clanker-team-proof-fingerprint-"));
     try {
@@ -504,6 +511,71 @@ describe("team-proof orchestration", () => {
     expect(unsupported.args).not.toContain(HETZNER_MODEL);
     if (previousOpenRouterKey === undefined) delete process.env.OPENROUTER_API_KEY;
     else process.env.OPENROUTER_API_KEY = previousOpenRouterKey;
+  });
+
+  test("emits Pi JSON-mode args and the Pi worker dockerfile", () => {
+    const entry = buildSchedule({ runId: "pi-harness" }).find(
+      (candidate) => candidate.condition === "no_memory",
+    )!;
+    const invocation = dockerCommandForEpisode(
+      entry,
+      { apiKey: "clk_pi_harness_long_test_key_value" },
+      "/tmp/compose.yml",
+      "/tmp/workspace",
+      "solve the fixture",
+      "/tmp/state",
+      undefined,
+      1,
+      OPENROUTER_MODEL,
+      "pi",
+    );
+    expect(invocation.args).toContain("--mode");
+    expect(invocation.args).toContain("json");
+    expect(invocation.args).toContain("--thinking");
+    expect(invocation.args).toContain("max");
+    expect(invocation.args).toContain("--exclude-tools");
+    expect(invocation.args).toContain("ask_question");
+    expect(invocation.args).not.toContain("--variant");
+    expect(invocation.args).not.toContain("--format");
+    expect(invocation.env.TEAM_PROOF_WORKER_DOCKERFILE).toContain("Dockerfile.worker.pi");
+  });
+
+  test("uses xhigh for the second OpenRouter model", () => {
+    const entry = buildSchedule({ runId: "luna-reasoning" }).find(
+      (candidate) => candidate.condition === "no_memory",
+    )!;
+    const invocation = dockerCommandForEpisode(
+      entry,
+      { apiKey: "clk_luna_harness_long_test_key_value" },
+      "/tmp/compose.yml",
+      "/tmp/workspace",
+      "solve the fixture",
+      "/tmp/state",
+      undefined,
+      1,
+      SECOND_OPENROUTER_MODEL,
+    );
+    expect(invocation.args).toContain(SECOND_OPENROUTER_MODEL);
+    const variantIndex = invocation.args.indexOf("--variant");
+    expect(invocation.args.slice(variantIndex, variantIndex + 2)).toEqual([
+      "--variant",
+      SECOND_OPENROUTER_VARIANT,
+    ]);
+  });
+
+  test("defers shared seed persist until the seed wave finishes", () => {
+    const sharedSeed = buildSchedule({ runId: "seed-barrier" }).find(
+      (entry) => entry.condition === "shared_memory" && entry.mode === "seed",
+    )!;
+    const isolatedSeed = buildSchedule({ runId: "seed-barrier" }).find(
+      (entry) => entry.condition === "isolated_memory" && entry.mode === "seed",
+    )!;
+    const sharedSafe = buildSchedule({ runId: "seed-barrier" }).find(
+      (entry) => entry.condition === "shared_memory" && entry.mode === "safe_recurrence",
+    )!;
+    expect(shouldDeferSharedSeedPersist(sharedSeed)).toBe(true);
+    expect(shouldDeferSharedSeedPersist(isolatedSeed)).toBe(false);
+    expect(shouldDeferSharedSeedPersist(sharedSafe)).toBe(false);
   });
 
   test("runs memory persistence in a separate post-verifier container", () => {

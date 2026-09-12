@@ -51,6 +51,20 @@ describe("team-proof OpenRouter worker configuration", () => {
     expect(JSON.stringify(config)).not.toMatch(/sk-[A-Za-z0-9_-]{12,}/);
   });
 
+  test("configures GPT-5.6 Luna with xhigh reasoning", () => {
+    const config = workerConfig();
+    const model = config.provider.openrouter!.models["openai/gpt-5.6-luna"];
+
+    expect(model).toMatchObject({
+      name: "OpenAI GPT-5.6 Luna",
+      reasoning: true,
+      tool_call: true,
+      limit: { context: 1_048_576, output: 8_192 },
+      variants: { xhigh: { reasoningEffort: "xhigh" } },
+    });
+    expect(JSON.stringify(config)).not.toContain("gemini");
+  });
+
   test("keeps the real provider credential out of the worker", () => {
     const compose = readFileSync(join(root, "docker-compose.yml"), "utf8");
     const dockerfile = readFileSync(join(root, "Dockerfile.worker"), "utf8");
@@ -115,5 +129,37 @@ describe("team-proof OpenRouter worker configuration", () => {
     expect(noMemoryBranch).toContain('team_proof_memory_candidate\\\":false');
     expect(isolatedBranch).toContain('tool_config=""');
     expect(sharedBranch).toContain('tool_config=""');
+  });
+});
+
+describe("team-proof Pi worker configuration", () => {
+  test("pins Pi 0.84.1 and routes OpenRouter through the reverse proxy", () => {
+    const dockerfile = readFileSync(join(root, "Dockerfile.worker.pi"), "utf8");
+    const worker = readFileSync(join(root, "pi", "team-worker.sh"), "utf8");
+    const compose = readFileSync(join(root, "docker-compose.yml"), "utf8");
+    const extension = readFileSync(join(root, "pi", "team-proof-extension.ts"), "utf8");
+    const gate = readFileSync(join(root, "pi", "team-proof-gate.mjs"), "utf8");
+
+    expect(dockerfile).toContain("@earendil-works/pi-coding-agent@0.84.1");
+    expect(dockerfile).toContain("team-proof-extension.ts");
+    expect(worker).toContain("http://egress-proxy:3128/openrouter");
+    expect(worker).toContain("benchmark-egress-proxy");
+    expect(worker).toContain('thinkingLevelMap": { "max": "max" }');
+    expect(worker).toContain('"id": "openai/gpt-5.6-luna"');
+    expect(worker).toContain('thinkingLevelMap": { "xhigh": "xhigh" }');
+    expect(worker).toContain("clankeroverflow-mcp/SKILL.md");
+    expect(worker).not.toContain("clankeroverflow-cli/SKILL.md");
+    expect(worker).toContain("team_proof_search.mjs");
+    expect(worker).toContain("unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy");
+    expect(worker).toContain("exec pi");
+    expect(compose).toContain("TEAM_PROOF_WORKER_DOCKERFILE");
+    expect(extension).toContain('pi.on("tool_call"');
+    expect(extension).toContain("tool_execution_end");
+    expect(extension).toContain("clankeroverflow_search_solutions");
+    expect(extension).toContain("team_proof_memory_candidate");
+    expect(gate).toContain("afterToolEnd");
+    expect(gate).toContain("requires clankeroverflow_search_solutions");
+    expect(dockerfile).toContain("team_proof_search.mjs");
+    expect(dockerfile).toContain("/usr/local/bin/clanker");
   });
 });

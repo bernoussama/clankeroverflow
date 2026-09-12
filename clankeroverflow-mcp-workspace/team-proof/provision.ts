@@ -32,6 +32,7 @@ type ProvisionOptions = {
   outputPath: string;
   workerCount: number;
   ttlHours: number;
+  repetitions: number[];
 };
 
 function stableSuffix(value: string) {
@@ -48,6 +49,7 @@ export function createBenchmarkCredentials(
   workerCount: number,
   ttlHours: number,
   now = new Date(),
+  repetitionNumbers = [1, 2, 3],
 ): BenchmarkCredentials {
   if (!benchmarkId.trim()) throw new Error("benchmarkId must not be empty");
   if (!Number.isInteger(workerCount) || workerCount < 2 || workerCount > 32) {
@@ -56,11 +58,19 @@ export function createBenchmarkCredentials(
   if (!Number.isFinite(ttlHours) || ttlHours <= 0 || ttlHours > 168) {
     throw new Error("ttlHours must be between 0 and 168");
   }
+  if (
+    repetitionNumbers.length === 0 ||
+    !repetitionNumbers.includes(1) ||
+    repetitionNumbers.some((value) => !Number.isSafeInteger(value) || value < 1) ||
+    new Set(repetitionNumbers).size !== repetitionNumbers.length
+  ) {
+    throw new Error("repetitions must be a list of unique positive integers");
+  }
 
   const suffix = stableSuffix(benchmarkId);
   const expiresAt = new Date(now.getTime() + ttlHours * 60 * 60 * 1_000).toISOString();
   const repetitions = Object.fromEntries(
-    [1, 2, 3].map((repetition) => {
+    repetitionNumbers.map((repetition) => {
       const workers = Array.from({ length: workerCount }, (_, index) => {
         const workerId = `worker-${index + 1}`;
         return {
@@ -111,6 +121,8 @@ export async function provisionBenchmarkWorkspace(options: ProvisionOptions) {
     options.benchmarkId,
     options.workerCount,
     options.ttlHours,
+    new Date(),
+    options.repetitions,
   );
   const suffix = stableSuffix(options.benchmarkId);
   const userId = `bench-user-${suffix}`;
@@ -167,6 +179,19 @@ function optionValue(args: readonly string[], name: string) {
   return value;
 }
 
+function parseRepetitions(value: string) {
+  const repetitions = value.split(",").map((item) => Number(item.trim()));
+  if (
+    repetitions.length === 0 ||
+    !repetitions.includes(1) ||
+    repetitions.some((item) => !Number.isSafeInteger(item) || item < 1) ||
+    new Set(repetitions).size !== repetitions.length
+  ) {
+    throw new Error("--repetitions must be a comma-separated list of unique positive integers");
+  }
+  return repetitions;
+}
+
 export function parseProvisionOptions(args: readonly string[]): ProvisionOptions {
   const benchmarkId = optionValue(args, "--benchmark-id");
   const outputPath = optionValue(args, "--output");
@@ -176,8 +201,9 @@ export function parseProvisionOptions(args: readonly string[]): ProvisionOptions
   return {
     benchmarkId,
     outputPath,
-    workerCount: Number(optionValue(args, "--workers") ?? "6"),
+    workerCount: Number(optionValue(args, "--workers") ?? "8"),
     ttlHours: Number(optionValue(args, "--ttl-hours") ?? "24"),
+    repetitions: parseRepetitions(optionValue(args, "--repetitions") ?? "1,2,3"),
   };
 }
 
