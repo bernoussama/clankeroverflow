@@ -22,6 +22,7 @@
     "prepare:stackoverflow-realworld": "tsx clankeroverflow-mcp-workspace/stackoverflow-realworld/prepare.ts",
     "eval:stackoverflow-realworld": "tsx clankeroverflow-mcp-workspace/stackoverflow-realworld/run.ts",
     "eval:pi-triggering": "tsx packages/cli/src/evals/pi-triggering-run.ts",
+    "eval:early-signal": "tsx packages/cli/src/evals/early-signal.ts",
     "eval:team-proof": "tsx clankeroverflow-mcp-workspace/team-proof/run.ts",
     "eval:team-proof:plan": "tsx clankeroverflow-mcp-workspace/team-proof/run.ts --planning",
     "eval:team-proof:provision": "tsx clankeroverflow-mcp-workspace/team-proof/provision.ts",
