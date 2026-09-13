@@ -25,6 +25,7 @@ describe("knowledge schema", () => {
       "disputed",
       "superseded",
       "reverted",
+      "retracted",
       "legacy",
     ]);
     expect(KNOWLEDGE_SOURCE_VALIDITIES).toEqual(["unknown", "valid", "stale", "invalid"]);
