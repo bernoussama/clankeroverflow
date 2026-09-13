@@ -29,6 +29,7 @@ export const KNOWLEDGE_STATUSES = [
   "disputed",
   "superseded",
   "reverted",
+  "retracted",
   "legacy",
 ] as const;
 export type KnowledgeStatus = (typeof KNOWLEDGE_STATUSES)[number];
@@ -466,6 +467,41 @@ export const knowledgeLinkRelations = relations(knowledgeLink, ({ one }) => ({
   }),
   createdByUser: one(user, {
     fields: [knowledgeLink.createdBy],
+    references: [user.id],
+  }),
+}));
+
+/**
+ * Operation idempotency ledger (plan §3.11): one row per processed mutation
+ * operation. A replay with the same canonical payload hash returns the
+ * stored result; the same operation ID with different content conflicts.
+ */
+export const knowledgeOperation = pgTable(
+  "knowledge_operation",
+  {
+    id: text("id").primaryKey(),
+    operationId: text("operation_id").notNull(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "restrict" }),
+    payloadHash: text("payload_hash").notNull(),
+    resultJson: jsonb("result_json").notNull(),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("knowledge_operation_unique").on(table.operationId, table.workspaceId),
+    index("knowledge_operation_workspace_idx").on(table.workspaceId),
+  ],
+);
+
+export const knowledgeOperationRelations = relations(knowledgeOperation, ({ one }) => ({
+  workspace: one(workspace, {
+    fields: [knowledgeOperation.workspaceId],
+    references: [workspace.id],
+  }),
+  createdByUser: one(user, {
+    fields: [knowledgeOperation.createdBy],
     references: [user.id],
   }),
 }));

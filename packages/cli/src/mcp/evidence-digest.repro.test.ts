@@ -4,26 +4,24 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, test } from "vitest";
 
+import { excerptDigest } from "@clankeroverflow/memory-core";
+
 import { LocalKnowledgeBackend } from "./knowledge";
 
 /**
- * Phase 0 defect reproduction for evidence digests.
- *
- * The knowledge API contract says a digest is computed by the collector over
- * a canonical excerpt — the model may reference evidence, never assert a
- * digest value. Today every client-supplied digest is stored verbatim, so a
- * model can fabricate one. This uses `test.fails`: the body asserts the
- * *correct* behavior (unverifiable digests are rejected). When the Phase 1
- * evidence ledger lands, flip this back to plain `test`.
+ * Phase 1 flipped this repro into a passing test: evidence digests are
+ * computed by the collector, so a capture whose claimed digest contradicts
+ * its referenced evidence — or that cites evidence which does not exist —
+ * is rejected.
  */
-describe("evidence digest defect reproductions", () => {
+describe("evidence digest defect reproduction", () => {
   const directories: string[] = [];
   afterEach(() => {
     for (const directory of directories.splice(0))
       rmSync(directory, { recursive: true, force: true });
   });
 
-  test.fails("REPRO forged digest: a sourceDigest with no collected evidence is rejected", () => {
+  test("a sourceDigest with no collected evidence backing it is rejected", async () => {
     const directory = mkdtempSync(join(tmpdir(), "clanker-digest-repro-"));
     directories.push(directory);
     const local = new LocalKnowledgeBackend({
@@ -32,17 +30,49 @@ describe("evidence digest defect reproductions", () => {
     });
 
     try {
-      // The model asserts a digest for content it never presented as
-      // evidence. With a collector-computed digest this must be rejected;
-      // today it is stored verbatim.
-      expect(() =>
+      const event = local.ledger.record({
+        adapter: "codex",
+        sessionId: "session-1",
+        eventType: "command",
+        sourceRef: "shell:node test.mjs",
+        excerpt: "verification passed",
+      });
+
+      // The model fabricates a digest and cites the evidence: rejected.
+      await expect(
         local.remember({
           kind: "fact",
-          title: "The runner caches pnpm store",
-          content: { claim: "pnpm store is warm" },
+          title: "Forged",
+          content: {},
           sourceDigest: "sha256:fabricated-by-the-model",
+          evidenceRefs: [event.id],
+          sessionId: "session-1",
         }),
-      ).toThrow(/digest/i);
+      ).rejects.toThrow(/contradicts collected evidence/);
+
+      // Unknown evidence references are rejected outright.
+      await expect(
+        local.remember({
+          kind: "fact",
+          title: "Unknown evidence",
+          content: {},
+          sourceDigest: "sha256:x",
+          evidenceRefs: ["evt_does_not_exist"],
+          sessionId: "session-1",
+        }),
+      ).rejects.toThrow(/Unknown evidence/);
+
+      // The collector-computed digest itself is accepted.
+      await expect(
+        local.remember({
+          kind: "fact",
+          title: "Honest",
+          content: {},
+          sourceDigest: excerptDigest("verification passed"),
+          evidenceRefs: [event.id],
+          sessionId: "session-1",
+        }),
+      ).resolves.toMatchObject({ status: "provisional" });
     } finally {
       local.close();
     }

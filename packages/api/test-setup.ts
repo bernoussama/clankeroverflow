@@ -271,6 +271,15 @@ vi.mock("@clankeroverflow/db", () => {
         createdBy: "createdBy",
         createdAt: "createdAt",
       },
+      knowledgeOperation: {
+        id: "id",
+        operationId: "operationId",
+        workspaceId: "workspaceId",
+        payloadHash: "payloadHash",
+        resultJson: "resultJson",
+        createdBy: "createdBy",
+        createdAt: "createdAt",
+      },
       knowledgeLink: {
         id: "id",
         workspaceId: "workspaceId",

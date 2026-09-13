@@ -64,6 +64,13 @@
       "when": 1786717126953,
       "tag": "0008_private_knowledge_envelope",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1789260605566,
+      "tag": "0009_knowledge_operation_idempotency",
+      "breakpoints": true
     }
   ]
 }

@@ -10,7 +10,8 @@ import {
   type KnowledgeStatus,
   type KnowledgeUseOutcome,
 } from "@clankeroverflow/db";
-import { recommendReuse, type RecommendationDecision } from "@clankeroverflow/memory-core";
+import { recommendReuse, payloadHash, type RecommendationDecision } from "@clankeroverflow/memory-core";
+import type { Context } from "../context";
 
 import { addRequestLogFields } from "../context";
 import { agentProcedure, router, workspaceProcedure } from "../index";
@@ -109,6 +110,7 @@ const rememberSchema = z
     scope: scopeSchema.default("workspace"),
     repositoryId: z.string().trim().min(1).max(500).optional(),
     evidence: z.array(evidenceSchema).max(50).default([]),
+    operationId: z.string().trim().min(8).max(200).optional(),
   })
   .superRefine((input, ctx) => {
     if (input.scope === "repository" && !input.repositoryId) {
@@ -187,6 +189,7 @@ const reviseSchema = z
     scope: scopeSchema.default("workspace"),
     repositoryId: z.string().trim().min(1).max(500).optional(),
     evidence: z.array(evidenceSchema).max(50).default([]),
+    operationId: z.string().trim().min(8).max(200).optional(),
   })
   .superRefine((input, ctx) => {
     if (input.scope === "repository" && !input.repositoryId) {
@@ -216,6 +219,7 @@ const useSchema = z.object({
   appliedSummary: z.string().trim().min(1).max(MAX_TEXT),
   verificationEvidence: z.unknown(),
   verificationLevel: z.enum(["high", "medium"]).default("medium"),
+  operationId: z.string().trim().min(8).max(200).optional(),
 });
 
 const conflictSchema = z.object({
@@ -223,6 +227,15 @@ const conflictSchema = z.object({
   episodeId: z.string().trim().max(200).optional(),
   reason: z.string().trim().min(1).max(MAX_TEXT),
   evidence: z.unknown(),
+  operationId: z.string().trim().min(8).max(200).optional(),
+});
+
+const retractSchema = z.object({
+  knowledgeId: z.string().trim().min(1).max(200),
+});
+
+const deleteSchema = z.object({
+  knowledgeId: z.string().trim().min(1).max(200),
 });
 
 const linkSchema = z.object({
@@ -410,10 +423,59 @@ function reuseRecommendation(input: {
   };
 }
 
-export const knowledgeRouter = router({
-  /** Capture an explicit, sanitized private envelope. New entries are provisional. */
-  remember: agentProcedure.input(rememberSchema).mutation(async ({ ctx, input }) => {
-    assertPrivateInput(input);
+type RouterCtx = Context & { workspaceId: string; installationId: string };
+
+/**
+ * Idempotent mutation runner (plan §3.11): the first execution stores its
+ * canonical payload hash and result under the operation ID; an identical
+ * replay returns the stored result; the same ID with different content is
+ * a CONFLICT. Mutations without an operation ID run directly.
+ */
+async function runIdempotent<TInput extends { operationId?: string }>(
+  args: { ctx: RouterCtx; input: TInput },
+  impl: (ctx: RouterCtx, input: TInput) => Promise<unknown>,
+): Promise<unknown> {
+  const { ctx, input } = args;
+  const workspaceId = ctx.workspaceId;
+  const { operationId } = input;
+  if (!operationId) return impl(ctx, input);
+
+  const stored = await ctx.db
+    .select({
+      hash: schema.knowledgeOperation.payloadHash,
+      result: schema.knowledgeOperation.resultJson,
+    })
+    .from(schema.knowledgeOperation)
+    .where(
+      and(
+        eq(schema.knowledgeOperation.operationId, operationId),
+        eq(schema.knowledgeOperation.workspaceId, workspaceId),
+      ),
+    )
+    .limit(1);
+  const first = stored[0];
+  if (first) {
+    if (first.hash !== payloadHash(input)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Operation ID was already used with different content; use a new operation ID",
+      });
+    }
+    return first.result;
+  }
+  const result = await impl(ctx, input);
+  await ctx.db.insert(schema.knowledgeOperation).values({
+    id: crypto.randomUUID(),
+    operationId,
+    workspaceId,
+    payloadHash: payloadHash(input),
+    resultJson: result as never,
+    createdBy: authenticatedUserId(ctx),
+  });
+  return result;
+}
+
+async function rememberImpl(ctx: RouterCtx, input: z.infer<typeof rememberSchema>) {assertPrivateInput(input);
     const workspaceId = ctx.workspaceId;
     const originId = input.originId ?? crypto.randomUUID();
     const [existing] = await ctx.db
@@ -542,11 +604,9 @@ export const knowledgeRouter = router({
       reuseRecommendation: "candidate" as const,
       warning: "Private knowledge is provisional until independent evidence verifies it.",
     };
-  }),
+}
 
-  /** Append a new immutable revision and move the current projection forward. */
-  revise: agentProcedure.input(reviseSchema).mutation(async ({ ctx, input }) => {
-    assertPrivateInput(input);
+async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {assertPrivateInput(input);
     const workspaceId = ctx.workspaceId;
     const [current] = await ctx.db
       .select()
@@ -666,11 +726,9 @@ export const knowledgeRouter = router({
       status: "provisional" as const,
       reuseRecommendation: "candidate" as const,
     };
-  }),
+}
 
-  /** Record applied-use evidence and compute the automatic trust transition. */
-  recordUse: agentProcedure.input(useSchema).mutation(async ({ ctx, input }) => {
-    assertPrivateContent(input.appliedSummary, "appliedSummary");
+async function recordUseImpl(ctx: RouterCtx, input: z.infer<typeof useSchema>) {assertPrivateContent(input.appliedSummary, "appliedSummary");
     assertPrivateContent(input.verificationEvidence, "verificationEvidence");
     const workspaceId = ctx.workspaceId;
     const [item] = await ctx.db
@@ -781,11 +839,9 @@ export const knowledgeRouter = router({
       needsRevalidation,
       reuseRecommendation: recommendation,
     };
-  }),
+}
 
-  /** A conflict is an automatic quarantine transition, never a maintainer gate. */
-  reportConflict: agentProcedure.input(conflictSchema).mutation(async ({ ctx, input }) => {
-    assertPrivateContent(input.reason, "reason");
+async function reportConflictImpl(ctx: RouterCtx, input: z.infer<typeof conflictSchema>) {assertPrivateContent(input.reason, "reason");
     assertPrivateContent(input.evidence, "evidence");
     const workspaceId = ctx.workspaceId;
     const [item] = await ctx.db
@@ -854,6 +910,94 @@ export const knowledgeRouter = router({
         },
       },
     };
+}
+
+export const knowledgeRouter = router({
+  /** Capture an explicit, sanitized private envelope. New entries are provisional. */
+  remember: agentProcedure.input(rememberSchema).mutation((args) =>
+    runIdempotent(args, rememberImpl),
+  ),
+
+  /** Append a new immutable revision and move the current projection forward. */
+  revise: agentProcedure.input(reviseSchema).mutation((args) =>
+    runIdempotent(args, reviseImpl),
+  ),
+
+  /** Record applied-use evidence and compute the automatic trust transition. */
+  recordUse: agentProcedure.input(useSchema).mutation((args) =>
+    runIdempotent(args, recordUseImpl),
+  ),
+
+  /** A conflict is an automatic quarantine transition, never a maintainer gate. */
+  reportConflict: agentProcedure.input(conflictSchema).mutation((args) =>
+    runIdempotent(args, reportConflictImpl),
+  ),
+
+  /** Retract hides an item from retrieval while keeping its history (plan §3.6). */
+  retract: agentProcedure.input(retractSchema).mutation(async ({ ctx, input }) => {
+    const workspaceId = ctx.workspaceId;
+    const [item] = await ctx.db
+      .select({ id: schema.knowledge.id })
+      .from(schema.knowledge)
+      .where(
+        and(
+          eq(schema.knowledge.id, input.knowledgeId),
+          eq(schema.knowledge.workspaceId, workspaceId),
+          isNull(schema.knowledge.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
+    await ctx.db
+      .update(schema.knowledge)
+      .set({ status: "retracted", updatedAt: new Date() })
+      .where(
+        and(
+          eq(schema.knowledge.id, input.knowledgeId),
+          eq(schema.knowledge.workspaceId, workspaceId),
+        ),
+      );
+    addRequestLogFields(ctx, { trpc_procedure: "knowledge.retract", knowledge_id: item.id });
+    return { id: item.id, status: "retracted" as const };
+  }),
+
+  /** Delete purges content and keeps a minimal tombstone; sync peers learn of the removal. */
+  delete: agentProcedure.input(deleteSchema).mutation(async ({ ctx, input }) => {
+    const workspaceId = ctx.workspaceId;
+    const [item] = await ctx.db
+      .select({ id: schema.knowledge.id })
+      .from(schema.knowledge)
+      .where(
+        and(
+          eq(schema.knowledge.id, input.knowledgeId),
+          eq(schema.knowledge.workspaceId, workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
+    const now = new Date();
+    await withTimeout(
+      ctx.db.transaction(async (tx) => {
+        await tx.delete(schema.knowledgeRevision).where(eq(schema.knowledgeRevision.knowledgeId, item.id));
+        await tx.delete(schema.knowledgeEvidence).where(eq(schema.knowledgeEvidence.knowledgeId, item.id));
+        await tx
+          .delete(schema.knowledgeLink)
+          .where(
+            or(
+              eq(schema.knowledgeLink.fromKnowledgeId, item.id),
+              eq(schema.knowledgeLink.toKnowledgeId, item.id),
+            ),
+          );
+        await tx
+          .update(schema.knowledge)
+          .set({ title: "", summary: null, sourceDigest: "", deletedAt: now, updatedAt: now })
+          .where(eq(schema.knowledge.id, item.id));
+      }),
+      DB_TIMEOUT_MS,
+      "Knowledge delete timed out",
+    );
+    addRequestLogFields(ctx, { trpc_procedure: "knowledge.delete", knowledge_id: item.id });
+    return { id: item.id, deleted: true as const };
   }),
 
   search: workspaceProcedure.input(searchSchema).query(async ({ ctx, input }) => {
@@ -1003,7 +1147,10 @@ export const knowledgeRouter = router({
       .from(schema.knowledge)
       .where(and(eq(schema.knowledge.id, input.id), eq(schema.knowledge.workspaceId, workspaceId)))
       .limit(1);
-    if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
+    // A deleted tombstone serves nothing; its content no longer exists.
+    if (!item || item.deletedAt != null) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
+    }
     const [revision] = await ctx.db
       .select()
       .from(schema.knowledgeRevision)

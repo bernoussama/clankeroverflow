@@ -318,13 +318,175 @@ function initializeKnowledgeSchema(db: LocalDb) {
     );
     CREATE INDEX IF NOT EXISTS knowledge_pending_status_idx
       ON knowledge_pending_queue(status, updated_at);
+
+    CREATE TABLE IF NOT EXISTS evidence_ledger (
+      id TEXT PRIMARY KEY,
+      adapter TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      turn INTEGER,
+      event_type TEXT NOT NULL,
+      repository_id TEXT,
+      source_ref TEXT NOT NULL,
+      excerpt TEXT NOT NULL,
+      excerpt_digest TEXT NOT NULL,
+      truncated INTEGER NOT NULL DEFAULT 0 CHECK (truncated IN (0, 1)),
+      exit_status TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS evidence_ledger_session_idx ON evidence_ledger(session_id);
+
+    CREATE TABLE IF NOT EXISTS knowledge_operations (
+      operation_id TEXT NOT NULL,
+      workspace_id TEXT NOT NULL,
+      payload_hash TEXT NOT NULL,
+      result_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (operation_id, workspace_id)
+    );
   `);
   // Keep additive local migrations safe for databases created by an earlier
   // build of the private knowledge pilot.
   addColumn(db, "knowledge", "deleted_at", "TEXT");
+  migrateKnowledgeStatusChecks(db);
   addColumn(db, "knowledge_use", "revision_id", "TEXT");
   addColumn(db, "knowledge_conflict", "revision_id", "TEXT");
   addColumn(db, "knowledge_pending_queue", "workspace_id", "TEXT NOT NULL DEFAULT 'default'");
+}
+
+
+/**
+ * SQLite cannot alter a CHECK constraint: when a database predates the
+ * `retracted` lifecycle status, rebuild the two knowledge tables in place,
+ * copying every row (plan §3.6 retract semantics).
+ */
+function migrateKnowledgeStatusChecks(db: LocalDb) {
+  const statuses = "('provisional', 'verified', 'needs_revalidation', 'disputed', 'superseded', 'reverted', 'retracted', 'legacy')";
+  const needsRebuild = (table: string, constraint: string) => {
+    const row = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(table) as { sql?: string } | undefined;
+    return Boolean(row?.sql?.includes(constraint) && !row.sql?.includes("'retracted'"));
+  };
+
+  // Rebuild the child table before its parent: renaming the parent rewrites
+  // the child's foreign key to the old table's new name. Foreign key
+  // enforcement stays off for the duration of either rebuild.
+  if (needsRebuild("knowledge_revision", "status IN")) {
+    db.pragma("foreign_keys = OFF");
+    // Without legacy_alter_table, RENAME rewrites other tables' references
+    // to the renamed table, which would repoint the child's foreign key at
+    // the dropped _old table.
+    db.pragma("legacy_alter_table = ON");
+    try {
+      const write = db.transaction(() => {
+        db.prepare("DROP INDEX IF EXISTS knowledge_revision_workspace_idx").run();
+        db.prepare("DROP INDEX IF EXISTS knowledge_revision_knowledge_idx").run();
+        db.prepare("ALTER TABLE knowledge_revision RENAME TO knowledge_revision_old").run();
+        db.prepare(
+          `CREATE TABLE knowledge_revision (
+            id TEXT PRIMARY KEY,
+            knowledge_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL,
+            revision INTEGER NOT NULL,
+            scope TEXT NOT NULL CHECK (scope IN ('workspace', 'repository')),
+            repository_id TEXT,
+            kind TEXT NOT NULL CHECK (kind IN ('fact', 'decision', 'runbook', 'entity')),
+            status TEXT NOT NULL CHECK (status IN ${statuses}),
+            title TEXT NOT NULL,
+            summary TEXT,
+            content TEXT NOT NULL,
+            provenance TEXT NOT NULL DEFAULT '{}',
+            source_digest TEXT NOT NULL,
+            source_ref TEXT,
+            source_validity TEXT NOT NULL DEFAULT 'unknown' CHECK (source_validity IN ('unknown', 'valid', 'stale', 'invalid')),
+            source_observed_at TEXT,
+            source_valid_from TEXT,
+            source_valid_until TEXT,
+            source_checked_at TEXT,
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            UNIQUE (knowledge_id, revision),
+            FOREIGN KEY (knowledge_id) REFERENCES knowledge(id) ON DELETE CASCADE
+          )`,
+        ).run();
+        db.prepare("INSERT INTO knowledge_revision SELECT * FROM knowledge_revision_old").run();
+        db.prepare("DROP TABLE knowledge_revision_old").run();
+        db.prepare(
+          "CREATE INDEX IF NOT EXISTS knowledge_revision_workspace_idx ON knowledge_revision(workspace_id)",
+        ).run();
+        db.prepare(
+          "CREATE INDEX IF NOT EXISTS knowledge_revision_knowledge_idx ON knowledge_revision(knowledge_id, revision)",
+        ).run();
+      });
+      write.immediate();
+    } finally {
+      db.pragma("legacy_alter_table = OFF");
+      db.pragma("foreign_keys = ON");
+    }
+  }
+
+  if (needsRebuild("knowledge", "status IN")) {
+    db.pragma("foreign_keys = OFF");
+    // Without legacy_alter_table, RENAME rewrites other tables' references
+    // to the renamed table, which would repoint the child's foreign key at
+    // the dropped _old table.
+    db.pragma("legacy_alter_table = ON");
+    try {
+      const write = db.transaction(() => {
+        db.prepare("DROP INDEX IF EXISTS knowledge_workspace_origin_unique").run();
+        db.prepare("DROP INDEX IF EXISTS knowledge_workspace_remote_unique").run();
+        db.prepare("DROP INDEX IF EXISTS knowledge_workspace_scope_idx").run();
+        db.prepare("DROP INDEX IF EXISTS knowledge_kind_status_idx").run();
+        db.prepare("ALTER TABLE knowledge RENAME TO knowledge_old").run();
+        db.prepare(
+          `CREATE TABLE knowledge (
+            id TEXT PRIMARY KEY,
+            origin_id TEXT,
+            remote_id TEXT,
+            workspace_id TEXT NOT NULL DEFAULT 'default',
+            scope TEXT NOT NULL DEFAULT 'workspace' CHECK (scope IN ('workspace', 'repository')),
+            repository_id TEXT,
+            kind TEXT NOT NULL CHECK (kind IN ('fact', 'decision', 'runbook', 'entity')),
+            status TEXT NOT NULL DEFAULT 'provisional' CHECK (status IN ${statuses}),
+            title TEXT NOT NULL,
+            summary TEXT,
+            current_revision INTEGER NOT NULL DEFAULT 1,
+            source_digest TEXT NOT NULL,
+            source_ref TEXT,
+            source_validity TEXT NOT NULL DEFAULT 'unknown' CHECK (source_validity IN ('unknown', 'valid', 'stale', 'invalid')),
+            source_observed_at TEXT,
+            source_valid_from TEXT,
+            source_valid_until TEXT,
+            source_checked_at TEXT,
+            deleted_at TEXT,
+            created_by TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK (scope = 'workspace' OR repository_id IS NOT NULL),
+            CHECK (current_revision > 0)
+          )`,
+        ).run();
+        db.prepare("INSERT INTO knowledge SELECT * FROM knowledge_old").run();
+        db.prepare("DROP TABLE knowledge_old").run();
+        db.prepare(
+          "CREATE UNIQUE INDEX IF NOT EXISTS knowledge_workspace_origin_unique ON knowledge(workspace_id, origin_id) WHERE origin_id IS NOT NULL",
+        ).run();
+        db.prepare(
+          "CREATE UNIQUE INDEX IF NOT EXISTS knowledge_workspace_remote_unique ON knowledge(workspace_id, remote_id) WHERE remote_id IS NOT NULL",
+        ).run();
+        db.prepare(
+          "CREATE INDEX IF NOT EXISTS knowledge_workspace_scope_idx ON knowledge(workspace_id, scope, repository_id)",
+        ).run();
+        db.prepare(
+          "CREATE INDEX IF NOT EXISTS knowledge_kind_status_idx ON knowledge(workspace_id, kind, status)",
+        ).run();
+      });
+      write.immediate();
+    } finally {
+      db.pragma("legacy_alter_table = OFF");
+      db.pragma("foreign_keys = ON");
+    }
+  }
 }
 
 function hasLegacySemanticSchema(db: LocalDb) {

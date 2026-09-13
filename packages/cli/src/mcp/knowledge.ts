@@ -1,6 +1,16 @@
 import { randomUUID } from "node:crypto";
 
-import { recommendReuse, sqliteMatchQuery } from "@clankeroverflow/memory-core";
+import {
+  decideReplay,
+  excerptDigest,
+  isOperationId,
+  payloadHash,
+  recommendReuse,
+  sqliteMatchQuery,
+  EvidenceError,
+} from "@clankeroverflow/memory-core";
+
+import { EvidenceLedger } from "./evidence-ledger";
 
 import type { HostedTrpcClient } from "./trpc";
 import { createTrpcClient } from "./trpc";
@@ -73,6 +83,12 @@ export type RememberKnowledgeInput = {
   scope?: KnowledgeScope;
   repositoryId?: string;
   evidence?: KnowledgeEvidenceInput[];
+  /** Client-generated operation ID making this mutation idempotent. */
+  operationId?: string;
+  /** Ledger evidence IDs; digests are computed by the collector, never asserted. */
+  evidenceRefs?: string[];
+  /** Session the capture is made in; evidence must come from the same session. */
+  sessionId?: string;
 };
 
 export type SearchKnowledgeInput = {
@@ -229,6 +245,10 @@ export type KnowledgeOutboxResult = {
 export type KnowledgeBackend = {
   remember(input: RememberKnowledgeInput): Promise<KnowledgeRememberResult>;
   revise(input: ReviseKnowledgeInput): Promise<KnowledgeRevisionResult>;
+  /** Retract hides the item from retrieval while keeping its history. */
+  retract(id: string): Promise<{ id: string; status: "retracted" }>;
+  /** Delete purges content and revisions, keeping only a minimal tombstone. */
+  delete(id: string): Promise<{ id: string; deleted: true }>;
   search(input: SearchKnowledgeInput): Promise<KnowledgeSearchResult[]>;
   get(id: string, includeHistory?: boolean): Promise<KnowledgeDetail>;
   link(input: LinkKnowledgeInput): Promise<KnowledgeLinkResult>;
@@ -299,6 +319,7 @@ function statusValue(value: unknown): KnowledgeStatus {
     "disputed",
     "superseded",
     "reverted",
+    "retracted",
     "legacy",
   ].includes(String(value))
     ? (value as KnowledgeStatus)
@@ -390,6 +411,61 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   private readonly workspaceId: string;
   private readonly repositoryId: string;
   private readonly installationId: string;
+  /** Collector-owned evidence ledger: agents cite IDs, digests are computed here. */
+  readonly ledger: EvidenceLedger;
+
+  /**
+   * Idempotency gate for mutations: the first call stores its result under
+   * (operationId, workspace); an identical replay returns the stored
+   * result, the same ID with different content conflicts.
+   */
+  private async withOperation<T>(
+    operationId: string | undefined,
+    payload: unknown,
+    work: () => Promise<T> | T,
+  ): Promise<T> {
+    if (operationId === undefined) return work();
+    if (!isOperationId(operationId)) throw new EvidenceError("Invalid operation ID");
+    const stored = this.db
+      .prepare(
+        "SELECT payload_hash, result_json FROM knowledge_operations WHERE operation_id = ? AND workspace_id = ?",
+      )
+      .get(operationId, this.workspaceId) as { payload_hash: string; result_json: string } | undefined;
+    const decision = decideReplay(stored ? { hash: stored.payload_hash } : undefined, payload);
+    if (decision.action === "replay") return JSON.parse(stored!.result_json) as T;
+    if (decision.action === "conflict") {
+      throw new EvidenceError(
+        "Operation ID was already used with different content; use a new operation ID",
+      );
+    }
+    const result = await work();
+    this.db
+      .prepare(
+        "INSERT OR REPLACE INTO knowledge_operations (operation_id, workspace_id, payload_hash, result_json, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(operationId, this.workspaceId, payloadHash(payload), JSON.stringify(result), nowIso());
+    return result;
+  }
+
+  /** Resolve ledger evidence for a capture and agree the asserted digest. */
+  private resolveCaptureEvidence(
+    input: Pick<RememberKnowledgeInput, "evidenceRefs" | "sessionId" | "sourceDigest">,
+  ): { digests: string[]; evidence: Array<{ id: string; digest: string }> } | undefined {
+    if (!input.evidenceRefs?.length) return undefined;
+    const resolved = this.ledger.resolve(input.evidenceRefs, input.sessionId ?? this.installationId);
+    if (input.sourceDigest) {
+      const matches = resolved.some((entry) => entry.digest === input.sourceDigest);
+      if (!matches && input.sourceDigest !== excerptDigest("")) {
+        throw new EvidenceError(
+          "sourceDigest contradicts collected evidence; digests are computed by the collector",
+        );
+      }
+    }
+    return {
+      digests: resolved.map((entry) => entry.digest),
+      evidence: resolved.map((entry) => ({ id: entry.evidenceId, digest: entry.digest })),
+    };
+  }
 
   constructor(options: string | LocalKnowledgeBackendOptions) {
     const config = typeof options === "string" ? { dbPath: options } : options;
@@ -397,6 +473,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     this.workspaceId = config.workspaceId || "local";
     this.repositoryId = config.repositoryId ?? "";
     this.installationId = config.installationId ?? "local";
+    this.ledger = new EvidenceLedger(this.db);
     // An interrupted flush must be retryable after the next process starts.
     // In-flight is a transient execution marker, not a terminal queue state.
     this.db
@@ -491,6 +568,11 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   }
 
   async remember(input: RememberKnowledgeInput): Promise<KnowledgeRememberResult> {
+    const { operationId: _operationId, ...payload } = input;
+    return this.withOperation(input.operationId, payload, () => this.rememberUncached(input));
+  }
+
+  private async rememberUncached(input: RememberKnowledgeInput): Promise<KnowledgeRememberResult> {
     const repositoryId = input.repositoryId ?? this.repositoryId;
     if (input.scope === "repository" && !repositoryId) {
       throw new Error("repository scope requires repositoryId");
@@ -500,7 +582,16 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     serialize(input.sourceRef ?? "", "sourceRef");
     serialize(input.sourceDigest, "sourceDigest");
     const content = serialize(input.content, "content");
-    const provenance = serialize(input.provenance ?? {}, "provenance");
+    const resolvedEvidence = this.resolveCaptureEvidence(input);
+    const sourceDigest = resolvedEvidence
+      ? (resolvedEvidence.evidence[0]?.digest ?? input.sourceDigest)
+      : input.sourceDigest;
+    const provenance = serialize(
+      resolvedEvidence
+        ? { ...(input.provenance ?? {}), evidence: resolvedEvidence.evidence }
+        : input.provenance ?? {},
+      "provenance",
+    );
     const id = randomUUID();
     const originId = input.originId ?? id;
     const existing = this.db
@@ -586,7 +677,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           input.summary ?? null,
           content,
           provenance,
-          input.sourceDigest,
+          sourceDigest,
           sourceRef,
           input.sourceValidity ?? "unknown",
           input.sourceObservedAt ?? null,
@@ -635,6 +726,45 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       reuseRecommendation: "candidate",
       warning: "Private knowledge is provisional until independent evidence verifies it.",
     };
+  }
+
+  async retract(id: string): Promise<{ id: string; status: "retracted" }> {
+    const result = this.db
+      .prepare(
+        "UPDATE knowledge SET status = 'retracted', updated_at = ? WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL",
+      )
+      .run(nowIso(), id, this.workspaceId);
+    if (result.changes === 0) throw new Error("Knowledge item not found");
+    return { id, status: "retracted" };
+  }
+
+  async delete(id: string): Promise<{ id: string; deleted: true }> {
+    // Purge content, revisions, evidence, links, and queued payloads; keep a
+    // minimal tombstone so sync peers learn of the removal.
+    const write = this.db.transaction(() => {
+      const row = this.db
+        .prepare("SELECT rowid FROM knowledge WHERE id = ? AND workspace_id = ?")
+        .get(id, this.workspaceId) as { rowid: number } | undefined;
+      if (!row) throw new Error("Knowledge item not found");
+      this.db.prepare("DELETE FROM knowledge_revision WHERE knowledge_id = ?").run(id);
+      this.db.prepare("DELETE FROM knowledge_evidence WHERE knowledge_id = ?").run(id);
+      this.db
+        .prepare("DELETE FROM knowledge_link WHERE from_knowledge_id = ? OR to_knowledge_id = ?")
+        .run(id, id);
+      this.db.prepare("DELETE FROM knowledge_fts WHERE rowid = ?").run(row.rowid);
+      this.db
+        .prepare(
+          "DELETE FROM knowledge_pending_queue WHERE knowledge_id = ? AND workspace_id = ?",
+        )
+        .run(id, this.workspaceId);
+      this.db
+        .prepare(
+          "UPDATE knowledge SET title = '', summary = NULL, source_digest = '', deleted_at = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
+        )
+        .run(nowIso(), nowIso(), id, this.workspaceId);
+    });
+    write.immediate();
+    return { id, deleted: true };
   }
 
   async search(input: SearchKnowledgeInput): Promise<KnowledgeSearchResult[]> {
@@ -719,7 +849,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     const item = this.db
       .prepare("SELECT * FROM knowledge WHERE id = ? AND workspace_id = ?")
       .get(id, this.workspaceId) as Record<string, unknown> | undefined;
-    if (!item) throw new Error("Knowledge item not found");
+    // A retracted item is hidden from retrieval; a deleted tombstone serves nothing.
+    if (!item || item.deleted_at != null) throw new Error("Knowledge item not found");
     const revision = this.db
       .prepare("SELECT * FROM knowledge_revision WHERE knowledge_id = ? AND revision = ?")
       .get(id, item.current_revision) as Record<string, unknown> | undefined;
@@ -772,6 +903,11 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   }
 
   async revise(input: ReviseKnowledgeInput): Promise<KnowledgeRevisionResult> {
+    const { operationId: _operationId, ...payload } = input;
+    return this.withOperation(input.operationId, payload, () => this.reviseUncached(input));
+  }
+
+  private async reviseUncached(input: ReviseKnowledgeInput): Promise<KnowledgeRevisionResult> {
     const repositoryId = input.repositoryId ?? this.repositoryId;
     if (input.scope === "repository" && !repositoryId) {
       throw new Error("repository scope requires repositoryId");
@@ -796,6 +932,10 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     const revision = currentRevision + 1;
     const revisionId = randomUUID();
     const now = nowIso();
+    const resolvedEvidence = this.resolveCaptureEvidence(input);
+    const sourceDigest = resolvedEvidence
+      ? (resolvedEvidence.evidence[0]?.digest ?? input.sourceDigest)
+      : input.sourceDigest;
     const sourceRef = input.sourceRef ?? String(item.source_ref ?? `agent:${this.installationId}`);
     const evidence = input.evidence?.length
       ? input.evidence
@@ -803,9 +943,9 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           {
             type: "observation" as const,
             sourceRef,
-            sourceDigest: input.sourceDigest,
+            sourceDigest,
             sourceValidity: input.sourceValidity ?? "unknown",
-            details: { capture: "revision" },
+            details: resolvedEvidence ? { capture: "revision", evidence: resolvedEvidence.evidence } : { capture: "revision" },
             provenance: input.provenance ?? {},
           },
         ];
@@ -830,7 +970,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           input.summary ?? null,
           content,
           provenance,
-          input.sourceDigest,
+          sourceDigest,
           sourceRef,
           input.sourceValidity ?? "unknown",
           input.sourceObservedAt ?? null,
@@ -851,7 +991,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           input.title,
           input.summary ?? null,
           revision,
-          input.sourceDigest,
+          sourceDigest,
           sourceRef,
           input.sourceValidity ?? "unknown",
           input.sourceObservedAt ?? null,
@@ -1287,6 +1427,8 @@ type KnowledgeTrpcClient = HostedTrpcClient & {
     };
     sync: { query(input: Record<string, unknown>): Promise<KnowledgeSyncResult> };
     link: { mutate(input: Record<string, unknown>): Promise<KnowledgeLinkResult> };
+    retract: { mutate(input: Record<string, unknown>): Promise<{ id: string; status: string }> };
+    delete: { mutate(input: Record<string, unknown>): Promise<{ id: string; deleted: boolean }> };
   };
 };
 
@@ -1308,6 +1450,18 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
 
   close() {
     this.mirror.close();
+  }
+
+  async retract(id: string): Promise<{ id: string; status: "retracted" }> {
+    await this.trpc.knowledge.retract.mutate({ knowledgeId: id });
+    await this.mirror.retract(id);
+    return { id, status: "retracted" };
+  }
+
+  async delete(id: string): Promise<{ id: string; deleted: true }> {
+    await this.trpc.knowledge.delete.mutate({ knowledgeId: id });
+    await this.mirror.delete(id);
+    return { id, deleted: true };
   }
 
   async remember(input: RememberKnowledgeInput) {

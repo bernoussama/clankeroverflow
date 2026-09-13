@@ -69,8 +69,8 @@ describe("knowledge sync defect reproductions", () => {
     },
   );
 
-  test.fails(
-    "REPRO deleted-content leak: get returns full revision content and history for a deleted item",
+  test(
+    "deleted items serve no content: get rejects with NOT_FOUND once the tombstone lands",
     async () => {
       const knowledgeRow = {
         __name: "knowledge",
@@ -147,10 +147,10 @@ describe("knowledge sync defect reproductions", () => {
       const { schema } = (await import("@clankeroverflow/db")) as {
         schema: Record<string, { __name?: string }>;
       };
-      schema.knowledge.__name = "knowledge";
-      schema.knowledgeRevision.__name = "knowledge_revision";
-      schema.knowledgeEvidence.__name = "knowledge_evidence";
-      schema.knowledgeLink.__name = "knowledge_link";
+      schema.knowledge!.__name = "knowledge";
+      schema.knowledgeRevision!.__name = "knowledge_revision";
+      schema.knowledgeEvidence!.__name = "knowledge_evidence";
+      schema.knowledgeLink!.__name = "knowledge_link";
 
       const caller = createCaller({
         auth: null,
@@ -161,10 +161,11 @@ describe("knowledge sync defect reproductions", () => {
         workspaceId: "workspace-a",
       } as never);
 
-      // A deleted item must not serve content: NOT_FOUND (or a tombstone
-      // without content), never the stored revisions.
-      const result = await caller.knowledge.get({ id: "k-1" });
-      expect(JSON.stringify(result)).not.toContain("content that was deleted");
+      // A deleted item must not serve content: NOT_FOUND, never the stored
+      // revisions.
+      await expect(caller.knowledge.get({ id: "k-1" })).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
     },
   );
 });
