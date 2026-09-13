@@ -1,5 +1,17 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, gt, ilike, inArray, isNull, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  ilike,
+  inArray,
+  isNull,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { z } from "zod";
 
 import {
@@ -13,7 +25,8 @@ import {
 import {
   recommendReuse,
   payloadHash,
-  postgresTsQueryText,
+  postgresOrTsQueryText,
+  reciprocalRankFusion,
   type RecommendationDecision,
 } from "@clankeroverflow/memory-core";
 import type { Context } from "../context";
@@ -1025,72 +1038,83 @@ export const knowledgeRouter = router({
   search: workspaceProcedure.input(searchSchema).query(async ({ ctx, input }) => {
     const workspaceId = ctx.workspaceId;
     assertRepositoryFilter(input);
-    const escaped = input.query.replaceAll("%", "\\%").replaceAll("_", "\\_");
+    const escaped = input.query.replaceAll("%", "\\\\%").replaceAll("_", "\\\\_");
     const text = `%${escaped}%`;
     const base = scopePredicate(workspaceId, input);
-    // Token match via the shared query normalization keeps the SQLite and
-    // Postgres backends behaviorally identical; ILIKE preserves substring
-    // recall for compound identifiers that do not tokenize.
-    const tsQuery = postgresTsQueryText(input.query);
-    const queryFilter = tsQuery
-      ? or(
-          sql`to_tsvector('simple', ${schema.knowledge.title} || ' ' || coalesce(${schema.knowledge.summary}, '')) @@ to_tsquery('simple', ${tsQuery})`,
-          sql`to_tsvector('simple', CAST(${schema.knowledgeRevision.content} AS text)) @@ to_tsquery('simple', ${tsQuery})`,
-          ilike(schema.knowledge.title, text),
-          ilike(schema.knowledge.summary, text),
-          sql`CAST(${schema.knowledgeRevision.content} AS text) ILIKE ${text}`,
-        )
-      : or(
-          ilike(schema.knowledge.title, text),
-          ilike(schema.knowledge.summary, text),
-          sql`CAST(${schema.knowledgeRevision.content} AS text) ILIKE ${text}`,
-        );
-    const rows = await withTimeout(
-      ctx.db
-        .select({
-          id: schema.knowledge.id,
-          originId: schema.knowledge.originId,
-          workspaceId: schema.knowledge.workspaceId,
-          scope: schema.knowledge.scope,
-          repositoryId: schema.knowledge.repositoryId,
-          kind: schema.knowledge.kind,
-          status: schema.knowledge.status,
-          title: schema.knowledge.title,
-          summary: schema.knowledge.summary,
-          currentRevision: schema.knowledge.currentRevision,
-          sourceDigest: schema.knowledge.sourceDigest,
-          sourceRef: schema.knowledge.sourceRef,
-          sourceValidity: schema.knowledge.sourceValidity,
-          sourceObservedAt: schema.knowledge.sourceObservedAt,
-          sourceValidUntil: schema.knowledge.sourceValidUntil,
-          updatedAt: schema.knowledge.updatedAt,
-          deletedAt: schema.knowledge.deletedAt,
-        })
-        .from(schema.knowledge)
-        .leftJoin(
-          schema.knowledgeRevision,
-          and(
-            eq(schema.knowledgeRevision.knowledgeId, schema.knowledge.id),
-            eq(schema.knowledgeRevision.revision, schema.knowledge.currentRevision),
+    const sharedFilters = [
+      base,
+      isNull(schema.knowledge.deletedAt),
+      input.kind ? eq(schema.knowledge.kind, input.kind) : undefined,
+      input.statuses.length ? inArray(schema.knowledge.status, input.statuses) : undefined,
+      input.includeStale
+        ? undefined
+        : sql`${schema.knowledge.sourceValidity} not in ('stale', 'invalid') and (${schema.knowledge.sourceValidUntil} is null or ${schema.knowledge.sourceValidUntil} >= now())`,
+    ];
+    const candidateCap = Math.max(input.limit, 50);
+    const selectColumns = {
+      id: schema.knowledge.id,
+      originId: schema.knowledge.originId,
+      workspaceId: schema.knowledge.workspaceId,
+      scope: schema.knowledge.scope,
+      repositoryId: schema.knowledge.repositoryId,
+      kind: schema.knowledge.kind,
+      status: schema.knowledge.status,
+      title: schema.knowledge.title,
+      summary: schema.knowledge.summary,
+      currentRevision: schema.knowledge.currentRevision,
+      sourceDigest: schema.knowledge.sourceDigest,
+      sourceRef: schema.knowledge.sourceRef,
+      sourceValidity: schema.knowledge.sourceValidity,
+      sourceObservedAt: schema.knowledge.sourceObservedAt,
+      sourceValidUntil: schema.knowledge.sourceValidUntil,
+      updatedAt: schema.knowledge.updatedAt,
+      deletedAt: schema.knowledge.deletedAt,
+    };
+    const listQuery = (where: SQL | undefined, order: SQL) =>
+      withTimeout(
+        ctx.db
+          .select(selectColumns)
+          .from(schema.knowledge)
+          .leftJoin(
+            schema.knowledgeRevision,
+            and(
+              eq(schema.knowledgeRevision.knowledgeId, schema.knowledge.id),
+              eq(schema.knowledgeRevision.revision, schema.knowledge.currentRevision),
+            ),
+          )
+          .where(and(...sharedFilters, where))
+          .orderBy(order)
+          .limit(candidateCap),
+        DB_TIMEOUT_MS,
+        "Knowledge search timed out",
+      );
+
+    // Two candidate lists fused by reciprocal rank (plan §3.10): an
+    // OR-expanded tsvector list ranked by ts_rank for paraphrase recall, and
+    // an exact ILIKE list for identifiers and compound error codes that do
+    // not tokenize. Workspace authz, lifecycle exclusion, and repo scope
+    // apply to both lists before fusion.
+    const orQuery = postgresOrTsQueryText(input.query);
+    const lexical = orQuery
+      ? await listQuery(
+          sql`to_tsvector('simple', ${schema.knowledge.title} || ' ' || coalesce(${schema.knowledge.summary}, '')) @@ to_tsquery('simple', ${orQuery})
+            or to_tsvector('simple', CAST(${schema.knowledgeRevision.content} AS text)) @@ to_tsquery('simple', ${orQuery})`,
+          desc(
+            sql`ts_rank(to_tsvector('simple', ${schema.knowledge.title} || ' ' || coalesce(${schema.knowledge.summary}, '')), to_tsquery('simple', ${orQuery}))`,
           ),
         )
-        .where(
-          and(
-            base,
-            isNull(schema.knowledge.deletedAt),
-            queryFilter,
-            input.kind ? eq(schema.knowledge.kind, input.kind) : undefined,
-            input.statuses.length ? inArray(schema.knowledge.status, input.statuses) : undefined,
-            input.includeStale
-              ? undefined
-              : sql`${schema.knowledge.sourceValidity} not in ('stale', 'invalid') and (${schema.knowledge.sourceValidUntil} is null or ${schema.knowledge.sourceValidUntil} >= now())`,
-          ),
-        )
-        .orderBy(desc(schema.knowledge.updatedAt))
-        .limit(input.limit),
-      DB_TIMEOUT_MS,
-      "Knowledge search timed out",
+      : [];
+    const exact = await listQuery(
+      or(
+        ilike(schema.knowledge.title, text),
+        ilike(schema.knowledge.summary, text),
+        sql`CAST(${schema.knowledgeRevision.content} AS text) ILIKE ${text}`,
+      ),
+      desc(schema.knowledge.updatedAt),
     );
+    const rows = reciprocalRankFusion([lexical, exact], (row) => row.id)
+      .slice(0, input.limit)
+      .map(({ row }) => row);
     addRequestLogFields(ctx, {
       trpc_procedure: "knowledge.search",
       query_length: input.query.length,

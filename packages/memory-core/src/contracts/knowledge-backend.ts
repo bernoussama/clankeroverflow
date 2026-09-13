@@ -45,6 +45,14 @@ export async function runKnowledgeBackendContract(adapter: KnowledgeContractAdap
     hits.some((row) => row.id === item.id),
     "a captured item must be retrievable by its own terms",
   );
+  // Reordered terms must retrieve the item through the fused lists, not
+  // merely recency.
+  const reordered = await adapter.search("readiness runner contract");
+  assert.equal(
+    reordered[0]?.id,
+    item.id,
+    "a reordered query must rank the matching item first",
+  );
 
   // --- concurrent-style revision requires the current revision ------------
   const revised = await adapter.revise({

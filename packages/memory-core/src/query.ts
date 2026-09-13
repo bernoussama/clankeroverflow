@@ -78,6 +78,15 @@ export function postgresTsQueryText(query: string): string | undefined {
 }
 
 /**
+ * Relaxed Postgres tsquery text (OR of terms) for the lexical candidate
+ * list of reciprocal-rank fusion (plan §3.10).
+ */
+export function postgresOrTsQueryText(query: string): string | undefined {
+  const { terms } = queryTerms(query);
+  return terms.length ? terms.map((term) => `${term}`).join(" | ") : undefined;
+}
+
+/**
  * Exact-identifier extraction: error codes and SCREAMING_SNAKE tokens are
  * searchable as exact phrases ahead of lexical ranking.
  */
