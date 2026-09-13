@@ -19,6 +19,7 @@
     "dist",
     "extensions",
     "hooks",
+    "plugins",
     "openclaw.plugin.json",
     "skills"
   ],

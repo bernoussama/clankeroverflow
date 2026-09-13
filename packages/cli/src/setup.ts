@@ -1,4 +1,5 @@
-import { access, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { access, copyFile, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
@@ -164,6 +165,15 @@ export function getOpenCodeConfigPath(home: string, env: Partial<NodeJS.ProcessE
   return path.join(env.XDG_CONFIG_HOME ?? path.join(home, ".config"), "opencode", "opencode.json");
 }
 
+export function getOpenCodePluginPath(home: string, env: Partial<NodeJS.ProcessEnv>) {
+  return path.join(
+    env.XDG_CONFIG_HOME ?? path.join(home, ".config"),
+    "opencode",
+    "plugin",
+    "clankeroverflow-checkpoint.mjs",
+  );
+}
+
 export function getCursorConfigPath(home: string) {
   return path.join(home, ".cursor", "mcp.json");
 }
@@ -252,6 +262,22 @@ async function configureOpenCode(ctx: Context, uninstall: boolean) {
   if (Object.keys(mcp).length) config.mcp = mcp;
   else delete config.mcp;
   await writeJsonObject(configPath, config, ctx.dryRun);
+
+  // The bundled checkpoint plugin feeds the evidence ledger and delivers
+  // the one-time capture instruction at session completion.
+  const pluginPath = getOpenCodePluginPath(ctx.home, ctx.env);
+  if (uninstall) {
+    await rm(pluginPath, { force: true }).catch(() => undefined);
+    return;
+  }
+  const bundledPlugin = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../plugins/opencode/clankeroverflow-checkpoint.mjs",
+  );
+  if (existsSync(bundledPlugin)) {
+    await mkdir(path.dirname(pluginPath), { recursive: true });
+    if (!ctx.dryRun) await copyFile(bundledPlugin, pluginPath);
+  }
 }
 
 async function configureCursor(ctx: Context, uninstall: boolean) {

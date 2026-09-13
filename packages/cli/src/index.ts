@@ -30,7 +30,8 @@ import {
 import { safeErrorMessage, sanitizeText } from "./mcp/sanitize.js";
 import { formatKnowledgeDoctor, gatherKnowledgeDoctor } from "./mcp/doctor.js";
 import { migrateSolutionsToKnowledge } from "./mcp/solutions-migration.js";
-import { recentEvidenceIdsForSession } from "./mcp/evidence-ledger.js";
+import { EvidenceLedger, recentEvidenceIdsForSession } from "./mcp/evidence-ledger.js";
+import { openLocalDb } from "./mcp/local-db.js";
 import { hasSetupFailures, setupAgents, type Agent, type SkillSelection } from "./setup.js";
 import { runHookEvent, type HookAdapter, type HookEventName } from "./hooks/controller.js";
 import pc from "picocolors";
@@ -1079,6 +1080,36 @@ export function createProgram(options: CreateProgramOptions = {}) {
           evidenceRefsForSession: (sessionId) =>
             recentEvidenceIdsForSession(config.localDbPath, sessionId),
         });
+        // Feed the evidence ledger from tool completions so the checkpoint
+        // can cite evidence refs. Best-effort: never trap the session.
+        try {
+          const toolPayload = payload as {
+            session_id?: string;
+            tool_name?: string;
+            tool_input?: unknown;
+            tool_response?: unknown;
+          };
+          if (options.event === "PostToolUse" && toolPayload.session_id) {
+            const db = openLocalDb(config.localDbPath);
+            try {
+              new EvidenceLedger(db).record({
+                adapter: String(options.adapter),
+                sessionId: toolPayload.session_id,
+                eventType: `tool:${toolPayload.tool_name ?? "unknown"}`,
+                repositoryId: config.repositoryId || null,
+                sourceRef: `tool:${toolPayload.tool_name ?? "unknown"}`,
+                excerpt: JSON.stringify({
+                  input: toolPayload.tool_input ?? null,
+                  output: toolPayload.tool_response ?? null,
+                }),
+              });
+            } finally {
+              db.close();
+            }
+          }
+        } catch {
+          // Ledger feeding is advisory.
+        }
         if (result.output) process.stdout.write(`${result.output}\n`);
       } catch {
         // Hooks are advisory. Never turn sidecar errors into a trapped session.
