@@ -10,7 +10,12 @@ import {
   type KnowledgeStatus,
   type KnowledgeUseOutcome,
 } from "@clankeroverflow/db";
-import { recommendReuse, payloadHash, type RecommendationDecision } from "@clankeroverflow/memory-core";
+import {
+  recommendReuse,
+  payloadHash,
+  postgresTsQueryText,
+  type RecommendationDecision,
+} from "@clankeroverflow/memory-core";
 import type { Context } from "../context";
 
 import { addRequestLogFields } from "../context";
@@ -1003,13 +1008,26 @@ export const knowledgeRouter = router({
   search: workspaceProcedure.input(searchSchema).query(async ({ ctx, input }) => {
     const workspaceId = ctx.workspaceId;
     assertRepositoryFilter(input);
-    const text = `%${input.query.replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
+    const escaped = input.query.replaceAll("%", "\\%").replaceAll("_", "\\_");
+    const text = `%${escaped}%`;
     const base = scopePredicate(workspaceId, input);
-    const queryFilter = or(
-      ilike(schema.knowledge.title, text),
-      ilike(schema.knowledge.summary, text),
-      sql`CAST(${schema.knowledgeRevision.content} AS text) ILIKE ${text}`,
-    );
+    // Token match via the shared query normalization keeps the SQLite and
+    // Postgres backends behaviorally identical; ILIKE preserves substring
+    // recall for compound identifiers that do not tokenize.
+    const tsQuery = postgresTsQueryText(input.query);
+    const queryFilter = tsQuery
+      ? or(
+          sql`to_tsvector('simple', ${schema.knowledge.title} || ' ' || coalesce(${schema.knowledge.summary}, '')) @@ to_tsquery('simple', ${tsQuery})`,
+          sql`to_tsvector('simple', CAST(${schema.knowledgeRevision.content} AS text)) @@ to_tsquery('simple', ${tsQuery})`,
+          ilike(schema.knowledge.title, text),
+          ilike(schema.knowledge.summary, text),
+          sql`CAST(${schema.knowledgeRevision.content} AS text) ILIKE ${text}`,
+        )
+      : or(
+          ilike(schema.knowledge.title, text),
+          ilike(schema.knowledge.summary, text),
+          sql`CAST(${schema.knowledgeRevision.content} AS text) ILIKE ${text}`,
+        );
     const rows = await withTimeout(
       ctx.db
         .select({

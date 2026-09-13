@@ -12,7 +12,8 @@
     }
   },
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:contract": "vitest run --config vitest.contract.config.ts"
   },
   "dependencies": {
     "@clankeroverflow/auth": "workspace:*",
@@ -27,6 +28,7 @@
   "devDependencies": {
     "@clankeroverflow/config": "workspace:*",
     "hono": "catalog:",
+    "pg": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }
