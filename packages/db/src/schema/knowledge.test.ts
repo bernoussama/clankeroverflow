@@ -17,7 +17,7 @@ import {
 
 describe("knowledge schema", () => {
   test("exposes the private envelope kinds and automatic lifecycle", () => {
-    expect(KNOWLEDGE_KINDS).toEqual(["fact", "decision", "runbook", "entity"]);
+    expect(KNOWLEDGE_KINDS).toEqual(["fix", "fact", "decision", "runbook", "entity"]);
     expect(KNOWLEDGE_STATUSES).toEqual([
       "provisional",
       "verified",
