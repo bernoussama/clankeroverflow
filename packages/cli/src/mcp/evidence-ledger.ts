@@ -10,7 +10,7 @@ import {
   type EvidenceEvent,
 } from "@clankeroverflow/memory-core";
 
-import type { LocalDb } from "./local-db";
+import { openLocalDb, type LocalDb } from "./local-db";
 
 /**
  * Evidence ledger collector (plan §3.4).
@@ -116,5 +116,36 @@ export class EvidenceLedger {
       )
       .run(cutoff.toISOString());
     return result.changes;
+  }
+}
+
+/**
+ * Recent ledger evidence IDs for one session, newest first. Used by the
+ * Stop-hook checkpoint so the agent can cite evidence it produced instead
+ * of asserting digests. Best-effort: a missing knowledge database simply
+ * yields no refs.
+ */
+export function recentEvidenceIdsForSession(
+  dbPath: string,
+  sessionId: string,
+  limit = 8,
+): string[] {
+  try {
+    const db = openLocalDb(dbPath);
+    try {
+      if (!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='evidence_ledger'").get()) {
+        return [];
+      }
+      const rows = db
+        .prepare(
+          "SELECT id FROM evidence_ledger WHERE session_id = ? ORDER BY created_at DESC LIMIT ?",
+        )
+        .all(sessionId, limit) as Array<{ id: string }>;
+      return rows.map((row) => row.id);
+    } finally {
+      db.close();
+    }
+  } catch {
+    return [];
   }
 }

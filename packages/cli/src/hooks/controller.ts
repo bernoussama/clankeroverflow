@@ -64,6 +64,11 @@ export type HookEventOptions = {
   dbPath?: string;
   search?: HookSearch;
   now?: () => number;
+  /**
+   * Ledger evidence IDs for the session, surfaced once at the Stop
+   * checkpoint so the capture instruction can cite them.
+   */
+  evidenceRefsForSession?: (sessionId: string) => string[];
 };
 
 export type HookEventResult = {
@@ -962,9 +967,18 @@ async function processEvent(
       };
     }
     store.incrementStop(current.id, now);
+    // The ledger stores the adapter's raw session id; the normalized event
+    // carries an anonymous session key.
+    const rawSessionId =
+      (options.payload as { session_id?: string } | null)?.session_id ?? event.sessionId;
+    const evidenceRefs = options.evidenceRefsForSession?.(rawSessionId) ?? [];
+    const evidenceNote = evidenceRefs.length
+      ? ` Evidence IDs you produced in this session: ${evidenceRefs.join(", ")}; cite them as evidence_refs (the collector computes digests).`
+      : "";
     return {
       blockReason:
-        "A failure now has verification evidence. Call learn_solution to capture the verified fix, or dismiss_solution to skip capture, then continue.",
+        "A failure now has verification evidence. At this checkpoint, call remember_memory once to capture the verified fix (kind fix; the collector computes digests), or record_memory_outcome with conflict=true if the fix proved wrong, or reply that there is nothing to retain." +
+        evidenceNote,
       searched: false,
       searchStatus: current.search_status,
       episodeId: current.id,

@@ -30,6 +30,7 @@ import {
 import { safeErrorMessage, sanitizeText } from "./mcp/sanitize.js";
 import { formatKnowledgeDoctor, gatherKnowledgeDoctor } from "./mcp/doctor.js";
 import { migrateSolutionsToKnowledge } from "./mcp/solutions-migration.js";
+import { recentEvidenceIdsForSession } from "./mcp/evidence-ledger.js";
 import { hasSetupFailures, setupAgents, type Agent, type SkillSelection } from "./setup.js";
 import { runHookEvent, type HookAdapter, type HookEventName } from "./hooks/controller.js";
 import pc from "picocolors";
@@ -1069,11 +1070,14 @@ export function createProgram(options: CreateProgramOptions = {}) {
               }));
             }
           : undefined;
+        const config = resolveCliConfig(process.env);
         const result = await runHookEvent({
           adapter: options.adapter as HookAdapter,
           event: options.event as HookEventName,
           payload,
           search,
+          evidenceRefsForSession: (sessionId) =>
+            recentEvidenceIdsForSession(config.localDbPath, sessionId),
         });
         if (result.output) process.stdout.write(`${result.output}\n`);
       } catch {

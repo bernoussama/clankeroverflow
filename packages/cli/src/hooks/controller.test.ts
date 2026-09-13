@@ -300,6 +300,48 @@ describe("hook episode controller", () => {
     expect(JSON.parse(second.output)).toEqual({ continue: true });
   });
 
+  it("surfaces ledger evidence IDs in the checkpoint capture instruction", async () => {
+    const dbPath = databasePath();
+    await runHookEvent({
+      adapter: "codex",
+      event: "PostToolUse",
+      payload: failurePayload("pnpm run build -- auth"),
+      dbPath,
+    });
+    await runHookEvent({
+      adapter: "codex",
+      event: "PostToolUse",
+      payload: {
+        session_id: "session-a",
+        cwd: "/repo/project",
+        tool_name: "Write",
+        tool_input: { file_path: "src/auth.ts", content: "fixed" },
+        tool_response: { success: true },
+      },
+      dbPath,
+    });
+    await runHookEvent({
+      adapter: "codex",
+      event: "PostToolUse",
+      payload: successPayload("pnpm run build -- auth"),
+      dbPath,
+    });
+    const result = await runHookEvent({
+      adapter: "codex",
+      event: "Stop",
+      payload: { session_id: "session-a", cwd: "/repo/project" },
+      dbPath,
+      evidenceRefsForSession: (sessionId) =>
+        sessionId === "session-a" ? ["evt_abc12345", "evt_def67890"] : [],
+    });
+
+    expect(result.interrupted).toBe(true);
+    const reason = JSON.parse(result.output).reason as string;
+    expect(reason).toContain("remember_memory");
+    expect(reason).toContain("evt_abc12345");
+    expect(reason).toContain("evidence_refs");
+  });
+
   it("renders current Codex, Claude, Cursor, and Pi output forms", async () => {
     const search = async () => [{ id: "S-1", title: "Prior fix" }];
     const codex = await runHookEvent({
