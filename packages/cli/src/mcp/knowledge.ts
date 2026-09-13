@@ -1531,13 +1531,27 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
   }
 
   async retract(id: string): Promise<{ id: string; status: "retracted" }> {
-    await this.trpc.knowledge.retract.mutate({ knowledgeId: id });
-    await this.mirror.retract(id);
+    try {
+      await this.trpc.knowledge.retract.mutate({ knowledgeId: id });
+    } catch {
+      // Offline: retract the mirrored copy; the hosted copy is retracted by
+      // the owner's next online action (retraction is an ownership act).
+      await this.mirror.retract(this.mirror.localIdFor(id));
+      return { id, status: "retracted" };
+    }
+    await this.mirror.retract(this.mirror.localIdFor(id));
     return { id, status: "retracted" };
   }
 
   async delete(id: string): Promise<{ id: string; deleted: true }> {
-    await this.trpc.knowledge.delete.mutate({ knowledgeId: id });
+    try {
+      await this.trpc.knowledge.delete.mutate({ knowledgeId: id });
+    } catch {
+      // Offline: purge the mirrored copy; the hosted tombstone arrives via
+      // the feed once the owner deletes online.
+      await this.mirror.delete(this.mirror.localIdFor(id));
+      return { id, deleted: true };
+    }
     await this.mirror.delete(id);
     return { id, deleted: true };
   }
@@ -1545,7 +1559,9 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
   async remember(input: RememberKnowledgeInput) {
     assertScope(input, this.repositoryId);
     serialize(input.content, "content");
-    const originId = input.originId ?? randomUUID();
+    // Without an explicit origin, an operation-ID capture derives a stable
+    // one so an offline replay hashes the same payload as the first attempt.
+    const originId = input.originId ?? (input.operationId ? `op:${input.operationId}` : randomUUID());
     const payload = {
       ...input,
       originId,
@@ -1592,11 +1608,23 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     try {
       return await this.trpc.knowledge.revise.mutate(payload);
     } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
       const localId = this.mirror.localIdFor(input.id);
-      this.mirror.queuePending("sync", payload, { knowledgeId: localId });
-      throw new Error(
-        `Remote knowledge revision queued locally: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      // Offline-first corrections: when the memory is mirrored, apply the
+      // revision locally now and queue the remote revision for the outbox;
+      // a transport outage must not block a correction.
+      try {
+        const local = await this.mirror.revise({ ...input, id: localId });
+        this.mirror.queuePending("sync", payload, { knowledgeId: localId });
+        return {
+          ...local,
+          queued: true,
+          warning: `Remote revision queued locally: ${reason}`,
+        } as KnowledgeRevisionResult & { queued: boolean; warning: string };
+      } catch {
+        this.mirror.queuePending("sync", payload, { knowledgeId: localId });
+        throw new Error(`Remote knowledge revision queued locally: ${reason}`);
+      }
     }
   }
 

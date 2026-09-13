@@ -161,25 +161,21 @@ describe("CLI MCP server", () => {
   test("lists all MCP tools", async () => {
     const result = await client.listTools();
     const toolNames = result.tools.map((t) => t.name).sort();
+    // The agent-facing surface: six memory tools, the released solution
+    // wrappers, and clanker_status (plan §3.7).
     expect(toolNames).toEqual([
       "clanker_status",
-      "dismiss_solution",
       "downvote_solution",
-      "flush_knowledge_outbox",
-      "get_knowledge",
+      "get_memory",
       "get_solution",
       "learn_solution",
-      "link_knowledge",
       "log_solution",
-      "record_knowledge_use",
-      "record_solution_use",
-      "remember_knowledge",
-      "report_knowledge_conflict",
-      "report_solution_conflict",
-      "revise_knowledge",
-      "search_knowledge",
+      "record_memory_outcome",
+      "remember_memory",
+      "retract_memory",
+      "revise_memory",
+      "search_memory",
       "search_solutions",
-      "sync_knowledge",
       "upvote_solution",
     ]);
   });
