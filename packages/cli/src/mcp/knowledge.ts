@@ -6,7 +6,9 @@ import {
   isOperationId,
   payloadHash,
   recommendReuse,
+  reciprocalRankFusion,
   sqliteMatchQuery,
+  sqliteOrMatchQuery,
   EvidenceError,
 } from "@clankeroverflow/memory-core";
 
@@ -847,44 +849,53 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
              JOIN knowledge_revision
                ON knowledge_revision.knowledge_id = knowledge.id
               AND knowledge_revision.revision = knowledge.current_revision
+             %%JOINS%%
             WHERE %%CLAUSE%%
-            ORDER BY knowledge.updated_at DESC
+            %%ORDER%%
             LIMIT ?`;
-    const run = (clauses: string[], params: Array<string | number>) =>
+    const run = (
+      clauses: string[],
+      params: Array<string | number>,
+      order: string,
+      cap: number,
+      joins = "",
+    ) =>
       this.db
-        .prepare(select.replace("%%CLAUSE%%", clauses.join(" AND ")))
-        .all(...params, limit) as Array<Record<string, unknown>>;
+        .prepare(select.replace("%%JOINS%%", joins).replace("%%CLAUSE%%", clauses.join(" AND ")).replace("%%ORDER%%", order))
+        .all(...params, cap) as Array<Record<string, unknown>>;
 
-    // Full-text match over the maintained knowledge_fts index, with the
-    // query reduced to quoted tokens so FTS syntax characters in agent
-    // queries stay literal text.
-    const matchQuery = ftsMatchQuery(input.query);
-    let rows: Array<Record<string, unknown>> = [];
-    if (matchQuery) {
-      rows = run(
-        [
-          ...filterClauses,
-          statusClause,
-          "knowledge.rowid IN (SELECT rowid FROM knowledge_fts WHERE knowledge_fts MATCH ?)",
-        ],
-        [...filterParams, ...statuses, matchQuery],
-      );
-    }
-    // Substring recall: identifiers and compound error codes may not
-    // tokenize into the query's terms, so fall back to a LIKE scan when the
-    // index finds nothing.
-    if (!rows.length) {
-      const like = `%${input.query}%`;
-      rows = run(
-        [
-          ...filterClauses,
-          statusClause,
-          "(knowledge.title LIKE ? OR knowledge.summary LIKE ? OR knowledge_revision.content LIKE ?)",
-        ],
-        [...filterParams, ...statuses, like, like, like],
-      );
-    }
-    return rows.map(mapItem);
+    // Two candidate lists fused by reciprocal rank (plan §3.10): a lexical
+    // OR-list over the maintained knowledge_fts index ranked by bm25, and an
+    // exact substring list for identifiers and compound error codes that do
+    // not tokenize. Relevance decides the final order; recency only
+    // breaks ties inside each list.
+    const candidateCap = Math.max(limit, 50);
+    const orQuery = sqliteOrMatchQuery(input.query);
+    const lexical = orQuery
+      ? run(
+          [...filterClauses, statusClause, "knowledge_fts MATCH ?"],
+          [...filterParams, ...statuses, orQuery],
+          "ORDER BY bm25(knowledge_fts), knowledge.updated_at DESC",
+          candidateCap,
+          "JOIN knowledge_fts ON knowledge_fts.rowid = knowledge.rowid",
+        )
+      : [];
+    const like = `%${input.query}%`;
+    const exact = run(
+      [
+        ...filterClauses,
+        statusClause,
+        "(knowledge.title LIKE ? OR knowledge.summary LIKE ? OR knowledge_revision.content LIKE ?)",
+      ],
+      [...filterParams, ...statuses, like, like, like],
+      "ORDER BY knowledge.updated_at DESC",
+      candidateCap,
+    );
+    const fused = reciprocalRankFusion(
+      [lexical, exact],
+      (row) => String(row.id),
+    ).slice(0, limit);
+    return fused.map(({ row }) => mapItem(row));
   }
 
   async get(id: string, includeHistory = true): Promise<KnowledgeDetail> {

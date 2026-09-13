@@ -37,6 +37,38 @@ export function sqliteMatchQuery(query: string): string | undefined {
 }
 
 /**
+ * Relaxed FTS5 MATCH expression (OR of terms) for the lexical candidate
+ * list of reciprocal-rank fusion (plan §3.10): recall first, ranking
+ * decides.
+ */
+export function sqliteOrMatchQuery(query: string): string | undefined {
+  const { terms } = queryTerms(query);
+  return terms.length ? terms.map((term) => `"${term}"`).join(" OR ") : undefined;
+}
+
+/**
+ * Reciprocal-rank fusion of two candidate lists (k = 60). `keyOf` must
+ * return a stable identity per row; rows appearing in both lists sum their
+ * contributions.
+ */
+export function reciprocalRankFusion<T>(
+  lists: Array<T[]>,
+  keyOf: (row: T) => string,
+  k = 60,
+): Array<{ row: T; score: number }> {
+  const scores = new Map<string, { row: T; score: number }>();
+  for (const list of lists) {
+    list.forEach((row, index) => {
+      const key = keyOf(row);
+      const entry = scores.get(key) ?? { row, score: 0 };
+      entry.score += 1 / (k + index + 1);
+      scores.set(key, entry);
+    });
+  }
+  return [...scores.values()].sort((a, b) => b.score - a.score);
+}
+
+/**
  * Postgres tsquery text: quoted literals joined with `&`. Returns undefined
  * for queries with no usable terms.
  */

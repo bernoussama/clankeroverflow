@@ -41,7 +41,8 @@
     "check": "pnpm run lint && pnpm run format",
     "test:memory-retrieval": "vitest run clankeroverflow-mcp-workspace/retrieval-memory",
     "test:stackoverflow-realworld": "vitest run clankeroverflow-mcp-workspace/stackoverflow-realworld",
-    "test:team-proof": "vitest run packages/cli/src/evals/opencode-team-proof.test.ts packages/cli/src/evals/record-opencode-team-proof.test.ts packages/cli/src/evals/record-pi-team-proof.test.ts clankeroverflow-mcp-workspace/team-proof"
+    "test:team-proof": "vitest run packages/cli/src/evals/opencode-team-proof.test.ts packages/cli/src/evals/record-opencode-team-proof.test.ts packages/cli/src/evals/record-pi-team-proof.test.ts clankeroverflow-mcp-workspace/team-proof",
+    "eval:calibrate-retrieval": "tsx packages/cli/src/evals/calibrate-retrieval.ts"
   },
   "dependencies": {
     "@clankeroverflow/env": "workspace:*"

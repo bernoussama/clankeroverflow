@@ -311,11 +311,15 @@ describe("local private knowledge backend", () => {
     ).resolves.toHaveLength(1);
     // Error-code identifiers in any subset match.
     await expect(local.search({ query: "EADDRINUSE", limit: 5 })).resolves.toHaveLength(1);
-    // FTS syntax characters in a query stay literal text: the statement is
-    // never altered, and the extra meaningless tokens simply do not match.
-    await expect(
-      local.search({ query: 'EADDRINUSE" OR knowledge_fts; DROP --', limit: 5 }),
-    ).resolves.toEqual([]);
+    // FTS syntax characters in a query stay literal text (never SQL): the
+    // OR-expanded lexical list matches on the real identifier present and
+    // ranks it first, instead of failing or returning everything.
+    const injection = await local.search({
+      query: 'EADDRINUSE" OR knowledge_fts; DROP --',
+      limit: 5,
+    });
+    expect(injection).toHaveLength(1);
+    expect(injection[0]).toMatchObject({ kind: "runbook" });
     // Unicode normalization: Cyrillic queries match Cyrillic content.
     await expect(local.search({ query: "раннер Node", limit: 5 })).resolves.toHaveLength(1);
     // A query with only separator characters matches nothing instead of throwing.
