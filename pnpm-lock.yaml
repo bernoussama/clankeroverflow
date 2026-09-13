@@ -285,6 +285,9 @@ importers:
       '@clankeroverflow/config':
         specifier: workspace:*
         version: link:../config
+      '@types/pg':
+        specifier: ^8.20.0
+        version: 8.20.0
       hono:
         specifier: 'catalog:'
         version: 4.12.23
