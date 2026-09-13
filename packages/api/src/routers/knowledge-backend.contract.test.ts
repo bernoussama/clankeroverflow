@@ -101,6 +101,7 @@ describe.skipIf(!reachable)("knowledge backend contract (Postgres)", () => {
           operationId: input.operationId,
           scope: input.scope,
           repositoryId: input.repositoryId,
+          incompatible: input.incompatible,
         })) as { id: string; revision: number };
         return { id: result.id, revision: result.revision };
       },
@@ -133,8 +134,21 @@ describe.skipIf(!reachable)("knowledge backend contract (Postgres)", () => {
       },
       getStatus: async (id) => {
         try {
-          const detail = await caller.knowledge.get({ id, includeHistory: false });
+          const detail = (await caller.knowledge.get({ id, includeHistory: false })) as {
+            item: { status: string };
+          };
           return detail.item.status;
+        } catch {
+          return null;
+        }
+      },
+      getRecommendation: async (id) => {
+        try {
+          const detail = (await caller.knowledge.get({ id, includeHistory: false })) as {
+            item: { reuseRecommendation: "reuse" | "candidate" | "abstain" };
+          };
+          const rendered = detail.item.reuseRecommendation;
+          return rendered === "reuse" ? "supported" : rendered;
         } catch {
           return null;
         }

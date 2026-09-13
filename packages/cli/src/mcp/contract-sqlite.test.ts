@@ -52,6 +52,14 @@ describe("knowledge backend contract (SQLite)", () => {
             return null;
           }
         },
+        getRecommendation: async (id) => {
+          try {
+            const detail = await backend.get(id);
+            return detail.item.reuseRecommendation;
+          } catch {
+            return null;
+          }
+        },
       });
       expect(true).toBe(true);
     } finally {

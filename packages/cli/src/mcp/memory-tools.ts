@@ -71,6 +71,10 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         repository_id: z.string().trim().min(1).max(500).optional(),
         evidence_refs: z.array(EVIDENCE_REF).max(50).default([]),
         session_id: z.string().trim().min(1).max(200).optional(),
+        incompatible: z
+          .boolean()
+          .default(false)
+          .describe("Explicitly incompatible with this environment; blocks reuse"),
         source: SOURCE.source,
       }),
     },
@@ -94,6 +98,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         repository_id,
         evidence_refs,
         session_id,
+        incompatible,
         source,
       } = input;
       try {
@@ -117,6 +122,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
             repositoryId: repository_id,
             evidenceRefs: evidence_refs,
             sessionId: session_id,
+            incompatible,
           }),
         );
         return {
@@ -219,6 +225,10 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         repository_id: z.string().trim().min(1).max(500).optional(),
         evidence_refs: z.array(EVIDENCE_REF).max(50).default([]),
         session_id: z.string().trim().min(1).max(200).optional(),
+        incompatible: z
+          .boolean()
+          .default(false)
+          .describe("Explicitly incompatible with this environment; blocks reuse"),
         source: SOURCE.source,
       }),
     },
@@ -239,6 +249,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         repository_id,
         evidence_refs,
         session_id,
+        incompatible,
         source,
       } = input;
       try {
@@ -259,6 +270,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
             repositoryId: repository_id,
             evidenceRefs: evidence_refs,
             sessionId: session_id,
+            incompatible,
           }),
         );
         return {

@@ -129,6 +129,7 @@ const rememberSchema = z
     repositoryId: z.string().trim().min(1).max(500).optional(),
     evidence: z.array(evidenceSchema).max(50).default([]),
     operationId: z.string().trim().min(8).max(200).optional(),
+    incompatible: z.boolean().default(false),
   })
   .superRefine((input, ctx) => {
     if (input.scope === "repository" && !input.repositoryId) {
@@ -208,6 +209,7 @@ const reviseSchema = z
     repositoryId: z.string().trim().min(1).max(500).optional(),
     evidence: z.array(evidenceSchema).max(50).default([]),
     operationId: z.string().trim().min(8).max(200).optional(),
+    incompatible: z.boolean().default(false),
   })
   .superRefine((input, ctx) => {
     if (input.scope === "repository" && !input.repositoryId) {
@@ -372,6 +374,7 @@ function labelFor(decision: RecommendationDecision): "reuse" | "candidate" | "ab
 
 function compactKnowledge(row: {
   seq?: number | null;
+  incompatible?: boolean | null;
   id: string;
   originId: string | null;
   workspaceId: string;
@@ -405,6 +408,7 @@ function compactKnowledge(row: {
         status: row.status,
         sourceValidity: row.sourceValidity,
         sourceValidUntil: row.sourceValidUntil,
+        incompatible: row.incompatible ?? false,
       }),
     ),
   } as const;
@@ -565,6 +569,7 @@ async function rememberImpl(ctx: RouterCtx, input: z.infer<typeof rememberSchema
           repositoryId: input.repositoryId ?? null,
           kind: input.kind,
           status: "provisional",
+          incompatible: input.incompatible,
           title: input.title,
           summary: input.summary ?? null,
           currentRevision: 1,
@@ -589,6 +594,7 @@ async function rememberImpl(ctx: RouterCtx, input: z.infer<typeof rememberSchema
           repositoryId: input.repositoryId ?? null,
           kind: input.kind,
           status: "provisional",
+          incompatible: input.incompatible,
           title: input.title,
           summary: input.summary ?? null,
           content: input.content as never,
@@ -736,6 +742,7 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
           .set({
             kind: input.kind,
             status: "provisional",
+            incompatible: input.incompatible,
             title: input.title,
             summary: input.summary ?? null,
             currentRevision: revision,

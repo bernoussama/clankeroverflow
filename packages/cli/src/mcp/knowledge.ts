@@ -91,6 +91,8 @@ export type RememberKnowledgeInput = {
   evidenceRefs?: string[];
   /** Session the capture is made in; evidence must come from the same session. */
   sessionId?: string;
+  /** Self-reported applicability: explicit incompatibility blocks reuse. */
+  incompatible?: boolean;
 };
 
 export type SearchKnowledgeInput = {
@@ -105,6 +107,7 @@ export type SearchKnowledgeInput = {
 
 export type KnowledgeItem = {
   id: string;
+  incompatible?: boolean;
   originId?: string | null;
   workspaceId: string;
   scope: KnowledgeScope;
@@ -390,8 +393,9 @@ function mapItem(row: Record<string, unknown>): KnowledgeSearchResult {
       (row.seq ?? row.Seq) == null
         ? null
         : Number(row.seq ?? row.Seq),
+    incompatible: Number(row.incompatible ?? row.Incompatible ?? 0) === 1,
     reuseRecommendation: recommendationLabel(
-      recommendReuse({ status, sourceValidity, sourceValidUntil }),
+      recommendReuse({ status, sourceValidity, sourceValidUntil, incompatible: Number(row.incompatible ?? 0) === 1 }),
     ),
   };
 }
@@ -679,8 +683,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           `INSERT INTO knowledge
              (id, origin_id, remote_id, workspace_id, scope, repository_id, kind, status, title, summary,
              current_revision, source_digest, source_ref, source_validity, source_observed_at,
-              source_valid_from, source_valid_until, source_checked_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'provisional', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              source_valid_from, source_valid_until, source_checked_at, incompatible, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'provisional', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -699,6 +703,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           input.sourceValidFrom ?? null,
           input.sourceValidUntil ?? null,
           input.sourceCheckedAt ?? null,
+          input.incompatible ? 1 : 0,
           now,
           now,
         );
@@ -707,8 +712,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           `INSERT INTO knowledge_revision
              (id, knowledge_id, workspace_id, revision, scope, repository_id, kind, status,
               title, summary, content, provenance, source_digest, source_ref, source_validity,
-             source_observed_at, source_valid_from, source_valid_until, source_checked_at, created_at)
-           VALUES (?, ?, ?, 1, ?, ?, ?, 'provisional', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             source_observed_at, source_valid_from, source_valid_until, source_checked_at, incompatible, created_at)
+           VALUES (?, ?, ?, 1, ?, ?, ?, 'provisional', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           revisionId,
@@ -728,6 +733,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           input.sourceValidFrom ?? null,
           input.sourceValidUntil ?? null,
           input.sourceCheckedAt ?? null,
+          input.incompatible ? 1 : 0,
           now,
         );
       for (const entry of evidence) {
@@ -1041,13 +1047,14 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
         );
       this.db
         .prepare(
-          `UPDATE knowledge SET kind = ?, status = 'provisional', title = ?, summary = ?,
+          `UPDATE knowledge SET kind = ?, status = 'provisional', incompatible = ?, title = ?, summary = ?,
              current_revision = ?, source_digest = ?, source_ref = ?, source_validity = ?,
              source_observed_at = ?, source_valid_from = ?, source_valid_until = ?, source_checked_at = ?, updated_at = ?
            WHERE id = ? AND workspace_id = ?`,
         )
         .run(
           input.kind,
+          input.incompatible ? 1 : 0,
           input.title,
           input.summary ?? null,
           revision,

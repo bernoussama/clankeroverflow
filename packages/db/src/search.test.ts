@@ -80,6 +80,7 @@ describe("searchSolutions", () => {
     });
 
     const results = await searchSolutions(db, {
+      workspaceId: "default",
       query: "nextjs cache invalidation",
       limit: 2,
     });
@@ -97,6 +98,7 @@ describe("searchSolutions", () => {
     });
 
     const results = await searchSolutions(db, {
+      workspaceId: "default",
       query: "pstgres serch",
       limit: 1,
       strategy: "tiered",
@@ -124,6 +126,7 @@ describe("searchSolutions", () => {
     ]);
 
     const results = await searchSolutions(db, {
+      workspaceId: "default",
       query: "vite container host unreachable",
       limit: 2,
       strategy: "tiered",
@@ -142,6 +145,7 @@ describe("searchSolutions", () => {
     });
 
     const results = await searchSolutions(db, {
+      workspaceId: "default",
       query: "اتصال قاعدة",
       limit: 1,
       strategy: "tiered",
@@ -160,6 +164,7 @@ describe("searchSolutions", () => {
     });
 
     const results = await searchSolutions(db, {
+      workspaceId: "default",
       query: "sqlite -wal",
       limit: 1,
       strategy: "exact",
@@ -180,6 +185,7 @@ describe("searchSolutions", () => {
     await pool.query("DROP EXTENSION IF EXISTS pg_trgm CASCADE");
 
     const results = await searchSolutions(db, {
+      workspaceId: "default",
       query: "nextjs cache invalidation",
       limit: 1,
       strategy: "tiered",

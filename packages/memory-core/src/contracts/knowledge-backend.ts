@@ -18,7 +18,10 @@ export type ContractRememberInput = {
   scope?: "workspace" | "repository";
   expectedRevision?: number;
   reviseId?: string;
+  incompatible?: boolean;
 };
+
+export type ContractRecommendation = "supported" | "candidate" | "blocked" | "reuse" | "abstain";
 
 export type KnowledgeContractAdapter = {
   remember(input: ContractRememberInput): Promise<{ id: string; revision: number }>;
@@ -28,6 +31,8 @@ export type KnowledgeContractAdapter = {
   search(query: string, options?: { repositoryId?: string }): Promise<Array<{ id: string }>>;
   /** Resolve an item's current status, or null when it is gone. */
   getStatus(id: string): Promise<string | null>;
+  /** The rendered reuse recommendation for the item's current state. */
+  getRecommendation(id: string): Promise<ContractRecommendation | null>;
 };
 
 export async function runKnowledgeBackendContract(adapter: KnowledgeContractAdapter): Promise<void> {
@@ -116,6 +121,25 @@ export async function runKnowledgeBackendContract(adapter: KnowledgeContractAdap
   assert.ok(
     !scopedHits.some((row) => row.id === repoItem.id),
     "a repository-scoped item must not surface for another repository",
+  );
+
+  // --- explicit incompatibility blocks reuse without quarantining ----------
+  const incompatibleItem = await adapter.remember({
+    kind: "fact",
+    title: "Contract: platform-specific workaround",
+    content: { platform: "win32" },
+    sourceDigest: "sha256:contract-incompatible",
+    incompatible: true,
+  });
+  const incompatibleHits = await adapter.search("contract platform-specific workaround");
+  assert.ok(
+    incompatibleHits.some((row) => row.id === incompatibleItem.id),
+    "an incompatible item is still findable, only blocked",
+  );
+  const recommendation = await adapter.getRecommendation(incompatibleItem.id);
+  assert.ok(
+    recommendation === "blocked" || recommendation === "abstain",
+    `explicit incompatibility must block reuse (got ${recommendation})`,
   );
 
   // --- retract hides from retrieval, keeps the item ------------------------

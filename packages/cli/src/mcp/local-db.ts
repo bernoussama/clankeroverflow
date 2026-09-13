@@ -179,6 +179,7 @@ function initializeKnowledgeSchema(db: LocalDb) {
       source_valid_until TEXT,
       source_checked_at TEXT,
       deleted_at TEXT,
+      incompatible INTEGER NOT NULL DEFAULT 0,
       created_by TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
@@ -217,6 +218,7 @@ function initializeKnowledgeSchema(db: LocalDb) {
       source_valid_from TEXT,
       source_valid_until TEXT,
       source_checked_at TEXT,
+          incompatible INTEGER NOT NULL DEFAULT 0,
       created_by TEXT,
       created_at TEXT NOT NULL,
       UNIQUE (knowledge_id, revision),
@@ -353,6 +355,8 @@ function initializeKnowledgeSchema(db: LocalDb) {
   // Keep additive local migrations safe for databases created by an earlier
   // build of the private knowledge pilot.
   addColumn(db, "knowledge", "deleted_at", "TEXT");
+  addColumn(db, "knowledge", "incompatible", "INTEGER NOT NULL DEFAULT 0");
+  addColumn(db, "knowledge_revision", "incompatible", "INTEGER NOT NULL DEFAULT 0");
   migrateKnowledgeEnums(db);
   addColumn(db, "knowledge_use", "revision_id", "TEXT");
   addColumn(db, "knowledge_conflict", "revision_id", "TEXT");
@@ -410,13 +414,25 @@ function migrateKnowledgeEnums(db: LocalDb) {
             source_valid_from TEXT,
             source_valid_until TEXT,
             source_checked_at TEXT,
+            incompatible INTEGER NOT NULL DEFAULT 0,
             created_by TEXT,
             created_at TEXT NOT NULL,
             UNIQUE (knowledge_id, revision),
             FOREIGN KEY (knowledge_id) REFERENCES knowledge(id) ON DELETE CASCADE
           )`,
         ).run();
-        db.prepare("INSERT INTO knowledge_revision SELECT * FROM knowledge_revision_old").run();
+        db.prepare(
+          `INSERT INTO knowledge_revision
+             (id, knowledge_id, workspace_id, revision, scope, repository_id, kind, status,
+              title, summary, content, provenance, source_digest, source_ref, source_validity,
+              source_observed_at, source_valid_from, source_valid_until, source_checked_at,
+              incompatible, created_by, created_at)
+           SELECT id, knowledge_id, workspace_id, revision, scope, repository_id, kind, status,
+              title, summary, content, provenance, source_digest, source_ref, source_validity,
+              source_observed_at, source_valid_from, source_valid_until, source_checked_at,
+              incompatible, created_by, created_at
+           FROM knowledge_revision_old`,
+        ).run();
         db.prepare("DROP TABLE knowledge_revision_old").run();
         db.prepare(
           "CREATE INDEX IF NOT EXISTS knowledge_revision_workspace_idx ON knowledge_revision(workspace_id)",
@@ -466,6 +482,7 @@ function migrateKnowledgeEnums(db: LocalDb) {
             source_valid_until TEXT,
             source_checked_at TEXT,
             deleted_at TEXT,
+            incompatible INTEGER NOT NULL DEFAULT 0,
             created_by TEXT,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
@@ -473,7 +490,18 @@ function migrateKnowledgeEnums(db: LocalDb) {
             CHECK (current_revision > 0)
           )`,
         ).run();
-        db.prepare("INSERT INTO knowledge SELECT * FROM knowledge_old").run();
+        db.prepare(
+          `INSERT INTO knowledge
+             (id, origin_id, remote_id, workspace_id, scope, repository_id, kind, status,
+              title, summary, current_revision, source_digest, source_ref, source_validity,
+              source_observed_at, source_valid_from, source_valid_until, source_checked_at,
+              deleted_at, incompatible, created_by, created_at, updated_at)
+           SELECT id, origin_id, remote_id, workspace_id, scope, repository_id, kind, status,
+              title, summary, current_revision, source_digest, source_ref, source_validity,
+              source_observed_at, source_valid_from, source_valid_until, source_checked_at,
+              deleted_at, incompatible, created_by, created_at, updated_at
+           FROM knowledge_old`,
+        ).run();
         db.prepare("DROP TABLE knowledge_old").run();
         db.prepare(
           "CREATE UNIQUE INDEX IF NOT EXISTS knowledge_workspace_origin_unique ON knowledge(workspace_id, origin_id) WHERE origin_id IS NOT NULL",

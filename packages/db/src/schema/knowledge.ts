@@ -96,6 +96,8 @@ export const knowledge = pgTable(
     currentRevision: integer("current_revision").notNull().default(1),
     /** Monotonic commit order for the sync feed (plan §3.11). */
     seq: bigserial("seq", { mode: "number" }),
+    /** Self-reported applicability: true blocks reuse without quarantining. */
+    incompatible: boolean("incompatible").notNull().default(false),
     sourceDigest: text("source_digest").notNull(),
     sourceRef: text("source_ref"),
     sourceValidity: text("source_validity")
@@ -166,6 +168,7 @@ export const knowledgeRevision = pgTable(
     summary: text("summary"),
     content: jsonb("content").$type<KnowledgePayload>().notNull(),
     provenance: jsonb("provenance").$type<KnowledgeProvenance>().notNull().default({}),
+    incompatible: boolean("incompatible").notNull().default(false),
     sourceDigest: text("source_digest").notNull(),
     sourceRef: text("source_ref"),
     sourceValidity: text("source_validity")

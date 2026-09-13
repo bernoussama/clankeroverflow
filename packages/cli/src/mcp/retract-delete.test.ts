@@ -111,6 +111,23 @@ describe("local retract, delete, and operation idempotency", () => {
     local.close();
   });
 
+  test("explicit incompatibility blocks reuse without quarantining", async () => {
+    const local = backend();
+    const item = await local.remember({
+      kind: "fix",
+      title: "Windows-only registry fix",
+      content: { platform: "win32" },
+      sourceDigest: "sha256:win",
+      incompatible: true,
+    });
+    const results = await local.search({ query: "Windows registry fix", limit: 5 });
+    const found = results.find((row) => row.id === item.id);
+    expect(found).toBeDefined();
+    expect(found!.reuseRecommendation).toBe("abstain");
+    expect(found!.status).toBe("provisional");
+    local.close();
+  });
+
   test("failed outbox operations back off before the next attempt", async () => {
     const local = backend();
     // A fresh claim backs off after one failure; the second immediate flush
