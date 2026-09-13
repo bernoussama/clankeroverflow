@@ -92,7 +92,7 @@ describe.skipIf(!reachable)("knowledge backend contract (Postgres)", () => {
 
     await runKnowledgeBackendContract({
       remember: async (input) => {
-        const result = await caller.knowledge.remember({
+        const result = (await caller.knowledge.remember({
           kind: input.kind,
           title: input.title,
           content: input.content,
@@ -101,12 +101,12 @@ describe.skipIf(!reachable)("knowledge backend contract (Postgres)", () => {
           operationId: input.operationId,
           scope: input.scope,
           repositoryId: input.repositoryId,
-        });
+        })) as { id: string; revision: number };
         return { id: result.id, revision: result.revision };
       },
       revise: async (input) => {
         const { reviseId, ...rest } = input;
-        const result = await caller.knowledge.revise({
+        const result = (await caller.knowledge.revise({
           knowledgeId: reviseId,
           kind: rest.kind,
           title: rest.title,
@@ -114,7 +114,7 @@ describe.skipIf(!reachable)("knowledge backend contract (Postgres)", () => {
           sourceDigest: rest.sourceDigest,
           expectedRevision: rest.expectedRevision,
           operationId: rest.operationId,
-        });
+        })) as { id: string; revision: number };
         return { id: result.id, revision: result.revision };
       },
       retract: async (id) => {

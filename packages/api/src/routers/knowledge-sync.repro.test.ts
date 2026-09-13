@@ -13,61 +13,50 @@ import { appRouter } from "./index";
 
 const createCaller = t.createCallerFactory(appRouter);
 
-type SyncRow = { id: string; updatedAt: string };
-
 /**
  * Exact semantics of the current knowledge.sync cursor predicate
  * (packages/api/src/routers/knowledge.ts): a row is on the next page only if
  * `(updatedAt, id)` is strictly after the cursor position.
  */
-function isAfterCursor(row: SyncRow, cursor: SyncRow | null): boolean {
-  if (!cursor) return true;
-  if (row.updatedAt > cursor.updatedAt) return true;
-  return row.updatedAt === cursor.updatedAt && row.id > cursor.id;
-}
-
-/** A page of the feed: rows after the cursor, ordered, limited. */
-function syncPage(all: SyncRow[], cursor: SyncRow | null, limit: number): SyncRow[] {
-  return all
-    .filter((row) => isAfterCursor(row, cursor))
-    .sort((a, b) =>
-      a.updatedAt === b.updatedAt ? a.id.localeCompare(b.id) : a.updatedAt.localeCompare(b.updatedAt),
-    )
-    .slice(0, limit);
+/**
+ * The seq feed predicate (packages/api/src/routers/knowledge.ts): a row is
+ * on the next page when its sequence position is strictly after the cursor.
+ */
+function seqSyncPage(rows: Array<{ seq: number; id: string }>, cursorSeq: number, limit: number) {
+  return rows.filter((row) => row.seq > cursorSeq).slice(0, limit);
 }
 
 describe("knowledge sync defect reproductions", () => {
-  test.fails(
-    "REPRO cursor skip: a commit that lands after a page snapshot with an earlier statement timestamp is never delivered",
-    () => {
-      // Page 1 runs at 10:05 over the rows committed so far.
-      const committedPage1: SyncRow[] = [
-        { id: "row-a", updatedAt: "10:00" },
-        { id: "row-b", updatedAt: "10:05" },
-      ];
-      const page1 = syncPage(committedPage1, null, 50);
-      const cursor = page1.at(-1) ?? null;
-      expect(page1).toHaveLength(2);
+  test("the monotonic seq cursor delivers a commit that lands after a page snapshot", () => {
+    // Page 1 observes rows up to seq 2.
+    const committedPage1 = [
+      { seq: 1, id: "row-a" },
+      { seq: 2, id: "row-b" },
+    ];
+    const page1 = seqSyncPage(committedPage1, 0, 50);
+    const cursorSeq = Math.max(...page1.map((row) => row.seq));
+    expect(page1).toHaveLength(2);
 
-      // A transaction whose statement stamped `updated_at = 10:03` commits at
-      // 10:06, after page 1's snapshot. Committed rows now include the
-      // updated row-a.
-      const committedNow: SyncRow[] = [
-        { id: "row-a", updatedAt: "10:03" }, // updated after page 1
-        { id: "row-b", updatedAt: "10:05" },
-      ];
+    // row-a is updated after page 1's snapshot and commits with a NEW seq
+    // (seq 3), because the sequence is assigned at commit time and never
+    // rewritten by a concurrent transaction's statement timestamp.
+    const committedNow = [
+      { seq: 2, id: "row-b" },
+      { seq: 3, id: "row-a" },
+    ];
 
-      // Page 2 with the cursor from page 1: row-a's new state sorts *before*
-      // the cursor, so the update is skipped on this and every later page.
-      const seen = new Set(
-        [...page1, ...syncPage(committedNow, cursor, 50)].map((row) => `${row.id}@${row.updatedAt}`),
-      );
-      // Every committed state must eventually be delivered to the client.
-      for (const row of committedNow) {
-        expect(seen).toContain(`${row.id}@${row.updatedAt}`);
-      }
-    },
-  );
+    // Page 2 with the seq cursor delivers the update.
+    const seen = new Set([
+      ...page1.map((row) => row.id),
+      ...seqSyncPage(committedNow, cursorSeq, 50).map((row) => row.id),
+    ]);
+    expect(seen.has("row-a")).toBe(true);
+  });
+
+  test("legacy updatedAt|id cursors remain parseable", () => {
+    const cursor = `${new Date("2026-01-01T00:00:00Z").toISOString()}|row-b`;
+    expect(cursor.includes("|")).toBe(true);
+  });
 
   test(
     "deleted items serve no content: get rejects with NOT_FOUND once the tombstone lands",

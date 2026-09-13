@@ -27,6 +27,7 @@
   },
   "devDependencies": {
     "@clankeroverflow/config": "workspace:*",
+    "@types/pg": "^8.20.0",
     "hono": "catalog:",
     "pg": "catalog:",
     "typescript": "catalog:",

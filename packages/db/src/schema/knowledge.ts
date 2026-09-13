@@ -1,5 +1,6 @@
 import { relations, sql } from "drizzle-orm";
 import {
+  bigserial,
   boolean,
   check,
   index,
@@ -93,6 +94,8 @@ export const knowledge = pgTable(
     title: text("title").notNull(),
     summary: text("summary"),
     currentRevision: integer("current_revision").notNull().default(1),
+    /** Monotonic commit order for the sync feed (plan §3.11). */
+    seq: bigserial("seq", { mode: "number" }),
     sourceDigest: text("source_digest").notNull(),
     sourceRef: text("source_ref"),
     sourceValidity: text("source_validity")

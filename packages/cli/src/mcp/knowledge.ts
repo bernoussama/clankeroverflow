@@ -123,7 +123,10 @@ export type KnowledgeItem = {
   reuseRecommendation: "reuse" | "candidate" | "abstain";
 };
 
-export type KnowledgeSearchResult = KnowledgeItem;
+export type KnowledgeSearchResult = KnowledgeItem & {
+  /** Monotonic hosted feed position; absent on purely local rows. */
+  seq?: number | null;
+};
 
 export type KnowledgeDetail = {
   item: KnowledgeItem;
@@ -345,7 +348,7 @@ function staleValue(validity: KnowledgeSourceValidity, validUntil: string | null
   );
 }
 
-function mapItem(row: Record<string, unknown>): KnowledgeItem {
+function mapItem(row: Record<string, unknown>): KnowledgeSearchResult {
   const sourceValidity = validityValue(row.source_validity ?? row.sourceValidity);
   const sourceValidUntil =
     (row.source_valid_until ?? row.sourceValidUntil) == null
@@ -381,6 +384,10 @@ function mapItem(row: Record<string, unknown>): KnowledgeItem {
     stale,
     deletedAt:
       (row.deleted_at ?? row.deletedAt) == null ? null : String(row.deleted_at ?? row.deletedAt),
+    seq:
+      (row.seq ?? row.Seq) == null
+        ? null
+        : Number(row.seq ?? row.Seq),
     reuseRecommendation: recommendationLabel(
       recommendReuse({ status, sourceValidity, sourceValidUntil }),
     ),
@@ -534,13 +541,22 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   listPending() {
     // Any process sharing this database file reclaims orphaned in_flight
     // claims (two MCP processes are the normal deployment shape).
-    this.db
-      .prepare(
-        `UPDATE knowledge_pending_queue SET status = 'pending', updated_at = ?
-          WHERE workspace_id = ? AND status = 'in_flight'
-            AND julianday(?) - julianday(updated_at) > ?`,
-      )
-      .run(nowIso(), this.workspaceId, nowIso(), this.staleInFlightMs / 86_400_000);
+    if (this.staleInFlightMs <= 0) {
+      // Degenerate test-scale timeout: every in_flight claim is stale.
+      this.db
+        .prepare(
+          "UPDATE knowledge_pending_queue SET status = 'pending', updated_at = ? WHERE workspace_id = ? AND status = 'in_flight'",
+        )
+        .run(nowIso(), this.workspaceId);
+    } else {
+      const cutoff = new Date(Date.now() - this.staleInFlightMs).toISOString();
+      this.db
+        .prepare(
+          `UPDATE knowledge_pending_queue SET status = 'pending', updated_at = ?
+            WHERE workspace_id = ? AND status = 'in_flight' AND updated_at < ?`,
+        )
+        .run(nowIso(), this.workspaceId, cutoff);
+    }
     return this.db
       .prepare(
         `SELECT id, operation, knowledge_id AS knowledgeId, origin_id AS originId,
@@ -1254,10 +1270,30 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
    * deliberately minimal, searchable placeholder; an existing local body is
    * never overwritten by the header-only feed.
    */
+  /** The last applied feed position for this workspace. */
+  lastSyncSeq(): number {
+    const row = this.db
+      .prepare("SELECT last_seq FROM knowledge_sync_state WHERE workspace_id = ?")
+      .get(this.workspaceId) as { last_seq: number } | undefined;
+    return Number(row?.last_seq ?? 0);
+  }
+
   applySyncPage(items: KnowledgeSearchResult[]) {
     if (items.length === 0) return;
     const write = this.db.transaction(() => {
+      // Out-of-order protection: pages carry the feed position; anything at
+      // or before the last applied position is stale and skipped, and the
+      // position advances atomically with the applied rows.
+      const lastSeq = this.lastSyncSeq();
+      let maxSeq = lastSeq;
       for (const item of items) {
+        const itemSeq = Number(item.seq ?? 0);
+        if (itemSeq && itemSeq <= lastSeq) continue;
+        if (itemSeq > maxSeq) maxSeq = itemSeq;
+      }
+      for (const item of items) {
+        const itemSeq = Number(item.seq ?? 0);
+        if (itemSeq && itemSeq <= lastSeq) continue;
         const remoteId = item.id;
         const existing = this.db
           .prepare(
@@ -1407,6 +1443,15 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
             "INSERT INTO knowledge_fts(rowid, title, summary, content, tags) VALUES (?, ?, ?, ?, ?)",
           )
           .run(row.rowid, item.title, item.summary ?? "", placeholder, kind);
+      }
+      if (maxSeq > lastSeq) {
+        this.db
+          .prepare(
+            `INSERT INTO knowledge_sync_state (workspace_id, last_seq, updated_at)
+             VALUES (?, ?, ?)
+             ON CONFLICT(workspace_id) DO UPDATE SET last_seq = excluded.last_seq, updated_at = excluded.updated_at`,
+          )
+          .run(this.workspaceId, maxSeq, nowIso());
       }
     });
     write.immediate();
@@ -1650,6 +1695,9 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
   async sync(input: { cursor?: string; limit?: number; repositoryId?: string }) {
     const result = await this.trpc.knowledge.sync.query({
       ...input,
+      // Resume from the last applied feed position unless the caller pins a
+      // cursor explicitly.
+      cursor: input.cursor ?? (this.mirror.lastSyncSeq() > 0 ? String(this.mirror.lastSyncSeq()) : undefined),
       repositoryId: input.repositoryId ?? this.repositoryId,
       limit: input.limit ?? 50,
     });

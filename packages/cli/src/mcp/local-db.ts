@@ -335,6 +335,12 @@ function initializeKnowledgeSchema(db: LocalDb) {
     );
     CREATE INDEX IF NOT EXISTS evidence_ledger_session_idx ON evidence_ledger(session_id);
 
+    CREATE TABLE IF NOT EXISTS knowledge_sync_state (
+      workspace_id TEXT PRIMARY KEY,
+      last_seq INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS knowledge_operations (
       operation_id TEXT NOT NULL,
       workspace_id TEXT NOT NULL,

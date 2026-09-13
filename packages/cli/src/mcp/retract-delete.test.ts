@@ -6,6 +6,30 @@ import { afterEach, describe, expect, test } from "vitest";
 
 import { LocalKnowledgeBackend } from "./knowledge";
 
+function pageItem(id: string, title: string, seq: number) {
+  return {
+    id,
+    workspaceId: "team-a",
+    scope: "workspace" as const,
+    repositoryId: null,
+    kind: "fact" as const,
+    status: "provisional" as const,
+    title,
+    summary: null,
+    currentRevision: 1,
+    sourceDigest: "sha256:sync",
+    sourceRef: null,
+    sourceValidity: "unknown" as const,
+    sourceObservedAt: null,
+    sourceValidUntil: null,
+    updatedAt: "2026-01-01T00:00:00Z",
+    stale: false,
+    deletedAt: null,
+    seq,
+    reuseRecommendation: "candidate" as const,
+  };
+}
+
 describe("local retract, delete, and operation idempotency", () => {
   const directories: string[] = [];
   afterEach(() => {
@@ -69,6 +93,21 @@ describe("local retract, delete, and operation idempotency", () => {
     const first = await local.remember(input);
     const replay = await local.remember(input);
     expect(replay).toMatchObject({ id: first.id, revision: first.revision });
+    local.close();
+  });
+
+  test("sync pages apply atomically with out-of-order protection", async () => {
+    const local = backend();
+    expect(local.lastSyncSeq()).toBe(0);
+
+    local.applySyncPage([pageItem("remote-1", "Newer knowledge", 5)]);
+    expect(local.lastSyncSeq()).toBe(5);
+
+    // A delayed page carrying an older position is skipped entirely.
+    local.applySyncPage([pageItem("remote-0", "Older knowledge", 2)]);
+    expect(local.lastSyncSeq()).toBe(5);
+    await expect(local.search({ query: "Older", limit: 5 })).resolves.toEqual([]);
+    await expect(local.search({ query: "Newer", limit: 5 })).resolves.toHaveLength(1);
     local.close();
   });
 

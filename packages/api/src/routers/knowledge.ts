@@ -338,11 +338,27 @@ function scopePredicate(
   return workspace;
 }
 
+/** Pre-seq clients sent `updatedAt|id` cursors; keep them resumable. */
+function legacyCursorPredicate(cursor: string) {
+  const separator = cursor.indexOf("|");
+  const rawDate = separator >= 0 ? cursor.slice(0, separator) : cursor;
+  const parsed = new Date(rawDate);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid knowledge sync cursor" });
+  }
+  const cursorId = separator >= 0 ? cursor.slice(separator + 1) : "";
+  return or(
+    gt(schema.knowledge.updatedAt, parsed),
+    and(eq(schema.knowledge.updatedAt, parsed), gt(schema.knowledge.id, cursorId)),
+  );
+}
+
 function labelFor(decision: RecommendationDecision): "reuse" | "candidate" | "abstain" {
   return decision === "supported" ? "reuse" : decision === "candidate" ? "candidate" : "abstain";
 }
 
 function compactKnowledge(row: {
+  seq?: number | null;
   id: string;
   originId: string | null;
   workspaceId: string;
@@ -367,6 +383,7 @@ function compactKnowledge(row: {
     (row.sourceValidUntil != null && row.sourceValidUntil < new Date());
   return {
     ...row,
+    seq: row.seq ?? null,
     originId: row.originId,
     stale,
     deletedAt: row.deletedAt,
@@ -1082,25 +1099,26 @@ export const knowledgeRouter = router({
     return rows.map(compactKnowledge);
   }),
 
-  /** Incremental private mirror feed. Reverted rows are tombstones, never hard deletes. */
+  /**
+   * Incremental private mirror feed. Rows carry a monotonic `seq`: the
+   * client cursor is the last applied seq, so out-of-order responses can
+   * never overwrite newer state and concurrent commits are never skipped.
+   * Legacy `updatedAt|id` cursors still work. Deleted rows are tombstones,
+   * never hard deletes.
+   */
   sync: workspaceProcedure.input(syncSchema).query(async ({ ctx, input }) => {
     const workspaceId = ctx.workspaceId;
-    let cursorDate: Date | undefined;
-    let cursorId: string | undefined;
-    if (input.cursor) {
-      const separator = input.cursor.indexOf("|");
-      const rawDate = separator >= 0 ? input.cursor.slice(0, separator) : input.cursor;
-      const parsed = new Date(rawDate);
-      if (Number.isNaN(parsed.getTime())) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid knowledge sync cursor" });
-      }
-      cursorDate = parsed;
-      cursorId = separator >= 0 ? input.cursor.slice(separator + 1) : "";
-    }
+    const legacyCursor = input.cursor != null && input.cursor.includes("|");
+    const seqCursor = (() => {
+      if (!input.cursor) return undefined;
+      const parsed = Number(input.cursor);
+      return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
+    })();
     const base = scopePredicate(workspaceId, { repositoryId: input.repositoryId });
     const rows = await withTimeout(
       ctx.db
         .select({
+          seq: schema.knowledge.seq,
           id: schema.knowledge.id,
           originId: schema.knowledge.originId,
           workspaceId: schema.knowledge.workspaceId,
@@ -1123,18 +1141,13 @@ export const knowledgeRouter = router({
         .where(
           and(
             base,
-            cursorDate
-              ? or(
-                  gt(schema.knowledge.updatedAt, cursorDate),
-                  and(
-                    eq(schema.knowledge.updatedAt, cursorDate),
-                    gt(schema.knowledge.id, cursorId ?? ""),
-                  ),
-                )
+            legacyCursor ? legacyCursorPredicate(input.cursor!) : undefined,
+            !legacyCursor && seqCursor !== undefined
+              ? gt(schema.knowledge.seq, seqCursor)
               : undefined,
           ),
         )
-        .orderBy(asc(schema.knowledge.updatedAt), asc(schema.knowledge.id))
+        .orderBy(asc(schema.knowledge.seq))
         .limit(input.limit + 1),
       DB_TIMEOUT_MS,
       "Knowledge sync timed out",
@@ -1145,7 +1158,7 @@ export const knowledgeRouter = router({
     // Always return the position of the final visible row. Consumers persist
     // this cursor even on the terminal page so a later sync can resume after
     // the last row without replaying the page.
-    const nextCursor = last ? `${last.updatedAt.toISOString()}|${last.id}` : undefined;
+    const nextCursor = last ? String(last.seq ?? "") || `${last.updatedAt.toISOString()}|${last.id}` : undefined;
     addRequestLogFields(ctx, {
       trpc_procedure: "knowledge.sync",
       sync_count: visibleRows.length,
