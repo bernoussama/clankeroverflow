@@ -28,6 +28,8 @@ import {
   syncRepoSolutions,
 } from "./learn.js";
 import { safeErrorMessage, sanitizeText } from "./mcp/sanitize.js";
+import { formatKnowledgeDoctor, gatherKnowledgeDoctor } from "./mcp/doctor.js";
+import { migrateSolutionsToKnowledge } from "./mcp/solutions-migration.js";
 import { hasSetupFailures, setupAgents, type Agent, type SkillSelection } from "./setup.js";
 import { runHookEvent, type HookAdapter, type HookEventName } from "./hooks/controller.js";
 import pc from "picocolors";
@@ -790,6 +792,60 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.error(pc.red(pc.bold("✖ Error running local doctor:")));
         console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
+      }
+    });
+
+  program
+    .command("migrate-solutions")
+    .description(
+      "Copy local solutions into knowledge as fix entries (repeatable; backs up the database first)",
+    )
+    .option("--db <path>", "Local SQLite database path")
+    .action(async (options) => {
+      try {
+        const config = resolveCliConfig({
+          ...process.env,
+          ...(options.db ? { CLANKER_LOCAL_DB: options.db } : {}),
+        });
+        const result = await migrateSolutionsToKnowledge(config.localDbPath, {
+          workspaceId: config.workspaceId || "local",
+        });
+        if (result.migrated === 0 && !result.backupPath) {
+          console.log("Nothing to migrate: every solution already has a knowledge alias.");
+          return;
+        }
+        console.log(
+          [
+            `Migrated ${result.migrated} solution(s) into knowledge as fix entries.`,
+            result.backupPath ? `Backup written to ${result.backupPath}.` : "Backup already existed.",
+          ].join(" "),
+        );
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error migrating solutions:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exitCode = 1;
+      }
+    });
+
+  program
+    .command("doctor")
+    .description("Diagnose the memory system: backend, workspace, hooks, evidence, queue, migration")
+    .option("--db <path>", "Local SQLite database path")
+    .option("--json", "Print machine-readable JSON")
+    .action(async (options) => {
+      try {
+        const report = await gatherKnowledgeDoctor({
+          ...(options.db ? { localDbPath: options.db } : {}),
+        });
+        if (options.json) {
+          console.log(JSON.stringify(report, null, 2));
+          return;
+        }
+        console.log(formatKnowledgeDoctor(report));
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error running doctor:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exitCode = 1;
       }
     });
 
