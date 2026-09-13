@@ -36,7 +36,7 @@ function contentFitsEnvelope(value: unknown) {
 
 // Keep router validation self-contained so API unit tests can mock the DB
 // package without having to reproduce every enum export.
-const KNOWLEDGE_KINDS = ["fact", "decision", "runbook", "entity"] as const;
+const KNOWLEDGE_KINDS = ["fix", "fact", "decision", "runbook", "entity"] as const;
 const KNOWLEDGE_SCOPES = ["workspace", "repository"] as const;
 const KNOWLEDGE_SOURCE_VALIDITIES = ["unknown", "valid", "stale", "invalid"] as const;
 const KNOWLEDGE_EVIDENCE_TYPES = [
