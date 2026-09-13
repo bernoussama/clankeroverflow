@@ -10,6 +10,7 @@ import {
   type KnowledgeStatus,
   type KnowledgeUseOutcome,
 } from "@clankeroverflow/db";
+import { recommendReuse, type RecommendationDecision } from "@clankeroverflow/memory-core";
 
 import { addRequestLogFields } from "../context";
 import { agentProcedure, router, workspaceProcedure } from "../index";
@@ -319,6 +320,10 @@ function scopePredicate(
   return workspace;
 }
 
+function labelFor(decision: RecommendationDecision): "reuse" | "candidate" | "abstain" {
+  return decision === "supported" ? "reuse" : decision === "candidate" ? "candidate" : "abstain";
+}
+
 function compactKnowledge(row: {
   id: string;
   originId: string | null;
@@ -347,12 +352,13 @@ function compactKnowledge(row: {
     originId: row.originId,
     stale,
     deletedAt: row.deletedAt,
-    reuseRecommendation:
-      row.status === "verified" && !stale
-        ? "reuse"
-        : row.status === "provisional" && !stale
-          ? "candidate"
-          : "abstain",
+    reuseRecommendation: labelFor(
+      recommendReuse({
+        status: row.status,
+        sourceValidity: row.sourceValidity,
+        sourceValidUntil: row.sourceValidUntil,
+      }),
+    ),
   } as const;
 }
 
@@ -370,7 +376,8 @@ function reuseRecommendation(input: {
     incompatible: input.incompatible ?? false,
     episodeId: input.episodeId,
   };
-  if (input.incompatible || ["disputed", "reverted", "superseded"].includes(input.status)) {
+  // Terminal states block through the shared memory-core policy.
+  if (recommendReuse({ status: input.status, sourceValidity: "valid", incompatible: input.incompatible }) === "blocked") {
     return {
       decision: "avoid" as const,
       reason: "This knowledge is quarantined and should not be reused.",

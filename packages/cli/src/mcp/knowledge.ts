@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { recommendReuse, sqliteMatchQuery } from "@clankeroverflow/memory-core";
+
 import type { HostedTrpcClient } from "./trpc";
 import { createTrpcClient } from "./trpc";
 import { modeForSource, type ClankerMode, type ServerConfig } from "./config";
@@ -357,27 +359,23 @@ function mapItem(row: Record<string, unknown>): KnowledgeItem {
     stale,
     deletedAt:
       (row.deleted_at ?? row.deletedAt) == null ? null : String(row.deleted_at ?? row.deletedAt),
-    reuseRecommendation:
-      status === "verified" && !stale
-        ? "reuse"
-        : status === "provisional" && !stale
-          ? "candidate"
-          : "abstain",
+    reuseRecommendation: recommendationLabel(
+      recommendReuse({ status, sourceValidity, sourceValidUntil }),
+    ),
   };
 }
 
+/** Render the shared recommendation decision in the local tool vocabulary. */
+function recommendationLabel(decision: "supported" | "candidate" | "blocked") {
+  return decision === "supported" ? "reuse" : decision === "candidate" ? "candidate" : "abstain";
+}
+
 /**
- * Reduce a raw agent query to a safe FTS5 MATCH expression: each token is
- * quoted so FTS syntax characters (`"`, `*`, `^`, `-`, `AND`/`OR`/`NOT`)
- * stay literal text, and tokens are implicit ANDs.
+ * Reduce a raw agent query to a safe FTS5 MATCH expression. The rule lives
+ * in memory-core so the SQLite and Postgres backends tokenize identically.
  */
 export function ftsMatchQuery(query: string): string | undefined {
-  const tokens = query
-    .normalize("NFKC")
-    .split(/[^\p{L}\p{N}_]+/u)
-    .filter(Boolean)
-    .map((token) => `"${token}"`);
-  return tokens.length ? tokens.join(" ") : undefined;
+  return sqliteMatchQuery(query);
 }
 
 export type LocalKnowledgeBackendOptions = {

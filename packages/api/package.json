@@ -18,6 +18,7 @@
     "@clankeroverflow/auth": "workspace:*",
     "@clankeroverflow/db": "workspace:*",
     "@clankeroverflow/env": "workspace:*",
+    "@clankeroverflow/memory-core": "workspace:*",
     "@trpc/server": "catalog:",
     "drizzle-orm": "^0.45.1",
     "posthog-node": "^5.29.2",
