@@ -24,7 +24,7 @@ const httpUrl = z
 
 export const persistedConfigSchema = z
   .object({
-    version: z.literal(2),
+    version: z.literal(3),
     mode: z.enum(["local", "remote"]),
     local: z
       .object({
@@ -45,6 +45,9 @@ export const persistedConfigSchema = z
   .strict();
 
 export type PersistedConfig = z.infer<typeof persistedConfigSchema>;
+
+/** One generation back: identical shape, recorded before the fix migration. */
+const v2PersistedConfigSchema = persistedConfigSchema.extend({ version: z.literal(2) });
 
 const legacyPersistedConfigSchema = z
   .object({
@@ -183,7 +186,35 @@ function readPersistedConfigDetailed(
 
   try {
     const raw = JSON.parse(readFileSync(configPath, "utf8"));
+    // Reject-newer: a config from a newer CLI generation must not be silently
+    // downgraded or half-parsed.
+    if (
+      raw &&
+      typeof raw === "object" &&
+      "version" in raw &&
+      typeof raw.version === "number" &&
+      raw.version > 3
+    ) {
+      throw new Error(
+        `Configuration version ${raw.version} was written by a newer ClankerOverflow release; upgrade the CLI before using this config.`,
+      );
+    }
     const current = persistedConfigSchema.safeParse(raw);
+    if (!current.success) {
+      // v2 configs carry the same shape; bump them to the fix-migration
+      // generation.
+      const v2 = v2PersistedConfigSchema.safeParse(raw);
+      if (v2.success) {
+        const config: PersistedConfig = { ...v2.data, version: 3 };
+        writeConfigSync(configPath, config);
+        return {
+          config,
+          warnings: [
+            "Migrated ClankerOverflow configuration to v3 (solutions migrate into knowledge as fix entries).",
+          ],
+        };
+      }
+    }
     if (current.success) {
       const rawRemote = raw && typeof raw === "object" && "remote" in raw ? raw.remote : undefined;
       const needsDefaults =
@@ -208,7 +239,7 @@ function readPersistedConfigDetailed(
     const legacy = legacyPersistedConfigSchema.parse(raw);
     const home = options.home ?? env.HOME ?? homedir();
     const config: PersistedConfig = {
-      version: 2,
+      version: 3,
       mode: legacy.mode,
       local: { databasePath: legacy.local.databasePath },
       remote: {
@@ -292,7 +323,7 @@ export function toPersistedConfig(
   mode: ClankerMode = config.mode,
 ): PersistedConfig {
   return {
-    version: 2,
+    version: 3,
     mode,
     local: {
       databasePath: config.localDbPath,

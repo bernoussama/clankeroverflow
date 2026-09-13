@@ -17,7 +17,7 @@ import { createTrpcClient } from "./trpc";
 import { modeForSource, type ClankerMode, type ServerConfig } from "./config";
 import { openLocalDb, type LocalDb } from "./local-db";
 
-export const KNOWLEDGE_KINDS = ["fact", "decision", "runbook", "entity"] as const;
+export const KNOWLEDGE_KINDS = ["fix", "fact", "decision", "runbook", "entity"] as const;
 export type KnowledgeKind = (typeof KNOWLEDGE_KINDS)[number];
 export const KNOWLEDGE_SCOPES = ["workspace", "repository"] as const;
 export type KnowledgeScope = (typeof KNOWLEDGE_SCOPES)[number];
@@ -888,18 +888,25 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   }
 
   async get(id: string, includeHistory = true): Promise<KnowledgeDetail> {
-    const item = this.db
+    let item = this.db
       .prepare("SELECT * FROM knowledge WHERE id = ? AND workspace_id = ?")
       .get(id, this.workspaceId) as Record<string, unknown> | undefined;
+    if (!item) {
+      // Old solution IDs stay resolvable through their migration alias.
+      item = this.db
+        .prepare("SELECT * FROM knowledge WHERE origin_id = ? AND workspace_id = ?")
+        .get(`solution:${id}`, this.workspaceId) as Record<string, unknown> | undefined;
+    }
     // A retracted item is hidden from retrieval; a deleted tombstone serves nothing.
     if (!item || item.deleted_at != null) throw new Error("Knowledge item not found");
+    const knowledgeId = String(item.id);
     const revision = this.db
       .prepare("SELECT * FROM knowledge_revision WHERE knowledge_id = ? AND revision = ?")
-      .get(id, item.current_revision) as Record<string, unknown> | undefined;
+      .get(knowledgeId, item.current_revision) as Record<string, unknown> | undefined;
     if (!revision) throw new Error("Knowledge revision missing");
     const evidence = this.db
       .prepare("SELECT * FROM knowledge_evidence WHERE knowledge_id = ? AND revision_id = ?")
-      .all(id, revision.id)
+      .all(knowledgeId, revision.id)
       .map((row) => {
         const value = row as Record<string, unknown>;
         return {
@@ -912,7 +919,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       .prepare(
         "SELECT * FROM knowledge_link WHERE workspace_id = ? AND (from_knowledge_id = ? OR to_knowledge_id = ?)",
       )
-      .all(this.workspaceId, id, id)
+      .all(this.workspaceId, knowledgeId, knowledgeId)
       .map((row) => {
         const value = row as Record<string, unknown>;
         return { ...value, provenance: parseJson(value.provenance) };
@@ -923,7 +930,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
             .prepare(
               "SELECT * FROM knowledge_revision WHERE knowledge_id = ? ORDER BY revision DESC",
             )
-            .all(id) as Array<Record<string, unknown>>
+            .all(knowledgeId) as Array<Record<string, unknown>>
         ).map((row) => ({
           ...row,
           content: parseJson(row.content, null),

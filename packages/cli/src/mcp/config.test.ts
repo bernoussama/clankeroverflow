@@ -113,7 +113,7 @@ describe("MCP config", () => {
     expect(config.migrationWarnings.join("\n")).toContain("keyword-only v2");
     expect(config.migrationWarnings.join("\n")).toContain("Deleted the managed v1 embedding model");
     expect(JSON.parse(await readFile(configPath, "utf8"))).toMatchObject({
-      version: 2,
+      version: 3,
       local: { databasePath: "~/solutions.sqlite" },
     });
     await expect(readFile(managedModel)).rejects.toMatchObject({ code: "ENOENT" });
@@ -127,7 +127,7 @@ describe("MCP config", () => {
       `Invalid ClankerOverflow config at ${configPath}`,
     );
 
-    await writeFile(configPath, JSON.stringify({ version: 2, mode: "local" }), "utf8");
+    await writeFile(configPath, JSON.stringify({ version: 3, mode: "local" }), "utf8");
     expect(() => resolveConfig({ HOME: home }, { home })).toThrow("version");
   });
 });

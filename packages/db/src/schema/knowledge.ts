@@ -16,7 +16,7 @@ import { user } from "./auth";
 import { workspace } from "./workspaces";
 
 /** The deliberately small set of knowledge envelopes shared by a team. */
-export const KNOWLEDGE_KINDS = ["fact", "decision", "runbook", "entity"] as const;
+export const KNOWLEDGE_KINDS = ["fix", "fact", "decision", "runbook", "entity"] as const;
 export type KnowledgeKind = (typeof KNOWLEDGE_KINDS)[number];
 
 /**

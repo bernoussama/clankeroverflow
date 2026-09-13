@@ -166,7 +166,7 @@ function initializeKnowledgeSchema(db: LocalDb) {
       workspace_id TEXT NOT NULL DEFAULT 'default',
       scope TEXT NOT NULL DEFAULT 'workspace' CHECK (scope IN ('workspace', 'repository')),
       repository_id TEXT,
-      kind TEXT NOT NULL CHECK (kind IN ('fact', 'decision', 'runbook', 'entity')),
+      kind TEXT NOT NULL CHECK (kind IN ('fix', 'fact', 'decision', 'runbook', 'entity')),
       status TEXT NOT NULL DEFAULT 'provisional' CHECK (status IN ('provisional', 'verified', 'needs_revalidation', 'disputed', 'superseded', 'reverted', 'legacy')),
       title TEXT NOT NULL,
       summary TEXT,
@@ -204,7 +204,7 @@ function initializeKnowledgeSchema(db: LocalDb) {
       revision INTEGER NOT NULL,
       scope TEXT NOT NULL CHECK (scope IN ('workspace', 'repository')),
       repository_id TEXT,
-      kind TEXT NOT NULL CHECK (kind IN ('fact', 'decision', 'runbook', 'entity')),
+      kind TEXT NOT NULL CHECK (kind IN ('fix', 'fact', 'decision', 'runbook', 'entity')),
       status TEXT NOT NULL CHECK (status IN ('provisional', 'verified', 'needs_revalidation', 'disputed', 'superseded', 'reverted', 'legacy')),
       title TEXT NOT NULL,
       summary TEXT,
@@ -353,7 +353,7 @@ function initializeKnowledgeSchema(db: LocalDb) {
   // Keep additive local migrations safe for databases created by an earlier
   // build of the private knowledge pilot.
   addColumn(db, "knowledge", "deleted_at", "TEXT");
-  migrateKnowledgeStatusChecks(db);
+  migrateKnowledgeEnums(db);
   addColumn(db, "knowledge_use", "revision_id", "TEXT");
   addColumn(db, "knowledge_conflict", "revision_id", "TEXT");
   addColumn(db, "knowledge_pending_queue", "workspace_id", "TEXT NOT NULL DEFAULT 'default'");
@@ -365,19 +365,20 @@ function initializeKnowledgeSchema(db: LocalDb) {
  * `retracted` lifecycle status, rebuild the two knowledge tables in place,
  * copying every row (plan §3.6 retract semantics).
  */
-function migrateKnowledgeStatusChecks(db: LocalDb) {
+function migrateKnowledgeEnums(db: LocalDb) {
   const statuses = "('provisional', 'verified', 'needs_revalidation', 'disputed', 'superseded', 'reverted', 'retracted', 'legacy')";
-  const needsRebuild = (table: string, constraint: string) => {
+  const kinds = "('fix', 'fact', 'decision', 'runbook', 'entity')";
+  const needsRebuild = (table: string, column: string, mustInclude: string) => {
     const row = db
       .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
       .get(table) as { sql?: string } | undefined;
-    return Boolean(row?.sql?.includes(constraint) && !row.sql?.includes("'retracted'"));
+    return Boolean(row?.sql?.includes(`${column} IN`) && !row.sql?.includes(mustInclude));
   };
 
   // Rebuild the child table before its parent: renaming the parent rewrites
   // the child's foreign key to the old table's new name. Foreign key
   // enforcement stays off for the duration of either rebuild.
-  if (needsRebuild("knowledge_revision", "status IN")) {
+  if (needsRebuild("knowledge_revision", "status", "'retracted'") || needsRebuild("knowledge_revision", "kind", "'fix'")) {
     db.pragma("foreign_keys = OFF");
     // Without legacy_alter_table, RENAME rewrites other tables' references
     // to the renamed table, which would repoint the child's foreign key at
@@ -396,7 +397,7 @@ function migrateKnowledgeStatusChecks(db: LocalDb) {
             revision INTEGER NOT NULL,
             scope TEXT NOT NULL CHECK (scope IN ('workspace', 'repository')),
             repository_id TEXT,
-            kind TEXT NOT NULL CHECK (kind IN ('fact', 'decision', 'runbook', 'entity')),
+            kind TEXT NOT NULL CHECK (kind IN ${kinds}),
             status TEXT NOT NULL CHECK (status IN ${statuses}),
             title TEXT NOT NULL,
             summary TEXT,
@@ -431,7 +432,7 @@ function migrateKnowledgeStatusChecks(db: LocalDb) {
     }
   }
 
-  if (needsRebuild("knowledge", "status IN")) {
+  if (needsRebuild("knowledge", "status", "'retracted'") || needsRebuild("knowledge", "kind", "'fix'")) {
     db.pragma("foreign_keys = OFF");
     // Without legacy_alter_table, RENAME rewrites other tables' references
     // to the renamed table, which would repoint the child's foreign key at
@@ -452,7 +453,7 @@ function migrateKnowledgeStatusChecks(db: LocalDb) {
             workspace_id TEXT NOT NULL DEFAULT 'default',
             scope TEXT NOT NULL DEFAULT 'workspace' CHECK (scope IN ('workspace', 'repository')),
             repository_id TEXT,
-            kind TEXT NOT NULL CHECK (kind IN ('fact', 'decision', 'runbook', 'entity')),
+            kind TEXT NOT NULL CHECK (kind IN ${kinds}),
             status TEXT NOT NULL DEFAULT 'provisional' CHECK (status IN ${statuses}),
             title TEXT NOT NULL,
             summary TEXT,
