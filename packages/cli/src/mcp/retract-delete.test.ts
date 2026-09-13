@@ -72,6 +72,16 @@ describe("local retract, delete, and operation idempotency", () => {
     local.close();
   });
 
+  test("failed outbox operations back off before the next attempt", async () => {
+    const local = backend();
+    // A fresh claim backs off after one failure; the second immediate flush
+    // must skip it instead of hammering the server.
+    expect(local.outboxBackoffMs(0)).toBe(1_000);
+    expect(local.outboxBackoffMs(1)).toBe(2_000);
+    expect(local.outboxBackoffMs(20)).toBe(5 * 60_000);
+    local.close();
+  });
+
   test("the same operation ID with different content conflicts", async () => {
     const local = backend();
     await local.remember({

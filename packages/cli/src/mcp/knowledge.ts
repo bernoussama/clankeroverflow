@@ -227,6 +227,7 @@ export type KnowledgePendingRecord = {
   status: "pending" | "in_flight" | "synced" | "failed";
   attempts: number;
   lastError?: string | null;
+  updatedAt?: string;
 };
 
 export type KnowledgeSyncResult = {
@@ -404,6 +405,11 @@ export type LocalKnowledgeBackendOptions = {
   workspaceId?: string;
   repositoryId?: string;
   installationId?: string;
+  /**
+   * An in_flight claim older than this is orphaned (crashed process) and is
+   * reclaimed to pending by any backend sharing the database file.
+   */
+  staleInFlightMs?: number;
 };
 
 export class LocalKnowledgeBackend implements KnowledgeBackend {
@@ -413,6 +419,9 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   private readonly installationId: string;
   /** Collector-owned evidence ledger: agents cite IDs, digests are computed here. */
   readonly ledger: EvidenceLedger;
+  private readonly staleInFlightMs: number;
+  private readonly outboxBackoffBaseMs = 1_000;
+  private readonly outboxBackoffMaxMs = 5 * 60_000;
 
   /**
    * Idempotency gate for mutations: the first call stores its result under
@@ -474,6 +483,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     this.repositoryId = config.repositoryId ?? "";
     this.installationId = config.installationId ?? "local";
     this.ledger = new EvidenceLedger(this.db);
+    this.staleInFlightMs = config.staleInFlightMs ?? 60_000;
     // An interrupted flush must be retryable after the next process starts.
     // In-flight is a transient execution marker, not a terminal queue state.
     this.db
@@ -515,11 +525,27 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     return id;
   }
 
+  /** Bounded exponential backoff: the next attempt is due after this delay. */
+  outboxBackoffMs(attempts: number): number {
+    const base = this.outboxBackoffBaseMs;
+    return Math.min(base * 2 ** Math.max(attempts, 0), this.outboxBackoffMaxMs);
+  }
+
   listPending() {
+    // Any process sharing this database file reclaims orphaned in_flight
+    // claims (two MCP processes are the normal deployment shape).
+    this.db
+      .prepare(
+        `UPDATE knowledge_pending_queue SET status = 'pending', updated_at = ?
+          WHERE workspace_id = ? AND status = 'in_flight'
+            AND julianday(?) - julianday(updated_at) > ?`,
+      )
+      .run(nowIso(), this.workspaceId, nowIso(), this.staleInFlightMs / 86_400_000);
     return this.db
       .prepare(
         `SELECT id, operation, knowledge_id AS knowledgeId, origin_id AS originId,
-                remote_id AS remoteId, payload, status, attempts, last_error AS lastError
+                remote_id AS remoteId, payload, status, attempts, last_error AS lastError,
+                updated_at AS updatedAt
            FROM knowledge_pending_queue
           WHERE workspace_id = ? AND status IN ('pending', 'failed')
           ORDER BY created_at ASC`,
@@ -1635,10 +1661,15 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
   }
 
   async syncPending(): Promise<KnowledgeOutboxResult> {
+    const now = Date.now();
     const pending = this.mirror.listPending();
+    const due = pending.filter((item) => {
+      const waited = now - Date.parse(item.updatedAt ?? nowIso());
+      return waited >= this.mirror.outboxBackoffMs(item.attempts);
+    });
     let synced = 0;
     const warnings: string[] = [];
-    for (const item of pending) {
+    for (const item of due) {
       this.mirror.markPending(item.id, "in_flight");
       try {
         const payload = JSON.parse(item.payload) as Record<string, unknown>;
@@ -1674,12 +1705,14 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         this.mirror.markPending(item.id, "synced");
         synced += 1;
       } catch (error) {
+        // Rejections surface as failures, never as "queued"; the backoff on
+        // attempts throttles the retry cadence.
         this.mirror.markPending(item.id, "failed", error);
         warnings.push(`Knowledge queue item ${item.id} remains pending.`);
       }
     }
     return {
-      attempted: pending.length,
+      attempted: due.length,
       synced,
       remaining: this.mirror.listPending().length,
       warnings,
