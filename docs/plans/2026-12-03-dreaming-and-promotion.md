@@ -113,10 +113,13 @@ spread is grader noise.
 | GLM 5.3 Flash, v2 | 103 | 29% | 8 | 11 | 9 |
 | DeepSeek V4.1 Flash, v3 | 186 | 52% | 5 | 10 | 12 |
 | GLM 5.3 Flash, v3 | 94 | 38% | 4 | 8 | 11 |
+| DeepSeek V4.1 Flash, v4 | 195 | 57% | 6 | 9 | 12 |
 
 v3 added "cite the message for each specific" and a title cap. It helped
-GLM's faithfulness, hurt DeepSeek's, and lowered answers for both, so v2 is
-kept. Notes that miss full support almost always add a general rule, cause,
+GLM's faithfulness, hurt DeepSeek's, and lowered answers for both. v4 went
+back to v2 and added one finding per note, keep the source's certainty, cite
+every message a detail came from, and a self-check; it matched v2 within
+noise. v2 is kept: prompt wording has plateaued near 60%. Notes that miss full support almost always add a general rule, cause,
 or exact detail that the cited messages do not contain. Zero secrets and
 zero recursive transcripts in every run. The 90% target is not met.
 
