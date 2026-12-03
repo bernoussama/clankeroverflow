@@ -19,25 +19,67 @@ export type SearchHit = {
 
 const DEFAULT_SEARCH_LIMIT = 10;
 
-const queryTerms = (query: string) => [...new Set(query.split(/\s+/).filter(Boolean))];
+const STOPWORDS = new Set(
+  `a an and are as at be but by can did do does for from had has have how i if in into is it its
+   me my not of on or our so than that the their then there these they this to up was we were
+   what when where which who why will with would you your`.split(/\s+/),
+);
 
 /**
- * Quote every term so user input can never be parsed as FTS5 syntax. Terms are
- * ORed; `rankByCoverage` is what makes messages with all terms come first.
+ * Unique terms (case-insensitive) in query order. Stopwords are dropped so a
+ * natural-language question does not OR-match nearly every message, unless the
+ * query is only stopwords.
  */
-const toMatchQuery = (terms: string[]) =>
-  terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(" OR ");
+const queryTerms = (query: string) => {
+  const unique = new Map<string, string>();
+  for (const term of query.split(/\s+/).filter(Boolean)) {
+    const key = term.toLowerCase();
+    if (!unique.has(key)) unique.set(key, term);
+  }
+  const all = [...unique.entries()];
+  const kept = all.filter(([key]) => !STOPWORDS.has(key));
+  return (kept.length ? kept : all).map(([, term]) => term);
+};
+
+/** Quote a term so user input can never be parsed as FTS5 syntax. */
+const quoteTerm = (term: string) => `"${term.replaceAll('"', '""')}"`;
+
+/** Terms are ORed; coverage ranking is what makes messages with all terms come first. */
+const toMatchQuery = (terms: string[]) => terms.map(quoteTerm).join(" OR ");
+
+/** `from`/`where` select candidates (alias `m` = message). */
+type Scope = {
+  from: string;
+  where: string;
+  params: Record<string, unknown>;
+};
 
 /**
- * ORDER BY clause (on message alias `m`) ranking messages that contain more of
- * the terms first, then by bm25. This is "AND first, then partial matches"
- * in one query. Coverage is a case-insensitive substring test, so it also
- * counts terms the tokenizer would split; it only affects order, not matching.
+ * Rank messages in `scope` that match any term: most terms first (counted by the
+ * FTS tokenizer itself, one rowid set per term, so it agrees with matching;
+ * a term also counts as covered by a word it prefixes, e.g. "socket" for
+ * "sockets"),
+ * then bm25, then ingest order for a deterministic result. Returns rowids.
  */
-function rankByCoverage(terms: string[]) {
-  const coverage = terms.map((_, i) => `(instr(lower(m.text), @t${i}) > 0)`).join(" + ");
-  const params = Object.fromEntries(terms.map((term, i) => [`t${i}`, term.toLowerCase()]));
-  return { orderBy: `ORDER BY (${coverage}) DESC, bm25(message_fts)`, params };
+function rankedRowids(db: SessionsDb, terms: string[], scope: Scope) {
+  const sets = terms.map(
+    (_, i) => `t${i} AS MATERIALIZED (SELECT rowid AS r FROM message_fts WHERE message_fts MATCH @t${i})`,
+  );
+  const coverage = terms.map((_, i) => `(m.rowid IN (SELECT r FROM t${i}))`).join(" + ");
+  const params = Object.fromEntries(terms.map((term, i) => [`t${i}`, `${quoteTerm(term)} *`]));
+  return db
+    .prepare(
+      `WITH ${sets.join(", ")}
+       SELECT m.rowid AS rowid, m.id AS id, m.session_id AS session_id
+       FROM ${scope.from}
+       WHERE message_fts MATCH @match AND ${scope.where}
+       ORDER BY (${coverage}) DESC, bm25(message_fts), m.ingest_seq`,
+    )
+    .iterate({ ...scope.params, ...params, match: toMatchQuery(terms) }) as Iterable<{
+    rowid: number;
+    id: string;
+    session_id: string;
+  }>;
 }
 
 type HitRow = {
@@ -56,41 +98,44 @@ type HitRow = {
  */
 export function searchSessions(db: SessionsDb, params: SearchParams): SearchHit[] {
   const terms = queryTerms(params.query);
-  const match = toMatchQuery(terms);
   const limit = params.limit ?? DEFAULT_SEARCH_LIMIT;
-  if (!match || limit < 1) return [];
+  if (!terms.length || limit < 1) return [];
   // No repo and no explicit all-repos: never fall through to null-repo sessions.
   if (!params.allRepos && params.repo === null) return [];
 
-  const { orderBy, params: termParams } = rankByCoverage(terms);
-  const rows = db
-    .prepare(
-      `SELECT m.id, m.session_id, s.title, COALESCE(m.ts, s.started_at) AS date, s.repo,
-              snippet(message_fts, 0, '[', ']', '...', 24) AS snippet
-       FROM message_fts
-       JOIN message m ON m.rowid = message_fts.rowid
-       JOIN session s ON s.id = m.session_id
-       WHERE message_fts MATCH @match AND (@all = 1 OR s.repo IS @repo)
-       ${orderBy}`,
-    )
-    .iterate({ ...termParams, match, all: params.allRepos ? 1 : 0, repo: params.repo }) as Iterable<HitRow>;
-
-  const seen = new Set<string>();
-  const hits: SearchHit[] = [];
+  const best = new Map<string, number>();
+  const rows = rankedRowids(db, terms, {
+    from: "message_fts JOIN message m ON m.rowid = message_fts.rowid JOIN session s ON s.id = m.session_id",
+    where: "(@all = 1 OR s.repo IS @repo)",
+    params: { all: params.allRepos ? 1 : 0, repo: params.repo },
+  });
   for (const row of rows) {
-    if (seen.has(row.session_id)) continue;
-    seen.add(row.session_id);
-    hits.push({
+    if (best.has(row.session_id)) continue;
+    best.set(row.session_id, row.rowid);
+    if (best.size >= limit) break;
+  }
+
+  // snippet() is the expensive part: only compute it for the returned rows.
+  const detail = db.prepare(
+    `SELECT m.id, m.session_id, s.title, COALESCE(m.ts, s.started_at) AS date, s.repo,
+            snippet(message_fts, 0, '[', ']', '...', 24) AS snippet
+     FROM message_fts
+     JOIN message m ON m.rowid = message_fts.rowid
+     JOIN session s ON s.id = m.session_id
+     WHERE message_fts MATCH @match AND message_fts.rowid = @rowid`,
+  );
+  const match = toMatchQuery(terms);
+  return [...best.values()].map((rowid) => {
+    const row = detail.get({ match, rowid }) as HitRow;
+    return {
       sessionId: row.session_id,
       title: row.title,
       date: row.date,
       repo: row.repo,
       snippet: row.snippet,
       messageId: row.id,
-    });
-    if (hits.length >= limit) break;
-  }
-  return hits;
+    };
+  });
 }
 
 export type ReadParams = {
@@ -132,6 +177,8 @@ const DEFAULT_READ_LIMIT = 20;
 const MAX_READ_LIMIT = 200;
 const QUERY_MATCHES = 5;
 const QUERY_CONTEXT = 1;
+const QUERY_MAX_MESSAGES = 15;
+const QUERY_TEXT_CAP = 2000;
 
 function pageStart(db: SessionsDb, p: ReadParams, total: number, limit: number) {
   if (p.around) {
@@ -148,35 +195,50 @@ function pageStart(db: SessionsDb, p: ReadParams, total: number, limit: number) 
   return start < 0 ? Math.max(0, total + start) : start;
 }
 
-const MESSAGE_COLUMNS = `id, ROW_NUMBER() OVER (ORDER BY ingest_seq) - 1 AS "index", ts, role, kind, tool_name AS toolName, text`;
-
+/**
+ * Best-matching messages of one session: each match with its neighbours,
+ * chronological within the group, groups best-first, no message twice.
+ * Text is capped per message and the total is bounded.
+ */
 function matchingMessages(db: SessionsDb, sessionId: string, query: string): SessionMessage[] {
   const terms = queryTerms(query);
   if (!terms.length) return [];
-  const { orderBy, params } = rankByCoverage(terms);
-  const matched = db
-    .prepare(
-      `SELECT m.id FROM message_fts JOIN message m ON m.rowid = message_fts.rowid
-       WHERE message_fts MATCH @match AND m.session_id = @sessionId ${orderBy} LIMIT ${QUERY_MATCHES}`,
-    )
-    .all({ ...params, match: toMatchQuery(terms), sessionId }) as { id: string }[];
-  const all = db
-    .prepare(`SELECT ${MESSAGE_COLUMNS} FROM message WHERE session_id = ? ORDER BY ingest_seq`)
-    .all(sessionId) as SessionMessage[];
-  const picked = new Set<number>();
-  const out: SessionMessage[] = [];
-  const add = (i: number) => {
-    const message = all[i];
-    if (message && !picked.has(i)) {
-      picked.add(i);
-      out.push(message);
-    }
-  };
-  for (const { id } of matched) {
-    const at = all.findIndex((m) => m.id === id);
-    for (let i = at - QUERY_CONTEXT; i <= at + QUERY_CONTEXT; i++) add(i);
+  const matched: string[] = [];
+  for (const row of rankedRowids(db, terms, {
+    from: "message_fts JOIN message m ON m.rowid = message_fts.rowid",
+    where: "m.session_id = @sessionId",
+    params: { sessionId },
+  })) {
+    matched.push(row.id);
+    if (matched.length >= QUERY_MATCHES) break;
   }
-  return out;
+
+  const ids = db
+    .prepare("SELECT id FROM message WHERE session_id = ? ORDER BY ingest_seq")
+    .all(sessionId) as { id: string }[];
+  const position = new Map(ids.map((row, i) => [row.id, i]));
+  const picked: number[] = [];
+  const seen = new Set<number>();
+  for (const id of matched) {
+    const at = position.get(id) ?? 0;
+    const group: number[] = [];
+    for (let i = at - QUERY_CONTEXT; i <= at + QUERY_CONTEXT; i++) {
+      if (i >= 0 && i < ids.length && !seen.has(i)) group.push(i);
+    }
+    if (picked.length && picked.length + group.length > QUERY_MAX_MESSAGES) break;
+    for (const i of group) seen.add(i);
+    picked.push(...group);
+  }
+
+  const fetch = db.prepare(
+    `SELECT id, ts, role, kind, tool_name AS toolName, text FROM message WHERE id = ?`,
+  );
+  return picked.map((index) => {
+    const row = fetch.get(ids[index]?.id) as Omit<SessionMessage, "index">;
+    const text =
+      row.text.length > QUERY_TEXT_CAP ? `${row.text.slice(0, QUERY_TEXT_CAP)}…` : row.text;
+    return { ...row, text, index };
+  });
 }
 
 /** Paged messages of one session in ingest order, or null if missing or out of repo scope. */

@@ -138,10 +138,16 @@ Benchmark (20 questions, dev set; strict / any-query / MRR). Baseline
 stemming 9 / 14 / 0.829; OR fallback only on zero results 12 / 16 / 0.975;
 exclude tool_call 9 / 10 / 0.750; tool_call weight 0.3 or 0.1 10 / 12 /
 0.813; recency decay 10 / 13 / 0.813 (no effect). Kept, term-coverage then
-bm25: 14 / 18 / 0.967; with query-read 15 / 18. Porter and tool_call
+bm25: 14 / 18 / 0.967; with query-read 15 / 18 (14 / 18 after coverage switched to the FTS tokenizer). Porter and tool_call
 down-weighting added nothing on top. Twenty questions, so treat the margins
 as noisy; q12 passes only with the positional window, q13 with neither
 first-query read.
+
+Held-out set: 20 new questions from sessions not used in the dev set, blind
+queries written by a separate agent, no tuning on it. Pre-tuning search
+strict 13/20, any 14/20, MRR 0.817; kept search 16/20, 18/20, MRR 0.900;
+with query-read strict 18/20, any 20/20. The held-out Codex questions all
+come from one repo.
 
 ## How we know it works
 

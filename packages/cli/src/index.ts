@@ -752,6 +752,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
     .command("read")
     .description("Read messages of one captured session")
     .argument("<id>", "Session id from `clanker sessions search`")
+    .option("--query <text>", "Show the best-matching messages in this session, with neighbours")
     .option("--around <messageId>", "Open the page centered on this message")
     .option("--start <n>", "Zero-based message index; negative counts from the end")
     .option("-l, --limit <n>", "Messages per page")
@@ -772,6 +773,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
             id,
             repo,
             allRepos: options.allRepos,
+            query: options.query?.trim() || undefined,
             around: options.around,
             start: start,
             limit: pageLimit,
@@ -782,10 +784,14 @@ export function createProgram(options: CreateProgramOptions = {}) {
           }
           console.log(
             pc.bold(`${page.session.title ?? "(untitled)"}`) +
-              pc.dim(` ${page.session.id} messages ${page.start + 1}-${page.start + page.messages.length} of ${page.total}`),
+              pc.dim(
+                options.query
+                  ? ` ${page.session.id} ${page.messages.length ? "best matches, best first" : "no matches"} of ${page.total} messages`
+                  : ` ${page.session.id} messages ${page.start + 1}-${page.start + page.messages.length} of ${page.total}`,
+              ),
           );
           for (const m of page.messages) {
-            console.log(`\n${pc.dim(`[${m.id}]`)} ${pc.bold(m.role)}${m.toolName ? ` (${m.toolName})` : ""}\n${m.text}`);
+            console.log(`\n${pc.dim(`[${m.id}]`)}${options.query ? pc.dim(` #${m.index + 1}`) : ""} ${pc.bold(m.role)}${m.toolName ? ` (${m.toolName})` : ""}\n${m.text}`);
           }
         } finally {
           db.close();
