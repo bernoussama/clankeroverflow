@@ -76,7 +76,7 @@ type Paths = {
   callsPath: string;
 };
 
-type Ctx = { paths: Paths; model: string; maxCalls: number };
+type Ctx = { paths: Paths; model: string; maxCalls: number; exchange?: string };
 
 const readJson = <T>(path: string) => JSON.parse(readFileSync(path, "utf8")) as T;
 const writeReport = (path: string, value: unknown) =>
@@ -184,6 +184,27 @@ function loadNotes(personalDb: string): NoteRow[] {
   }
 }
 
+/**
+ * Runner for an outside agent (e.g. a subagent on another provider) that does the
+ * dreaming itself: each call writes `req-<n>.md` (prompt) and `req-<n>.schema.json`
+ * into `dir`, then waits for the agent to write `res-<n>.json` (the JSON reply,
+ * written to a temp name and renamed). Numbering continues across runs.
+ */
+function fileRunner(dir: string): DreamRunner {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return async (prompt, schema) => {
+    const n = readdirSync(dir).filter((f) => /^req-\d+\.md$/.test(f)).length + 1;
+    const id = String(n).padStart(3, "0");
+    writeFileSync(join(dir, `req-${id}.schema.json`), JSON.stringify(schema, null, 2), {
+      mode: 0o600,
+    });
+    writeFileSync(join(dir, `req-${id}.md`), prompt, { mode: 0o600 });
+    const res = join(dir, `res-${id}.json`);
+    while (!existsSync(res)) await new Promise((r) => setTimeout(r, 2000));
+    return readFileSync(res, "utf8");
+  };
+}
+
 const noteRepos = (home: string) => [
   ...new Set(loadNotes(personalKnowledgeDbPath(home)).map((n) => n.repo)),
 ];
@@ -203,7 +224,9 @@ async function phaseDream(ctx: Ctx, budget: number) {
   }));
   const plan = allocateBatches(repos, budget);
   const runner = counted(
-    claudeRunner({ cwd: dreamWorkDir(paths.home), model: ctx.model }),
+    ctx.exchange
+      ? fileRunner(ctx.exchange)
+      : claudeRunner({ cwd: dreamWorkDir(paths.home), model: ctx.model }),
     paths.callsPath,
     "dream",
     budget + repos.length,
@@ -220,7 +243,7 @@ async function phaseDream(ctx: Ctx, budget: number) {
       maxBatches: plan.get(repo) ?? 1,
       personalDbPath: personalKnowledgeDbPath(paths.home),
       openBackend: () => new LocalKnowledgeBackend({ dbPath: personalKnowledgeDbPath(paths.home) }),
-      provenance: { agent: "claude", model: ctx.model },
+      provenance: { agent: ctx.exchange ? "external" : "claude", model: ctx.model },
     });
     const sum = (pick: (b: (typeof report.batches)[number]) => number) =>
       report.batches.reduce((n, b) => n + pick(b), 0);
@@ -734,6 +757,7 @@ function main() {
       bench: { type: "string" },
       eval: { type: "string" },
       model: { type: "string", default: "sonnet" },
+      "dream-exchange": { type: "string" },
       budget: { type: "string", default: "40" },
       "max-calls": { type: "string", default: "100" },
       "transcript-root": { type: "string", multiple: true },
@@ -752,6 +776,7 @@ function main() {
   const ctx: Ctx = {
     model: values.model,
     maxCalls: Number(values["max-calls"]),
+    exchange: values["dream-exchange"] ? resolve(values["dream-exchange"]) : undefined,
     paths: {
       bench: resolve(values.bench),
       eval: evalDir,
