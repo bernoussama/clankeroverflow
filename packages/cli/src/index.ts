@@ -3,6 +3,7 @@
 import { Command } from "commander";
 import fs from "fs/promises";
 import path from "path";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import packageJson from "../package.json";
 import { searchWithAutoFallback } from "./mcp/auto-search.js";
@@ -34,7 +35,10 @@ import { EvidenceLedger, recentEvidenceIdsForSession } from "./mcp/evidence-ledg
 import { openLocalDb } from "./mcp/local-db.js";
 import { hasSetupFailures, setupAgents, type Agent, type SkillSelection } from "./setup.js";
 import { runHookEvent, type HookAdapter, type HookEventName } from "./hooks/controller.js";
-import { registerDreamCommand } from "./dream/command.js";
+import { registerDreamCommand, runDreamCommand } from "./dream/command.js";
+import { HOOKS_DISABLED_ENV } from "./dream/paths.js";
+import { readMemoryContext } from "./memory/inject.js";
+import { refreshTeamIndexSafely } from "./memory/team-index.js";
 import { currentRepo, runCapture, spawnCapture } from "./sessions/run.js";
 import { readSession, searchSessions } from "./sessions/search.js";
 import { openSessionsDb } from "./sessions/store.js";
@@ -194,9 +198,38 @@ async function setConfigValue(key: string, value: string) {
         .map((dir) => dir.trim())
         .filter(Boolean);
       break;
+    case "dream.enabled":
+      if (value !== "true" && value !== "false") {
+        throw new Error("dream.enabled must be true or false");
+      }
+      persisted.dream.enabled = value === "true";
+      break;
+    case "dream.agent":
+      if (value !== "auto" && value !== "claude" && value !== "codex") {
+        throw new Error("dream.agent must be auto, claude, or codex");
+      }
+      persisted.dream.agent = value;
+      break;
+    case "dream.model":
+      persisted.dream.model = value;
+      break;
+    case "dream.minNewMessages": {
+      const n = Number(value);
+      if (!Number.isInteger(n) || n <= 0) throw new Error("dream.minNewMessages must be a positive integer");
+      persisted.dream.minNewMessages = n;
+      break;
+    }
+    case "dream.minIntervalHours": {
+      const n = Number(value);
+      if (value.trim() === "" || !Number.isFinite(n) || n < 0) {
+        throw new Error("dream.minIntervalHours must be a number of hours, 0 or more");
+      }
+      persisted.dream.minIntervalHours = n;
+      break;
+    }
     default:
       throw new Error(
-        "unknown setting; use mode, local.databasePath, remote.serverUrl, remote.webUrl, remote.workspaceUrl, remote.workspaceId, remote.installationId, repositoryId, sessions.capture, or sessions.ignoreCwds",
+        "unknown setting; use mode, local.databasePath, remote.serverUrl, remote.webUrl, remote.workspaceUrl, remote.workspaceId, remote.installationId, repositoryId, sessions.capture, sessions.ignoreCwds, dream.enabled, dream.agent, dream.model, dream.minNewMessages, or dream.minIntervalHours",
       );
   }
   return writePersistedConfig(persisted);
@@ -688,7 +721,8 @@ export function createProgram(options: CreateProgramOptions = {}) {
     .command("capture")
     .description("Record new Claude Code and Codex session messages into the local sessions database")
     .option("--db <path>", "Sessions database path")
-    .action((options) => {
+    .option("--dream-if-due", "After capturing, dream when due (used by session-end hooks)")
+    .action(async (options) => {
       try {
         const config = resolveCliConfig();
         if (!config.sessionsCapture) {
@@ -705,6 +739,16 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.log(
           `Scanned ${result.files} transcript file(s), stored ${result.newMessages} new message(s) in ${result.ms}ms.`,
         );
+        // Already a detached background process, so dream in-process; the dream
+        // lock, interval, battery and message-count checks decide.
+        if (options.dreamIfDue) {
+          try {
+            await runDreamCommand(config, { ifDue: true });
+          } catch (error) {
+            console.error(safeErrorMessage(error));
+          }
+        }
+        refreshTeamIndexSafely(config);
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error capturing sessions:")));
         console.error(pc.red(safeErrorMessage(error)));
@@ -1057,6 +1101,8 @@ export function createProgram(options: CreateProgramOptions = {}) {
     .option("--claude-plugin <identifier>", "Claude marketplace plugin identifier")
     .option("--session-capture", "Record Claude Code and Codex sessions locally")
     .option("--no-session-capture", "Do not record sessions")
+    .option("--dream", "Distill captured sessions into notes with your agent CLI (needs session capture)")
+    .option("--no-dream", "Do not dream")
     .option("--dry-run", "Show planned changes without modifying configuration")
     .option("--uninstall", "Remove ClankerOverflow integrations")
     .action(async (options) => {
@@ -1076,6 +1122,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
           skill: options.skill as SkillSelection,
           claudePlugin: options.claudePlugin,
           sessionCapture: options.sessionCapture,
+          dream: options.dream,
           dryRun: options.dryRun,
           uninstall: options.uninstall,
         });
@@ -1189,6 +1236,8 @@ export function createProgram(options: CreateProgramOptions = {}) {
       "Hook event: UserPromptSubmit, PreToolUse, PostToolUse, Stop, or SessionEnd",
     )
     .action(async (options) => {
+      // Dream runs set this so their own agent sessions never trigger hooks.
+      if (process.env[HOOKS_DISABLED_ENV]) return;
       let payload = "";
       try {
         payload = await readHookStdin();
@@ -1202,7 +1251,8 @@ export function createProgram(options: CreateProgramOptions = {}) {
         (options.adapter === "claude" || options.adapter === "codex")
       ) {
         try {
-          spawnCapture(resolveConfig());
+          const hookConfig = resolveConfig();
+          spawnCapture(hookConfig, { dream: hookConfig.dream.enabled });
         } catch {
           // A broken config must not trap the session.
         }
@@ -1243,6 +1293,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
           search,
           evidenceRefsForSession: (sessionId) =>
             recentEvidenceIdsForSession(config.localDbPath, sessionId),
+          memoryContext: (cwd) => readMemoryContext(process.env.HOME ?? homedir(), cwd),
         });
         // Feed the evidence ledger from tool completions so the checkpoint
         // can cite evidence refs. Best-effort: never trap the session.

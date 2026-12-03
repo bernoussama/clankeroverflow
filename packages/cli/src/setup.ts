@@ -52,6 +52,7 @@ export type SetupOptions = {
   packageRoot?: string;
   /** Explicit choice from --session-capture / --no-session-capture; unset asks (interactive) or keeps the current value. */
   sessionCapture?: boolean;
+  dream?: boolean;
   serverUrl?: string;
   skill?: SkillSelection;
   targets?: string[];
@@ -655,6 +656,23 @@ async function resolveSessionCapture(
   return (deps.promptConfirm ?? promptConfirm)("Enable session capture?", current);
 }
 
+const DREAM_NOTICE =
+  "Dreaming distills your captured sessions into short notes. It runs your own agent CLI (claude or codex) in the background after sessions end, so it uses your model quota. Notes stay on this machine until you promote them.";
+
+/** Only asked when capture is on; dreaming reads the captured transcripts. */
+async function resolveDream(
+  options: SetupOptions,
+  captureEnabled: boolean,
+  current: boolean,
+  deps: SetupDependencies,
+) {
+  if (!captureEnabled) return false;
+  if (options.dream !== undefined) return options.dream;
+  if (!(deps.stdinIsTTY ?? Boolean(process.stdin.isTTY))) return current;
+  console.log(DREAM_NOTICE);
+  return (deps.promptConfirm ?? promptConfirm)("Enable dreaming?", current);
+}
+
 export async function setupAgents(options: SetupOptions = {}, deps: SetupDependencies = {}) {
   const env = options.env ?? process.env;
   const home = options.home ?? env.HOME ?? homedir();
@@ -700,6 +718,12 @@ export async function setupAgents(options: SetupOptions = {}, deps: SetupDepende
     persisted.sessions.capture = await resolveSessionCapture(
       options,
       resolvedConfig.sessionsCapture,
+      deps,
+    );
+    persisted.dream.enabled = await resolveDream(
+      options,
+      persisted.sessions.capture,
+      resolvedConfig.dream.enabled,
       deps,
     );
     const configPath = ctx.dryRun

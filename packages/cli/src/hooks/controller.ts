@@ -36,6 +36,7 @@ export type NormalizedHookEvent = {
   adapter: HookAdapter;
   event: HookEventName;
   sessionId: string;
+  cwd: string;
   repositoryKey: string;
   contextDigest: string;
   prompt: string;
@@ -69,6 +70,8 @@ export type HookEventOptions = {
    * checkpoint so the capture instruction can cite them.
    */
   evidenceRefsForSession?: (sessionId: string) => string[];
+  /** Index notes for the repo at `cwd`, injected at SessionStart (Claude Code and Codex). */
+  memoryContext?: (cwd: string) => string;
 };
 
 export type HookEventResult = {
@@ -432,6 +435,7 @@ export function normalizeHookEvent(
     adapter,
     event,
     sessionId: inferSessionId(row),
+    cwd: firstString(row, ["cwd"]),
     repositoryKey: repositoryIdentity(row),
     contextDigest: contextDigestFor(event, prompt, toolName, command, failure),
     prompt: sanitizeHookText(prompt, 700),
@@ -836,9 +840,18 @@ async function processEvent(
   now: number,
 ): Promise<ControllerOutcome> {
   if (event.event === "SessionStart") {
+    const base =
+      "ClankerOverflow sidecar active. Search reusable technical fingerprints before fresh debugging.";
+    let memory = "";
+    if (event.adapter === "claude" || event.adapter === "codex") {
+      try {
+        memory = options.memoryContext?.(event.cwd) ?? "";
+      } catch {
+        // Index injection is advisory.
+      }
+    }
     return {
-      context:
-        "ClankerOverflow sidecar active. Search reusable technical fingerprints before fresh debugging.",
+      context: memory ? `${base}\n\n${memory}` : base,
       searched: false,
       searchStatus: "not_needed",
     };

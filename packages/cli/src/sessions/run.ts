@@ -47,15 +47,16 @@ type SpawnFn = typeof spawn;
 /**
  * Start `clanker capture` as a detached child and return immediately, so a
  * hook or MCP startup never waits on it. The capture lock makes extra spawns
- * harmless. No-op unless capture is enabled.
+ * harmless. With `dream`, the child also runs `dream --if-due` after capturing.
+ * No-op unless capture is enabled.
  */
 export function spawnCapture(
   config: Pick<ServerConfig, "sessionsCapture">,
-  deps: { spawn?: SpawnFn; execPath?: string; entry?: string } = {},
+  deps: { spawn?: SpawnFn; execPath?: string; entry?: string; dream?: boolean } = {},
 ) {
   const entry = deps.entry ?? process.argv[1];
   if (!config.sessionsCapture || !entry) return false;
-  const child = (deps.spawn ?? spawn)(deps.execPath ?? process.execPath, [entry, "capture"], {
+  const child = (deps.spawn ?? spawn)(deps.execPath ?? process.execPath, [entry, "capture", ...(deps.dream ? ["--dream-if-due"] : [])], {
     detached: true,
     stdio: "ignore",
   });

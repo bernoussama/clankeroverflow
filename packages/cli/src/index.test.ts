@@ -860,6 +860,44 @@ describe("CLI", () => {
       }
     });
 
+    test("sets every dream field and rejects bad values", async () => {
+      const configPath = join(process.env.XDG_CONFIG_HOME!, "clankeroverflow", "config.json");
+      const set = (key: string, value: string) =>
+        createProgram().parseAsync(["node", "test", "config", "set", key, value]);
+      await set("sessions.capture", "true");
+      await set("dream.enabled", "true");
+      await set("dream.agent", "codex");
+      await set("dream.model", "gpt-x");
+      await set("dream.minNewMessages", "50");
+      await set("dream.minIntervalHours", "1.5");
+      expect(JSON.parse(readFileSync(configPath, "utf8")).dream).toEqual({
+        enabled: true,
+        agent: "codex",
+        model: "gpt-x",
+        minNewMessages: 50,
+        minIntervalHours: 1.5,
+      });
+      // process.exit is mocked to throw in this suite.
+      await expect(set("dream.agent", "gemini")).rejects.toThrow();
+      await expect(set("dream.minNewMessages", "0")).rejects.toThrow();
+      await expect(set("dream.enabled", "yes")).rejects.toThrow();
+    });
+
+    test("hook-event does nothing when hooks are disabled", async () => {
+      const previous = process.env.CLANKER_HOOKS_DISABLED;
+      process.env.CLANKER_HOOKS_DISABLED = "1";
+      const write = vi.spyOn(process.stdout, "write");
+      try {
+        await createProgram().parseAsync(["node", "test", "hook-event", "--adapter", "claude", "--event", "SessionStart"]);
+        expect(write).not.toHaveBeenCalled();
+        expect(processExitMock).not.toHaveBeenCalled();
+      } finally {
+        write.mockRestore();
+        if (previous === undefined) delete process.env.CLANKER_HOOKS_DISABLED;
+        else process.env.CLANKER_HOOKS_DISABLED = previous;
+      }
+    });
+
     test("surfaces v1 cleanup warnings in JSON mode and on stderr", async () => {
       const configDir = join(process.env.XDG_CONFIG_HOME!, "clankeroverflow");
       const configPath = join(configDir, "config.json");

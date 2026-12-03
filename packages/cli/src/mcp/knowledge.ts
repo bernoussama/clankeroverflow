@@ -618,6 +618,33 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     ).map(mapItem);
   }
 
+  /**
+   * Notes worth injecting at session start: retrievable statuses only, in the
+   * repo or workspace-wide, verified first, then by decisive uses, then newest.
+   * Unlike `list`, never widens to other repositories when `repositoryId` is unset.
+   */
+  listForIndex(input: { repositoryId?: string; limit: number }): KnowledgeSearchResult[] {
+    const rows = this.db
+      .prepare(
+        `SELECT k.*,
+                (SELECT COUNT(*) FROM knowledge_use u
+                  WHERE u.knowledge_id = k.id AND u.outcome = 'decisive') AS use_count
+           FROM knowledge k
+          WHERE k.workspace_id = @workspace AND k.deleted_at IS NULL
+            AND k.status IN ('verified', 'provisional')
+            AND k.source_validity NOT IN ('stale', 'invalid')
+            AND (k.scope = 'workspace' OR (@repo IS NOT NULL AND k.repository_id = @repo))
+          ORDER BY (k.status = 'verified') DESC, use_count DESC, k.updated_at DESC
+          LIMIT @limit`,
+      )
+      .all({
+        workspace: this.workspaceId,
+        repo: input.repositoryId ?? null,
+        limit: Math.min(Math.max(input.limit, 1), 500),
+      }) as Array<Record<string, unknown>>;
+    return rows.map(mapItem).filter((item) => !item.incompatible && !item.stale);
+  }
+
   /** Personal-store link to the team entry a note was promoted to (reuses remote_id). */
   promotedTo(id: string): string | null {
     const row = this.db

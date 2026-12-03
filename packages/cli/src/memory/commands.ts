@@ -7,6 +7,7 @@ import { createKnowledgeBackend } from "../mcp/knowledge";
 import type { ServerConfig } from "../mcp/config";
 import { safeErrorMessage } from "../mcp/sanitize";
 import { openExistingPersonalBackend, openPersonalBackend } from "./layers";
+import { refreshTeamIndexSafely } from "./team-index";
 import { promoteNotes, promotionBlocker } from "./promote";
 
 type Deps = {
@@ -51,6 +52,19 @@ export function registerMemoryCommands(program: Command, deps: Deps) {
         console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
+    });
+
+  memory
+    .command("index")
+    .description("Rebuild the team index injected at session start, for the current repository")
+    .action(() => {
+      const config = deps.resolveConfig();
+      const result = refreshTeamIndexSafely(config, home());
+      if (!result) {
+        console.error(pc.red("No team index written: not in a git repository, or no local knowledge database."));
+        process.exit(1);
+      }
+      console.log(`${result.entries} team note(s) -> ${result.path}`);
     });
 
   memory
