@@ -26,6 +26,9 @@ import {
   type KnowledgeBackend,
 } from "./knowledge.js";
 import { safeErrorMessage, sanitizeForLog } from "./sanitize.js";
+import { registerSessionTools } from "./session-tools.js";
+import { currentRepo, spawnCapture } from "../sessions/run.js";
+import { openSessionsDb } from "../sessions/store.js";
 
 const logger = new McpLogger({ name: packageJson.name });
 
@@ -87,6 +90,14 @@ export function createMcpServer(config: ServerConfig = resolveConfig()) {
     logger,
     sanitizeForLog,
   });
+
+  if (config.sessionsCapture) {
+    registerSessionTools({
+      server,
+      openDb: () => openSessionsDb(config.sessionsDbPath),
+      currentRepo: () => currentRepo(),
+    });
+  }
 
   server.registerTool(
     "learn_solution",
@@ -569,4 +580,6 @@ export async function startMcpServer() {
   const transport = new StdioServerTransport();
   await server.connect(transport);
   logger.info("mcp_server_started", { transport: "stdio" });
+  // Backfill in a separate process so the synchronous scan never blocks tool calls.
+  spawnCapture(config);
 }

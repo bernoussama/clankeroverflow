@@ -45,7 +45,8 @@ describe("MCP config", () => {
 
     const configPath = await writePersistedConfig(initial, env, { home });
 
-    expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual(initial);
+    const { sessions: _defaultSessions, ...onDisk } = initial;
+    expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual(onDisk);
     expect(readPersistedConfig(env, { home })).toEqual(initial);
     expect(resolveConfig(env, { home }).localDbPath).toBe(
       join(home, "private", "solutions.sqlite"),
@@ -129,5 +130,49 @@ describe("MCP config", () => {
 
     await writeFile(configPath, JSON.stringify({ version: 3, mode: "local" }), "utf8");
     expect(() => resolveConfig({ HOME: home }, { home })).toThrow("version");
+  });
+});
+
+describe("sessions config", () => {
+  test("capture is off by default and an existing v3 file is not rewritten for it", async () => {
+    const home = await mkdtemp(join(tmpdir(), "clanker-config-sessions-"));
+    try {
+      const env = { HOME: home };
+      const base = toPersistedConfig(resolveConfig(env, { home }), "local");
+      const { sessions: _omit, ...legacy } = base;
+      const configPath = getConfigPath(env, { home });
+      await mkdir(join(configPath, ".."), { recursive: true });
+      await writeFile(configPath, JSON.stringify(legacy));
+
+      const config = resolveConfig(env, { home });
+      expect(config.sessionsCapture).toBe(false);
+      expect(config.sessionsIgnoreCwds).toEqual([]);
+      expect(config.migrationWarnings).toEqual([]);
+      expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual(legacy);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test("default sessions settings are omitted from the written file", async () => {
+    const home = await mkdtemp(join(tmpdir(), "clanker-config-sessions-"));
+    try {
+      const env = { HOME: home };
+      const base = toPersistedConfig(resolveConfig(env, { home }), "local");
+      const configPath = await writePersistedConfig(base, env, { home });
+      expect(JSON.parse(await readFile(configPath, "utf8"))).not.toHaveProperty("sessions");
+
+      await writePersistedConfig(
+        { ...base, sessions: { capture: true, ignoreCwds: [] } },
+        env,
+        { home },
+      );
+      expect(JSON.parse(await readFile(configPath, "utf8")).sessions).toEqual({
+        capture: true,
+        ignoreCwds: [],
+      });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
   });
 });

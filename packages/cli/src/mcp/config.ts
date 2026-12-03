@@ -22,6 +22,15 @@ const httpUrl = z
     message: "must use http or https",
   });
 
+const sessionsSchema = z
+  .object({
+    /** Record Claude Code and Codex transcripts locally. Off until the user opts in. */
+    capture: z.boolean().default(false),
+    /** Sessions started at or under these directories are never recorded. */
+    ignoreCwds: z.array(z.string().min(1)).default([]),
+  })
+  .strict();
+
 export const persistedConfigSchema = z
   .object({
     version: z.literal(3),
@@ -41,6 +50,9 @@ export const persistedConfigSchema = z
       })
       .strict(),
     repositoryId: z.string().default(""),
+    // Added without a version bump: absent means capture off, so existing v3
+    // files parse unchanged and are never rewritten just for this field.
+    sessions: sessionsSchema.default({ capture: false, ignoreCwds: [] }),
   })
   .strict();
 
@@ -91,6 +103,9 @@ export type ServerConfig = {
   installationCredential: string;
   repositoryId: string;
   apiKey: string;
+  sessionsCapture: boolean;
+  sessionsIgnoreCwds: string[];
+  sessionsDbPath: string;
 };
 
 function defaultLocalDbPath(home: string) {
@@ -249,6 +264,7 @@ function readPersistedConfigDetailed(
         installationId: "",
       },
       repositoryId: "",
+      sessions: { capture: false, ignoreCwds: [] },
     };
     const legacyModelPath = normalizePath(legacy.local.modelPath, home);
     const managedModelPath = resolve(defaultLegacyModelPath(env, home));
@@ -315,6 +331,12 @@ export function resolveConfig(
     installationCredential: env.CLANKER_INSTALLATION_CREDENTIAL || "",
     repositoryId: env.CLANKER_REPOSITORY_ID || persisted?.repositoryId || "",
     apiKey: env.CLANKER_API_KEY || "",
+    sessionsCapture: persisted?.sessions.capture ?? false,
+    sessionsIgnoreCwds: (persisted?.sessions.ignoreCwds ?? []).map((dir) =>
+      normalizePath(dir, home),
+    ),
+    // sessions.db sits next to the solutions DB so both follow CLANKER_LOCAL_DB.
+    sessionsDbPath: join(dirname(localDbPath), "sessions.db"),
   };
 }
 
@@ -336,6 +358,7 @@ export function toPersistedConfig(
       installationId: config.installationId,
     },
     repositoryId: config.repositoryId,
+    sessions: { capture: config.sessionsCapture, ignoreCwds: config.sessionsIgnoreCwds },
   };
 }
 
@@ -356,7 +379,11 @@ export async function writePersistedConfig(
   const temporaryPath = join(directory, `.config.json.${process.pid}.${Date.now()}.tmp`);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   try {
-    await writeFile(temporaryPath, `${JSON.stringify(config, null, 2)}\n`, {
+    // Older CLIs reject the unknown `sessions` key, so omit it while it is the default.
+    const { sessions, ...withoutSessions } = config;
+    const isDefault = !sessions.capture && sessions.ignoreCwds.length === 0;
+    const serialized = isDefault ? withoutSessions : config;
+    await writeFile(temporaryPath, `${JSON.stringify(serialized, null, 2)}\n`, {
       encoding: "utf8",
       mode: 0o600,
     });

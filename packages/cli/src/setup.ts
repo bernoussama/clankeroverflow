@@ -50,6 +50,8 @@ export type SetupOptions = {
   mode?: ClankerMode;
   localDb?: string;
   packageRoot?: string;
+  /** Explicit choice from --session-capture / --no-session-capture; unset asks (interactive) or keeps the current value. */
+  sessionCapture?: boolean;
   serverUrl?: string;
   skill?: SkillSelection;
   targets?: string[];
@@ -60,7 +62,7 @@ export type SetupDependencies = {
   commandExists?: (command: string, env: Partial<NodeJS.ProcessEnv>) => Promise<boolean>;
   fetch?: typeof fetch;
   openBrowser?: (url: string) => Promise<void>;
-  promptConfirm?: (message: string) => Promise<boolean>;
+  promptConfirm?: (message: string, defaultYes?: boolean) => Promise<boolean>;
   promptSecret?: (message: string) => Promise<string>;
   runCommand?: (command: string, args: string[]) => Promise<CommandResult>;
   sleep?: (ms: number) => Promise<void>;
@@ -136,11 +138,11 @@ function defaultSleep(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
-async function promptConfirm(message: string) {
+async function promptConfirm(message: string, defaultYes = true) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const answer = await rl.question(`${message} [Y/n] `);
+  const answer = await rl.question(`${message} ${defaultYes ? "[Y/n]" : "[y/N]"} `);
   rl.close();
-  return !/^n(?:o)?$/i.test(answer.trim());
+  return defaultYes ? !/^n(?:o)?$/i.test(answer.trim()) : /^y(?:es)?$/i.test(answer.trim());
 }
 
 async function promptSecret(message: string) {
@@ -639,6 +641,20 @@ async function resolveSetupMode(options: SetupOptions, deps: SetupDependencies) 
   return useLocal ? ("local" as const) : ("remote" as const);
 }
 
+const SESSION_CAPTURE_NOTICE =
+  "Session capture records your Claude Code and Codex transcripts so agents can search what was tried before. Transcripts are stored locally, secrets are redacted before storing, and anything an agent retrieves is sent to its model provider.";
+
+async function resolveSessionCapture(
+  options: SetupOptions,
+  current: boolean,
+  deps: SetupDependencies,
+) {
+  if (options.sessionCapture !== undefined) return options.sessionCapture;
+  if (!(deps.stdinIsTTY ?? Boolean(process.stdin.isTTY))) return current;
+  console.log(SESSION_CAPTURE_NOTICE);
+  return (deps.promptConfirm ?? promptConfirm)("Enable session capture?", current);
+}
+
 export async function setupAgents(options: SetupOptions = {}, deps: SetupDependencies = {}) {
   const env = options.env ?? process.env;
   const home = options.home ?? env.HOME ?? homedir();
@@ -681,6 +697,11 @@ export async function setupAgents(options: SetupOptions = {}, deps: SetupDepende
     const persisted = toPersistedConfig(resolvedConfig, mode);
     persisted.local.databasePath = ctx.localDb ?? persisted.local.databasePath;
     persisted.remote.serverUrl = serverUrl;
+    persisted.sessions.capture = await resolveSessionCapture(
+      options,
+      resolvedConfig.sessionsCapture,
+      deps,
+    );
     const configPath = ctx.dryRun
       ? resolvedConfig.configPath
       : await writePersistedConfig(persisted, env as NodeJS.ProcessEnv, { home });

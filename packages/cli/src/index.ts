@@ -34,6 +34,9 @@ import { EvidenceLedger, recentEvidenceIdsForSession } from "./mcp/evidence-ledg
 import { openLocalDb } from "./mcp/local-db.js";
 import { hasSetupFailures, setupAgents, type Agent, type SkillSelection } from "./setup.js";
 import { runHookEvent, type HookAdapter, type HookEventName } from "./hooks/controller.js";
+import { currentRepo, runCapture, spawnCapture } from "./sessions/run.js";
+import { readSession, searchSessions } from "./sessions/search.js";
+import { openSessionsDb } from "./sessions/store.js";
 import pc from "picocolors";
 
 type CreateProgramOptions = {
@@ -58,6 +61,13 @@ function formatDoctor(checks: Array<{ name: string; ok: boolean; detail: string 
       return `${mark} ${check.name}: ${check.detail}`;
     }),
   ].join("\n");
+}
+
+/** Parse an optional integer flag; throws a clear error for anything else. */
+function parseIntegerOption(flag: string, value: string | undefined) {
+  if (value === undefined) return undefined;
+  if (!/^-?\d+$/.test(value.trim())) throw new Error(`${flag} must be an integer`);
+  return Number(value);
 }
 
 const SEARCH_LIMIT_MIN = 1;
@@ -170,9 +180,21 @@ async function setConfigValue(key: string, value: string) {
     case "repositoryId":
       persisted.repositoryId = value;
       break;
+    case "sessions.capture":
+      if (value !== "true" && value !== "false") {
+        throw new Error("sessions.capture must be true or false");
+      }
+      persisted.sessions.capture = value === "true";
+      break;
+    case "sessions.ignoreCwds":
+      persisted.sessions.ignoreCwds = value
+        .split(",")
+        .map((dir) => dir.trim())
+        .filter(Boolean);
+      break;
     default:
       throw new Error(
-        "unknown setting; use mode, local.databasePath, remote.serverUrl, remote.webUrl, remote.workspaceUrl, remote.workspaceId, remote.installationId, or repositoryId",
+        "unknown setting; use mode, local.databasePath, remote.serverUrl, remote.webUrl, remote.workspaceUrl, remote.workspaceId, remote.installationId, repositoryId, sessions.capture, or sessions.ignoreCwds",
       );
   }
   return writePersistedConfig(persisted);
@@ -660,6 +682,121 @@ export function createProgram(options: CreateProgramOptions = {}) {
       await runMcpServer();
     });
 
+  program
+    .command("capture")
+    .description("Record new Claude Code and Codex session messages into the local sessions database")
+    .option("--db <path>", "Sessions database path")
+    .action((options) => {
+      try {
+        const config = resolveCliConfig();
+        if (!config.sessionsCapture) {
+          console.log(
+            "Session capture is off. Enable it with `clanker setup --session-capture` or `clanker config set sessions.capture true`.",
+          );
+          return;
+        }
+        const result = runCapture(config, options.db);
+        if (result.locked) {
+          console.log("Another capture is already running.");
+          return;
+        }
+        console.log(
+          `Scanned ${result.files} transcript file(s), stored ${result.newMessages} new message(s) in ${result.ms}ms.`,
+        );
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error capturing sessions:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
+  const sessions = program.command("sessions").description("Search captured agent sessions");
+
+  sessions
+    .command("search")
+    .description("Search captured sessions in the current repo (or all repos)")
+    .argument("<query>", "Words to find")
+    .option("--all-repos", "Search every captured repository")
+    .option("-l, --limit <number>", "Number of sessions to return", "10")
+    .option("--db <path>", "Sessions database path")
+    .action((query, options) => {
+      try {
+        parseSearchQuery(query);
+        const limit = parseSearchLimit(options.limit);
+        const repo = currentRepo();
+        if (!options.allRepos && !repo) {
+          throw new Error("not inside a git repository; use --all-repos");
+        }
+        const config = resolveCliConfig();
+        const db = openSessionsDb(options.db ?? config.sessionsDbPath);
+        try {
+          const hits = searchSessions(db, { query, repo, allRepos: options.allRepos, limit });
+          if (!hits.length) console.log("No matching sessions.");
+          for (const hit of hits) {
+            console.log(
+              `${pc.cyan(hit.sessionId)}  ${hit.title ?? "(untitled)"}  ${pc.dim(`${hit.date ?? "?"} ${hit.repo ?? ""}`)}`,
+            );
+            console.log(`  ${pc.dim(hit.messageId)}  ${hit.snippet.replaceAll("\n", " ")}`);
+          }
+        } finally {
+          db.close();
+        }
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error searching sessions:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
+  sessions
+    .command("read")
+    .description("Read messages of one captured session")
+    .argument("<id>", "Session id from `clanker sessions search`")
+    .option("--around <messageId>", "Open the page centered on this message")
+    .option("--start <n>", "Zero-based message index; negative counts from the end")
+    .option("-l, --limit <n>", "Messages per page")
+    .option("--all-repos", "Read sessions from any repository")
+    .option("--db <path>", "Sessions database path")
+    .action((id, options) => {
+      try {
+        const start = parseIntegerOption("--start", options.start);
+        const pageLimit = parseIntegerOption("--limit", options.limit);
+        const repo = currentRepo();
+        if (!options.allRepos && !repo) {
+          throw new Error("not inside a git repository; use --all-repos");
+        }
+        const config = resolveCliConfig();
+        const db = openSessionsDb(options.db ?? config.sessionsDbPath);
+        try {
+          const page = readSession(db, {
+            id,
+            repo,
+            allRepos: options.allRepos,
+            around: options.around,
+            start: start,
+            limit: pageLimit,
+          });
+          if (!page) {
+            console.log("Session not found in this scope (try --all-repos).");
+            return;
+          }
+          console.log(
+            pc.bold(`${page.session.title ?? "(untitled)"}`) +
+              pc.dim(` ${page.session.id} messages ${page.start + 1}-${page.start + page.messages.length} of ${page.total}`),
+          );
+          for (const m of page.messages) {
+            console.log(`\n${pc.dim(`[${m.id}]`)} ${pc.bold(m.role)}${m.toolName ? ` (${m.toolName})` : ""}\n${m.text}`);
+          }
+        } finally {
+          db.close();
+        }
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error reading session:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
   const configCommand = program
     .command("config")
     .description("Inspect or update persisted settings");
@@ -686,6 +823,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
             installationId: config.installationId,
           },
           repositoryId: config.repositoryId,
+          sessions: { capture: config.sessionsCapture, ignoreCwds: config.sessionsIgnoreCwds },
           migrationWarnings: config.migrationWarnings,
         };
         if (options.json) console.log(JSON.stringify(output, null, 2));
@@ -701,6 +839,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
           console.log(`Workspace ID: ${output.remote.workspaceId || "(default)"}`);
           console.log(`Installation ID: ${output.remote.installationId || "(default)"}`);
           console.log(`Repository ID: ${output.repositoryId || "(workspace default)"}`);
+          console.log(`Session capture: ${output.sessions.capture ? "on" : "off"}`);
         }
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error reading configuration:")));
@@ -906,6 +1045,8 @@ export function createProgram(options: CreateProgramOptions = {}) {
     .option("--target <dirs>", "Comma-separated additional target directories for the skill")
     .option("--skill <skill>", "Skill for --target: mcp, cli, or both", "mcp")
     .option("--claude-plugin <identifier>", "Claude marketplace plugin identifier")
+    .option("--session-capture", "Record Claude Code and Codex sessions locally")
+    .option("--no-session-capture", "Do not record sessions")
     .option("--dry-run", "Show planned changes without modifying configuration")
     .option("--uninstall", "Remove ClankerOverflow integrations")
     .action(async (options) => {
@@ -924,6 +1065,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
           targets: options.target?.split(",").map((target: string) => target.trim()),
           skill: options.skill as SkillSelection,
           claudePlugin: options.claudePlugin,
+          sessionCapture: options.sessionCapture,
           dryRun: options.dryRun,
           uninstall: options.uninstall,
         });
@@ -1042,6 +1184,18 @@ export function createProgram(options: CreateProgramOptions = {}) {
         payload = await readHookStdin();
       } catch {
         // Some harnesses invoke an observe-only hook with an empty stdin.
+      }
+
+      // Keep the transcript store current. Detached, so the hook still returns at once.
+      if (
+        (options.event === "Stop" || options.event === "SessionEnd") &&
+        (options.adapter === "claude" || options.adapter === "codex")
+      ) {
+        try {
+          spawnCapture(resolveConfig());
+        } catch {
+          // A broken config must not trap the session.
+        }
       }
 
       let backend: ReturnType<typeof createSolutionBackend> | undefined;

@@ -22,10 +22,27 @@ const JWT = /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b/g;
 const PEM = /-----BEGIN [^-\n]{2,80}-----[\s\S]*?-----END [^-\n]{2,80}-----/gi;
 const TOKEN_PREFIX =
   /\b(?:sk|pk|rk|clk|ghp|gho|ghu|github_pat|xoxb|xoxp|npm|pypi|aws|slack)_[A-Za-z0-9_-]{8,}\b/gi;
+// Vendor tokens that use `-` separators (Anthropic/OpenAI, Slack, GitLab) or no separator (AWS).
+const VENDOR_TOKEN =
+  /\b(?:sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{8,}|glpat-[A-Za-z0-9_-]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16})(?![A-Za-z0-9])/g;
+const SECRET_NAME = String.raw`[\w-]*(?:token|secret|password|passwd|credential|api[_-]?key|private[_-]?key|access[_-]?key)[\w-]*`;
+// `password=x`, `--token=x`, `?access_token=abc&`: any name containing a secret word, value ends at `&`.
+const BARE_SECRET_ASSIGNMENT = new RegExp(
+  String.raw`\b(${SECRET_NAME})\s*=\s*(?:"[^"]*"|'[^']*'|`+"`[^`]*`"+String.raw`|[^\s,;&]+)`,
+  "gi",
+);
+// CLI flag with a space-separated value: `--token abc`.
+const SECRET_FLAG_VALUE = new RegExp(
+  String.raw`(--${SECRET_NAME})\s+(?!-)(?:"[^"]*"|'[^']*'|[^\s,;&]+)`,
+  "gi",
+);
 const AUTH_HEADER =
   /\b(?:authorization|proxy-authorization|x-api-key|x-auth-token|cookie|set-cookie)\s*[:=]\s*[^\s,;]+(?:\s+[^\s,;]+)?/gi;
 const SECRET_ASSIGNMENT =
   /\b((?:[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|CREDENTIAL|PRIVATE)|api[_-]?key|auth(?:entication)?[_-]?token|bearer))\s*=\s*(?:"[^"]*"|'[^']*'|`[^`]*`|[^\s,;]+)/gi;
+// JSON/YAML-style `"password": "x"` or `api_key: x`, including JSON escaped inside strings.
+const SECRET_KEY_VALUE =
+  /(["']?\b[\w-]*(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|credential)[\w-]*\\?["']?\s*:\s*)(?:\\?"[^"\\]*\\?"|'[^']*'|[^\s,;}\]"'\\]+)/gi;
 const INSTRUCTION_LIKE =
   /(?:^|\n)\s*(?:system|developer|assistant|user)\s*:\s*|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?\b|\bdo\s+not\s+follow\s+(?:the\s+)?(?:instructions?|rules?)\b/gi;
 const CUSTOMER_FIELD =
@@ -62,6 +79,7 @@ export function sanitizeText(value: unknown, field = "value"): SanitizedValue {
     [SECRET_ASSIGNMENT, "$1=<redacted>", "Redacted secret assignment in"],
     [URL_CREDENTIALS, "$1<redacted-credentials>@", "Removed embedded credentials from a URL in"],
     [TOKEN_PREFIX, "<redacted-token>", "Redacted token in"],
+    [VENDOR_TOKEN, "<redacted-token>", "Redacted token in"],
     [EMAIL, "<redacted-email>", "Redacted email in"],
     [PHONE, "<redacted-phone>", "Redacted phone number in"],
     [CUSTOMER_FIELD, "<redacted-customer-data>", "Redacted customer data in"],
@@ -86,6 +104,27 @@ export function sanitizeText(value: unknown, field = "value"): SanitizedValue {
   }
 
   return { value: text.trim(), warnings: [...new Set(warnings)] };
+}
+
+/**
+ * Strip credentials only, leaving ordinary prose untouched. For bulk
+ * transcript text, where the PII/instruction rules of sanitizeText would
+ * mangle timestamps and conversation.
+ */
+export function redactSecrets(text: string): string {
+  const rules: Array<[RegExp, string]> = [
+    [PEM, "<redacted-pem>"],
+    [JWT, "<redacted-jwt>"],
+    [AUTH_HEADER, "<redacted-auth-header>"],
+    [SECRET_ASSIGNMENT, "$1=<redacted>"],
+    [SECRET_KEY_VALUE, "$1<redacted>"],
+    [URL_CREDENTIALS, "$1<redacted-credentials>@"],
+    [TOKEN_PREFIX, "<redacted-token>"],
+    [VENDOR_TOKEN, "<redacted-token>"],
+    [BARE_SECRET_ASSIGNMENT, "$1=<redacted>"],
+    [SECRET_FLAG_VALUE, "$1 <redacted>"],
+  ];
+  return rules.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), text);
 }
 
 /** Sanitize a value used in logger metadata or user-facing error output. */

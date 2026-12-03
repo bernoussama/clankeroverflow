@@ -1,0 +1,12 @@
+{"type":"queue-operation","operation":"enqueue","timestamp":"2026-01-02T09:59:00.000Z","sessionId":"sess-1"}
+{"type":"user","uuid":"u1","timestamp":"2026-01-02T10:00:00.000Z","sessionId":"sess-1","cwd":"/work/demo","gitBranch":"main","isSidechain":false,"message":{"role":"user","content":"why does the build fail?"}}
+{"type":"assistant","uuid":"a1","timestamp":"2026-01-02T10:00:02.000Z","sessionId":"sess-1","cwd":"/work/demo","gitBranch":"main","isSidechain":false,"message":{"role":"assistant","content":[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"Let me look."},{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"pnpm build","description":"build"}},{"type":"text","text":"   "}]}}
+{"type":"user","uuid":"u2","timestamp":"2026-01-02T10:00:05.000Z","sessionId":"sess-1","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"TOOL OUTPUT MUST DROP"}]}}
+{"type":"user","uuid":"u3","timestamp":"2026-01-02T10:00:06.000Z","sessionId":"sess-1","isSidechain":false,"isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: /x"}]}}
+{"type":"assistant","uuid":"s1","timestamp":"2026-01-02T10:00:07.000Z","sessionId":"sess-1","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"SIDECHAIN MUST DROP"}]}}
+{"type":"assistant","uuid":"a2","timestamp":"2026-01-02T10:00:09.000Z","sessionId":"sess-1","isSidechain":false,"message":{"role":"assistant","content":[{"type":"text","text":"Set \"password\": \"hunter2hunter2\" and API_TOKEN=abc123secret, then ran with sk_live_abcdefgh12345."},{"type":"tool_use","id":"t2","name":"Write","input":{"content":"{\"client_secret\":\"zzz999zzz\"}"}}]}}
+{"type":"custom-title","customTitle":"First title","sessionId":"sess-1"}
+this line is not json {
+{"type":"user","uuid":"u4","timestamp":"2026-01-02T10:05:00.000Z","sessionId":"sess-1","isSidechain":false,"isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a previous conversation... COMPACT SUMMARY"}}
+{"type":"custom-title","customTitle":"Final title","sessionId":"sess-1"}
+{"type":"user","uuid":"u5","timestamp":"2026-01-02T11:00:00.000Z","sessionId":"sess-1","cwd":"/work/demo","gitBranch":"fix/build","isSidechain":false,"message":{"role":"user","content":"resumed: try again"}}

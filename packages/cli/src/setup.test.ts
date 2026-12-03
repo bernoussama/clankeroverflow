@@ -296,10 +296,43 @@ describe("smart setup", () => {
       warn.mockRestore();
     }
 
-    expect(output).toEqual([
+    expect(output).toContain(
       pc.yellow(pc.bold("⚠️  Warning: ")) +
         "the API key will be stored as plaintext in configured agent MCP files.",
-    ]);
+    );
+  });
+
+  test("session capture defaults to no when prompted and honors explicit flags", async () => {
+    const readCapture = () =>
+      readPersistedConfig({}, { home: tempDir })?.sessions.capture;
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const prompts: Array<[string, boolean | undefined]> = [];
+      const deps = {
+        commandExists: noCommands,
+        stdinIsTTY: true,
+        promptConfirm: async (message: string, defaultYes?: boolean) => {
+          prompts.push([message, defaultYes]);
+          return false;
+        },
+      };
+      const base = { agents: ["cursor" as const], mode: "local" as const, env: {}, home: tempDir, packageRoot, noApiKey: true };
+
+      await setupAgents(base, deps);
+      expect(prompts).toEqual([["Enable session capture?", false]]);
+      expect(readCapture()).toBe(false);
+
+      prompts.length = 0;
+      await setupAgents({ ...base, sessionCapture: true }, deps);
+      expect(prompts).toEqual([]);
+      expect(readCapture()).toBe(true);
+
+      // Non-interactive without a flag keeps the stored choice.
+      await setupAgents(base, { ...deps, stdinIsTTY: false });
+      expect(readCapture()).toBe(true);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   test("can create an API key through browser device authorization", async () => {
