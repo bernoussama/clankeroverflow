@@ -363,7 +363,7 @@ function initializeKnowledgeSchema(db: LocalDb) {
   if (!hasColumn(db, "knowledge", "author_installation_id")) {
     db.exec("ALTER TABLE knowledge ADD COLUMN author_installation_id TEXT");
     db.exec(
-      "UPDATE knowledge SET author_installation_id = substr(source_ref, 7) WHERE source_ref LIKE 'agent:%'",
+      "UPDATE knowledge SET author_installation_id = NULLIF(substr(source_ref, 7), '') WHERE source_ref GLOB 'agent:*'",
     );
   }
   addColumn(db, "knowledge_use", "revision_id", "TEXT");
