@@ -258,7 +258,24 @@ describe("search and read", () => {
     expect(hits).toHaveLength(1);
     expect(hits[0]).toMatchObject({ sessionId: "claude:a", title: "Session A", repo: repoA });
     expect(hits[0]?.snippet).toContain("[websocket]");
-    expect(searchSessions(db, { query: "websocket nonexistentterm", repo: repoA })).toEqual([]);
+  });
+
+  it("falls back to partial matches, and picks the message with the most terms", () => {
+    // A stray unmatched word still finds the session, at the all-terms message.
+    const hits = searchSessions(db, { query: "websocket bug nonexistentterm", repo: repoA });
+    expect(hits).toHaveLength(1);
+    const page = readSession(db, { id: "claude:a", repo: repoA, around: hits[0]?.messageId, limit: 1 });
+    expect(page?.messages[0]?.text).toBe("we fixed the websocket reconnect bug");
+    expect(searchSessions(db, { query: "nonexistentterm", repo: repoA })).toEqual([]);
+  });
+
+  it("reads the best-matching messages of a session by query", () => {
+    const page = readSession(db, { id: "claude:a", repo: repoA, query: "websocket bug" });
+    expect(page?.messages[0]?.text).toBe("we fixed the websocket reconnect bug");
+    expect(page?.messages[0]?.index).toBe(0);
+    expect(page?.messages.map((m) => m.index)).toEqual([0, 1, 2, 3]);
+    expect(readSession(db, { id: "claude:a", repo: repoA, query: "nonexistentterm" })?.messages).toEqual([]);
+    expect(readSession(db, { id: "claude:b", repo: repoA, query: "websocket" })).toBeNull();
   });
 
   it("scopes search to the repo unless allRepos", () => {

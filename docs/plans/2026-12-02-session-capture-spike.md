@@ -129,8 +129,19 @@ Capture is off by default. `clanker setup` asks.
 Retrieved text enters the agent's context, and from there goes to whichever
 model provider the agent uses. The setup prompt says so.
 
-No ranking tuning (recency decay, title weighting, any-term fallback) until
-the benchmark shows it helps.
+Ranking: terms are ORed, and messages containing more of the query terms
+rank first, then bm25. `read_session(query)` returns the best-matching
+messages of one session with one neighbour each.
+
+Benchmark (20 questions, dev set; strict / any-query / MRR). Baseline
+(AND, bm25, 40-message window): 10 / 13 / 0.813. Single changes: porter
+stemming 9 / 14 / 0.829; OR fallback only on zero results 12 / 16 / 0.975;
+exclude tool_call 9 / 10 / 0.750; tool_call weight 0.3 or 0.1 10 / 12 /
+0.813; recency decay 10 / 13 / 0.813 (no effect). Kept, term-coverage then
+bm25: 14 / 18 / 0.967; with query-read 15 / 18. Porter and tool_call
+down-weighting added nothing on top. Twenty questions, so treat the margins
+as noisy; q12 passes only with the positional window, q13 with neither
+first-query read.
 
 ## How we know it works
 
