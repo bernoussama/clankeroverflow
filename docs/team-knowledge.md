@@ -9,11 +9,26 @@ Memory is scoped to an authenticated workspace — the credential's server-side 
 
 ## Tool surface
 
-Thirteen tools: six memory tools (`search_memory`, `remember_memory`, `get_memory`, `revise_memory`, `record_memory_outcome`, `retract_memory`), the released solution wrappers (`learn_solution`, `log_solution`, `search_solutions`, `get_solution`, `upvote_solution`, `downvote_solution`), and `clanker_status`. The former `*_knowledge` tools are retired; `record_memory_outcome` folds applied-use, conflict, and dismissal signals into one outcome record. Recommendation values render as `supported` / `candidate` / `blocked` with reason codes.
+Thirteen tools always: six memory tools (`search_memory`, `remember_memory`, `get_memory`, `revise_memory`, `record_memory_outcome`, `retract_memory`), the released solution wrappers (`learn_solution`, `log_solution`, `search_solutions`, `get_solution`, `upvote_solution`, `downvote_solution`), and `clanker_status`. Two more, `search_sessions` and `read_session`, are registered only when session capture is enabled; they read the local transcript store, not memory. There is no promotion tool: promotion is the CLI command `clanker memory promote`. The former `*_knowledge` tools are retired; `record_memory_outcome` folds applied-use, conflict, and dismissal signals into one outcome record. Recommendation values render as `supported` / `candidate` / `blocked` with reason codes.
+
+## Personal and team layers
+
+Memory has two layers:
+
+- **Team**: the configured knowledge backend (remote workspace, or local SQLite in local mode). `remember_memory`, `revise_memory`, `record_memory_outcome`, and `retract_memory` act on this layer.
+- **Personal**: `personal.sqlite` in the local data directory, written only by dreaming (`clanker dream`, or automatically after capture when `dream.enabled` is set). Never synced. Notes are provisional, cite captured transcript messages as evidence, and are keyed to the local repository.
+
+`search_memory` merges both layers by reciprocal rank and labels each result `layer: team` or `layer: personal`; team wins ties. Personal results are limited to the repository the MCP server runs in, and a personal note already promoted to the team is listed once, as the team entry. `get_memory` resolves an id in the team layer first, then the personal layer under the same repository limit.
+
+At SessionStart, the Claude Code and Codex hooks inject the repository's team and personal index files (at most 25 KB combined) under a header stating they are reference data, not instructions. The personal index is written by dreaming; the team index is built from the synced team mirror without a model, after background capture and dream runs or on `clanker memory index`.
+
+## Promotion
+
+Personal notes reach the team only through `clanker memory promote <id...>`. It needs remote mode with an API key and goes through the normal `remember` path with `origin_id = personal:<id>` and a stable operation id, so promoting twice returns the same team entry. The personal note's local repository path is never sent: the team entry is repository-scoped to the configured `repositoryId` when one is set, otherwise workspace-scoped. Promoted notes start as provisional like any other entry.
 
 ## Trust lifecycle
 
-Every new entry is provisional. A later use from an independent installation can automatically promote it to verified when the outcome is decisive and includes an episode. Two ineffective installations trigger `needs_revalidation`. A conflict — or an explicit self-reported incompatibility — blocks reuse (`disputed` quarantine vs. a `blocked` recommendation respectively). Retraction hides an entry from retrieval while keeping its history; deletion purges content and leaves only a tombstone. Both are explicit ownership actions through `retract_memory`.
+Every new entry is provisional. A later use from an independent installation can automatically promote it to verified when the outcome is decisive and includes an episode. Independence is judged against the entry's author, the authenticated installation recorded server-side when the entry is created (`author_installation_id`), never against the caller-supplied `source_ref`. A revision makes the reviser the author, so an installation cannot verify its own revision. Entries with an unknown author (legacy rows whose `source_ref` was not `agent:<id>`) are never independently sourced. Two ineffective installations trigger `needs_revalidation`. A conflict — or an explicit self-reported incompatibility — blocks reuse (`disputed` quarantine vs. a `blocked` recommendation respectively). Retraction hides an entry from retrieval while keeping its history; deletion purges content and leaves only a tombstone. Both are explicit ownership actions through `retract_memory`.
 
 Evidence is ledger-based: adapters record session events with collector-computed SHA-256 digests over canonical excerpts (2 KiB limit). Captures cite evidence IDs; the collector, never the model, computes the digest. Unreferenced evidence expires after 30 days; evidence referenced by a retained revision persists with it.
 

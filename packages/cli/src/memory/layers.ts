@@ -51,7 +51,10 @@ export function mergeLayers(
       })),
   ];
   // Array.prototype.sort is stable, so team (listed first) wins ties.
-  return scored.sort((a, b) => b.score - a.score).slice(0, limit).map((entry) => entry.item);
+  return scored
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((entry) => entry.item);
 }
 
 /**

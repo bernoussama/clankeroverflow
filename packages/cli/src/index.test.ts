@@ -888,7 +888,15 @@ describe("CLI", () => {
       process.env.CLANKER_HOOKS_DISABLED = "1";
       const write = vi.spyOn(process.stdout, "write");
       try {
-        await createProgram().parseAsync(["node", "test", "hook-event", "--adapter", "claude", "--event", "SessionStart"]);
+        await createProgram().parseAsync([
+          "node",
+          "test",
+          "hook-event",
+          "--adapter",
+          "claude",
+          "--event",
+          "SessionStart",
+        ]);
         expect(write).not.toHaveBeenCalled();
         expect(processExitMock).not.toHaveBeenCalled();
       } finally {

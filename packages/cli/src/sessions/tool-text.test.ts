@@ -37,7 +37,11 @@ describe("tool call text", () => {
       arguments: JSON.stringify({ cmd: 'API_KEY="abc def" run' }),
     });
     expect(parsed).not.toMatch(/abc|def/);
-    const raw = codexCall({ type: "function_call", name: "shell", arguments: "TOKEN=zzz999 {oops" });
+    const raw = codexCall({
+      type: "function_call",
+      name: "shell",
+      arguments: "TOKEN=zzz999 {oops",
+    });
     expect(raw).not.toContain("zzz999");
   });
 
@@ -61,7 +65,11 @@ describe("tool call text", () => {
   });
 
   test("codex non-patch custom tools keep redacted, capped input", () => {
-    const text = codexCall({ type: "custom_tool_call", name: "exec", input: "run TOKEN=abc12345 " + "x".repeat(5000) });
+    const text = codexCall({
+      type: "custom_tool_call",
+      name: "exec",
+      input: "run TOKEN=abc12345 " + "x".repeat(5000),
+    });
     expect(text).not.toContain("abc12345");
     expect(text.startsWith("run TOKEN=<redacted>")).toBe(true);
     expect(text.length).toBe(2049);

@@ -98,7 +98,8 @@ function validateOp(wire: z.infer<typeof wireOp>, idx: number, known: KnownIds):
   const content = text(wire.content);
   if (wire.op === "remember") {
     const title = text(wire.title);
-    if (!wire.kind || !title || !content) return `op ${idx} (remember): missing kind, title or content`;
+    if (!wire.kind || !title || !content)
+      return `op ${idx} (remember): missing kind, title or content`;
     return { op: "remember", idx, kind: wire.kind, title, content, evidence };
   }
   const id = text(wire.id);
@@ -119,7 +120,8 @@ function validateOp(wire: z.infer<typeof wireOp>, idx: number, known: KnownIds):
 export function parseDreamOutput(raw: string, known: KnownIds): DreamOutput {
   const wire = dreamWireSchema.parse(extractJson(raw));
   const rejected: string[] = [];
-  if (wire.ops.length > MAX_OPS) rejected.push(`dropped ${wire.ops.length - MAX_OPS} ops over the limit of ${MAX_OPS}`);
+  if (wire.ops.length > MAX_OPS)
+    rejected.push(`dropped ${wire.ops.length - MAX_OPS} ops over the limit of ${MAX_OPS}`);
   const ops: DreamOp[] = [];
   wire.ops.slice(0, MAX_OPS).forEach((op, idx) => {
     const result = validateOp(op, idx, known);

@@ -92,7 +92,11 @@ function jsonlIn(dir: string) {
 
 function walkJsonl(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? walkJsonl(join(dir, e.name)) : e.name.endsWith(".jsonl") ? [join(dir, e.name)] : [],
+    e.isDirectory()
+      ? walkJsonl(join(dir, e.name))
+      : e.name.endsWith(".jsonl")
+        ? [join(dir, e.name)]
+        : [],
   );
 }
 

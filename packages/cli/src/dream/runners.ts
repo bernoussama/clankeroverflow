@@ -1,5 +1,13 @@
 import { spawn } from "node:child_process";
-import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -62,7 +70,8 @@ export function dreamEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(source)) {
     if (value === undefined || key.startsWith("CLANKER_")) continue;
-    if (ENV_EXACT.has(key) || ENV_PREFIXES.some((prefix) => key.startsWith(prefix))) env[key] = value;
+    if (ENV_EXACT.has(key) || ENV_PREFIXES.some((prefix) => key.startsWith(prefix)))
+      env[key] = value;
   }
   env[HOOKS_DISABLED_ENV] = "1";
   return env;
@@ -72,12 +81,7 @@ export function dreamEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * Spawn `bin args` with the prompt on stdin (then closed), cwd and the scrubbed
  * dream env applied, killing it after the timeout. Resolves with stdout.
  */
-function run(
-  bin: string,
-  args: string[],
-  stdin: string,
-  options: RunnerOptions,
-): Promise<string> {
+function run(bin: string, args: string[], stdin: string, options: RunnerOptions): Promise<string> {
   mkdirSync(options.cwd, { recursive: true });
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
@@ -138,7 +142,8 @@ export function claudeRunner(options: RunnerOptions): DreamRunner {
       result?: string;
       structured_output?: unknown;
     };
-    if (envelope.is_error) throw new Error(`claude reported an error: ${String(envelope.result).slice(0, 300)}`);
+    if (envelope.is_error)
+      throw new Error(`claude reported an error: ${String(envelope.result).slice(0, 300)}`);
     if (envelope.structured_output !== undefined) return JSON.stringify(envelope.structured_output);
     return envelope.result ?? "";
   };
@@ -179,7 +184,12 @@ export function codexRunner(options: RunnerOptions): DreamRunner {
       const schemaPath = join(dir, "schema.json");
       const outPath = join(dir, "out.txt");
       writeFileSync(schemaPath, JSON.stringify(schema));
-      await run("codex", codexArgs(options.model, options.cwd, schemaPath, outPath), prompt, options);
+      await run(
+        "codex",
+        codexArgs(options.model, options.cwd, schemaPath, outPath),
+        prompt,
+        options,
+      );
       return readFileSync(outPath, "utf8");
     } finally {
       rmSync(dir, { recursive: true, force: true });

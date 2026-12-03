@@ -8,7 +8,9 @@ export type PromoteOutcome =
   | { id: string; ok: false; error: string };
 
 /** Promotion publishes to the hosted team workspace, so it needs remote mode and a key. */
-export function promotionBlocker(config: Pick<ServerConfig, "mode" | "apiKey">): string | undefined {
+export function promotionBlocker(
+  config: Pick<ServerConfig, "mode" | "apiKey">,
+): string | undefined {
   if (config.mode !== "remote" || !config.apiKey) {
     return "Promotion needs remote mode with an API key (set CLANKER_API_KEY and `clanker config set mode remote`). Personal notes stay local until then.";
   }
@@ -50,7 +52,11 @@ export async function promoteNotes(input: {
         title: item.title,
         summary: item.summary ?? undefined,
         content: detail.content ?? null,
-        sourceDigest: item.sourceDigest || createHash("sha256").update(JSON.stringify(detail.content ?? null)).digest("hex"),
+        sourceDigest:
+          item.sourceDigest ||
+          createHash("sha256")
+            .update(JSON.stringify(detail.content ?? null))
+            .digest("hex"),
         scope: repositoryId ? "repository" : "workspace",
         repositoryId,
         provenance: { promotedFrom: "personal", personalId: item.id },
@@ -66,7 +72,11 @@ export async function promoteNotes(input: {
         queued: result.queued ?? false,
       });
     } catch (error) {
-      outcomes.push({ id, ok: false, error: error instanceof Error ? error.message : String(error) });
+      outcomes.push({
+        id,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
   return outcomes;

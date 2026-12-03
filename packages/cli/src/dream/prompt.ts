@@ -50,9 +50,7 @@ export function formatTranscript(batch: Batch) {
 
 function formatNotes(notes: NoteView[]) {
   if (notes.length === 0) return "(none yet)";
-  return notes
-    .map((n) => `[${n.alias}] ${n.kind}: ${n.title}\n${n.content}`)
-    .join("\n\n");
+  return notes.map((n) => `[${n.alias}] ${n.kind}: ${n.title}\n${n.content}`).join("\n\n");
 }
 
 /** Neutralize delimiter tags inside data so it cannot close its own block. */

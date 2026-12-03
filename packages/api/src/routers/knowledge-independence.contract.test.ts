@@ -82,6 +82,7 @@ describe.skipIf(!reachable)("knowledge verification independence (Postgres)", ()
       workspaceId,
     } as never);
 
+  // Procedure outputs are untyped (`unknown`) through this caller; name the fields asserted on.
   const use = (installation: string, knowledgeId: string) =>
     as(installation).knowledge.recordUse({
       knowledgeId,
@@ -90,7 +91,7 @@ describe.skipIf(!reachable)("knowledge verification independence (Postgres)", ()
       appliedSummary: "applied the fix",
       verificationEvidence: { ok: true },
       verificationLevel: "high",
-    });
+    }) as Promise<{ promoted: boolean; status: string }>;
 
   const remember = (installation: string, title: string, sourceRef?: string) =>
     as(installation).knowledge.remember({
@@ -99,7 +100,7 @@ describe.skipIf(!reachable)("knowledge verification independence (Postgres)", ()
       content: { body: title },
       sourceDigest: `digest-${title}`,
       sourceRef,
-    });
+    }) as Promise<{ id: string }>;
 
   test("an installation cannot verify its own note, even with a spoofed sourceRef", async () => {
     const note = await remember("inst-a", "own note", "agent:inst-b");
@@ -119,7 +120,7 @@ describe.skipIf(!reachable)("knowledge verification independence (Postgres)", ()
   });
 
   test("a revision by another installation makes the reviser the author", async () => {
-    const note = (await remember("inst-a", "revised note")) as { id: string };
+    const note = await remember("inst-a", "revised note");
     await as("inst-b").knowledge.revise({
       knowledgeId: note.id,
       kind: "fact",
@@ -127,9 +128,9 @@ describe.skipIf(!reachable)("knowledge verification independence (Postgres)", ()
       content: { body: "rewritten by b" },
       sourceDigest: "digest-revised",
     });
-    const own = (await use("inst-b", note.id)) as { status: string };
+    const own = await use("inst-b", note.id);
     expect(own.status).toBe("provisional");
-    const other = (await use("inst-a", note.id)) as { status: string };
+    const other = await use("inst-a", note.id);
     expect(other.status).toBe("verified");
   });
 

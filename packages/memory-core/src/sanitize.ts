@@ -28,7 +28,7 @@ const VENDOR_TOKEN =
 const SECRET_NAME = String.raw`[\w-]*(?:token|secret|password|passwd|credential|api[_-]?key|private[_-]?key|access[_-]?key)[\w-]*`;
 // `password=x`, `--token=x`, `?access_token=abc&`: any name containing a secret word, value ends at `&`.
 const BARE_SECRET_ASSIGNMENT = new RegExp(
-  String.raw`\b(${SECRET_NAME})\s*=\s*(?:"[^"]*"|'[^']*'|`+"`[^`]*`"+String.raw`|[^\s,;&]+)`,
+  String.raw`\b(${SECRET_NAME})\s*=\s*(?:"[^"]*"|'[^']*'|` + "`[^`]*`" + String.raw`|[^\s,;&]+)`,
   "gi",
 );
 // CLI flag with a space-separated value: `--token abc`.

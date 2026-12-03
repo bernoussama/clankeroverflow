@@ -75,7 +75,8 @@ export async function runDreamCommand(
   let model = "fake";
   if (!runner) {
     const resolved = resolveAgent(settings.agent);
-    if (!resolved) throw new Error("No agent CLI found: install claude or codex, or set dream.agent.");
+    if (!resolved)
+      throw new Error("No agent CLI found: install claude or codex, or set dream.agent.");
     agent = resolved;
     model = settings.model || defaultModel(resolved);
     runner = createRunner(resolved, { cwd: dreamWorkDir(home), model });
@@ -90,7 +91,8 @@ export async function runDreamCommand(
   try {
     ensureDreamState(db);
     const explicit = options.repo ? repoKey(options.repo) : repoKey(process.cwd());
-    if (options.repo && !explicit) throw new Error(`${options.repo} is not inside a git repository.`);
+    if (options.repo && !explicit)
+      throw new Error(`${options.repo} is not inside a git repository.`);
     const onBattery = ifDue ? (deps.onBattery ?? detectOnBattery)() : false;
     const repos = pendingRepos(db, dreamWorkDir(home))
       .filter((r) => ifDue || !explicit || r.repo === explicit)

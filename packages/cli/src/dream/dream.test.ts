@@ -8,7 +8,13 @@ import { LocalKnowledgeBackend } from "../mcp/knowledge";
 import { ingestParsed, openSessionsDb, type SessionsDb } from "../sessions/store";
 import { renderIndex } from "./index-file";
 import { listPersonalNotes } from "./notes";
-import { dreamWorkDir, INDEX_MAX_BYTES, INDEX_MAX_LINES, memoryIndexPath, personalKnowledgeDbPath } from "./paths";
+import {
+  dreamWorkDir,
+  INDEX_MAX_BYTES,
+  INDEX_MAX_LINES,
+  memoryIndexPath,
+  personalKnowledgeDbPath,
+} from "./paths";
 import { runDream } from "./run";
 import type { DreamRunner } from "./runners";
 import { buildPrompt } from "./prompt";
@@ -71,7 +77,10 @@ const remember = (title: string, content: string, evidence = ["m1"]) => ({
   reason: null,
   evidence,
 });
-const respond = (value: unknown): DreamRunner => async () => JSON.stringify(value);
+const respond =
+  (value: unknown): DreamRunner =>
+  async () =>
+    JSON.stringify(value);
 
 describe("batch selection", () => {
   it("takes an oldest-first prefix within the budget and groups by session", () => {
@@ -96,7 +105,9 @@ describe("batch selection", () => {
     addSession("a", null, ["no repo"]);
     addSession("b", REPO, ["from dream"], join(dreamWorkDir(home), "sub"));
     addSession("c", REPO, ["real"]);
-    expect(pendingRepos(db, dreamWorkDir(home))).toEqual([{ repo: REPO, newMessages: 1, lastRunAt: null }]);
+    expect(pendingRepos(db, dreamWorkDir(home))).toEqual([
+      { repo: REPO, newMessages: 1, lastRunAt: null },
+    ]);
     expect(nextBatch(db, REPO, 0, dreamWorkDir(home))!.messages.map((m) => m.id)).toEqual(["c-0"]);
   });
 });
@@ -119,7 +130,14 @@ describe("parseDreamOutput", () => {
           remember("ok", "body"),
           remember("bad", "body", ["m9"]),
           { ...remember("", ""), op: "retract", id: "n7", reason: "x" },
-          { ...remember("", ""), op: "revise", id: "n1", content: "new", reason: "r", evidence: ["m2"] },
+          {
+            ...remember("", ""),
+            op: "revise",
+            id: "n1",
+            content: "new",
+            reason: "r",
+            evidence: ["m2"],
+          },
         ],
         ["op0", "op1", "n1", "n5"],
       ),
@@ -140,7 +158,9 @@ describe("parseDreamOutput", () => {
       known,
     );
     expect(out.ops.map((o) => o.idx)).toEqual([1, 2]);
-    expect(out.rejected).toEqual(["op 0 (remember): evidence cites no user or assistant text message"]);
+    expect(out.rejected).toEqual([
+      "op 0 (remember): evidence cites no user or assistant text message",
+    ]);
   });
 
   it("accepts fenced JSON and throws on garbage", () => {
@@ -156,7 +176,9 @@ describe("runDream", () => {
     const report = await runDream(
       options(
         respond({
-          ops: [remember("Use frozen lockfile", "CI installs must use pnpm install --frozen-lockfile.")],
+          ops: [
+            remember("Use frozen lockfile", "CI installs must use pnpm install --frozen-lockfile."),
+          ],
           index: ["op0"],
         }),
       ),
@@ -183,7 +205,14 @@ describe("runDream", () => {
 
   it("revises and retracts existing notes", async () => {
     addSession("a", REPO, ["one", "two"]);
-    await runDream(options(respond({ ops: [remember("Note A", "first"), remember("Note B", "second", ["m2"])], index: [] })));
+    await runDream(
+      options(
+        respond({
+          ops: [remember("Note A", "first"), remember("Note B", "second", ["m2"])],
+          index: [],
+        }),
+      ),
+    );
     addSession("b", REPO, ["three"]);
     const notes = listPersonalNotes(personalKnowledgeDbPath(home), REPO);
     const alias = (title: string) => notes.find((n) => n.title === title)!.alias;
@@ -191,17 +220,33 @@ describe("runDream", () => {
       options(
         respond({
           ops: [
-            { op: "revise", id: alias("Note A"), kind: null, title: null, content: "first, corrected", reason: "r", evidence: ["m1"] },
-            { op: "retract", id: alias("Note B"), kind: null, title: null, content: null, reason: "wrong", evidence: ["m1"] },
+            {
+              op: "revise",
+              id: alias("Note A"),
+              kind: null,
+              title: null,
+              content: "first, corrected",
+              reason: "r",
+              evidence: ["m1"],
+            },
+            {
+              op: "retract",
+              id: alias("Note B"),
+              kind: null,
+              title: null,
+              content: null,
+              reason: "wrong",
+              evidence: ["m1"],
+            },
           ],
           index: [],
         }),
       ),
     );
     expect(report.batches[0]!.counts).toMatchObject({ revised: 1, retracted: 1, failed: 0 });
-    expect(listPersonalNotes(personalKnowledgeDbPath(home), REPO).map((n) => [n.title, n.content])).toEqual([
-      ["Note A", "first, corrected"],
-    ]);
+    expect(
+      listPersonalNotes(personalKnowledgeDbPath(home), REPO).map((n) => [n.title, n.content]),
+    ).toEqual([["Note A", "first, corrected"]]);
   });
 
   it("skips ops that fail the deny-list and counts them", async () => {
@@ -218,7 +263,9 @@ describe("runDream", () => {
       ),
     );
     expect(report.batches[0]!.counts).toMatchObject({ remembered: 1, denied: 1, failed: 0 });
-    expect(listPersonalNotes(personalKnowledgeDbPath(home), REPO).map((n) => n.title)).toEqual(["Clean"]);
+    expect(listPersonalNotes(personalKnowledgeDbPath(home), REPO).map((n) => n.title)).toEqual([
+      "Clean",
+    ]);
   });
 
   it("does not advance the watermark when the model fails, and resumes after batch 1", async () => {
@@ -263,12 +310,22 @@ describe("runDream", () => {
     await runDream(options(respond({ ops: [remember("Same title", "body v1")], index: [] })));
     addSession("b", REPO, ["two"]);
     const report = await runDream(
-      options(respond({ ops: [remember("same title", "body v1"), remember("Same title", "body v2")], index: [] })),
+      options(
+        respond({
+          ops: [remember("same title", "body v1"), remember("Same title", "body v2")],
+          index: [],
+        }),
+      ),
     );
-    expect(report.batches[0]!.counts).toMatchObject({ remembered: 0, duplicates: 1, revised: 1, failed: 0 });
-    expect(listPersonalNotes(personalKnowledgeDbPath(home), REPO).map((n) => [n.title, n.content])).toEqual([
-      ["Same title", "body v2"],
-    ]);
+    expect(report.batches[0]!.counts).toMatchObject({
+      remembered: 0,
+      duplicates: 1,
+      revised: 1,
+      failed: 0,
+    });
+    expect(
+      listPersonalNotes(personalKnowledgeDbPath(home), REPO).map((n) => [n.title, n.content]),
+    ).toEqual([["Same title", "body v2"]]);
   });
 
   it("re-remembering a retracted title creates a fresh note instead of resurrecting it", async () => {
@@ -279,13 +336,25 @@ describe("runDream", () => {
     await runDream(
       options(
         respond({
-          ops: [{ op: "retract", id: "n1", kind: null, title: null, content: null, reason: "wrong", evidence: ["m1"] }],
+          ops: [
+            {
+              op: "retract",
+              id: "n1",
+              kind: null,
+              title: null,
+              content: null,
+              reason: "wrong",
+              evidence: ["m1"],
+            },
+          ],
           index: [],
         }),
       ),
     );
     addSession("c", REPO, ["three"]);
-    const report = await runDream(options(respond({ ops: [remember("Flaky rule", "new")], index: [] })));
+    const report = await runDream(
+      options(respond({ ops: [remember("Flaky rule", "new")], index: [] })),
+    );
     expect(report.batches[0]!.counts).toMatchObject({ remembered: 1, duplicates: 0, failed: 0 });
     const [fresh] = listPersonalNotes(personalKnowledgeDbPath(home), REPO);
     expect(fresh!.id).not.toBe(old!.id);
@@ -300,8 +369,24 @@ describe("runDream", () => {
       options(
         respond({
           ops: [
-            { op: "retract", id: "n1", kind: null, title: null, content: null, reason: "wrong", evidence: ["m1"] },
-            { op: "revise", id: "n1", kind: null, title: null, content: "x", reason: "r", evidence: ["m1"] },
+            {
+              op: "retract",
+              id: "n1",
+              kind: null,
+              title: null,
+              content: null,
+              reason: "wrong",
+              evidence: ["m1"],
+            },
+            {
+              op: "revise",
+              id: "n1",
+              kind: null,
+              title: null,
+              content: "x",
+              reason: "r",
+              evidence: ["m1"],
+            },
           ],
           index: [],
         }),
@@ -323,7 +408,17 @@ describe("runDream", () => {
     await runDream(
       options(
         respond({
-          ops: [{ op: "retract", id: "n1", kind: null, title: null, content: null, reason: "wrong", evidence: ["m1"] }],
+          ops: [
+            {
+              op: "retract",
+              id: "n1",
+              kind: null,
+              title: null,
+              content: null,
+              reason: "wrong",
+              evidence: ["m1"],
+            },
+          ],
           index: [],
         }),
       ),
@@ -393,9 +488,15 @@ describe("renderIndex", () => {
   });
 
   it("caps lines and bytes", () => {
-    const many = Array.from({ length: INDEX_MAX_LINES + 50 }, (_, i) => ({ text: `rule ${i}`, noteId: `id${i}` }));
+    const many = Array.from({ length: INDEX_MAX_LINES + 50 }, (_, i) => ({
+      text: `rule ${i}`,
+      noteId: `id${i}`,
+    }));
     expect(renderIndex(many).content.trimEnd().split("\n")).toHaveLength(INDEX_MAX_LINES);
-    const long = Array.from({ length: 150 }, (_, i) => ({ text: `${i} ${"w".repeat(290)}`, noteId: `id${i}` }));
+    const long = Array.from({ length: 150 }, (_, i) => ({
+      text: `${i} ${"w".repeat(290)}`,
+      noteId: `id${i}`,
+    }));
     expect(Buffer.byteLength(renderIndex(long).content)).toBeLessThanOrEqual(INDEX_MAX_BYTES);
   });
 });
@@ -416,7 +517,14 @@ describe("shouldDream", () => {
     expect(shouldDream({ ...base, onBattery: true, now }).run).toBe(false);
   });
   it("manual ignores interval, battery and threshold but needs something new", () => {
-    const manual = { ...base, manual: true, newMessages: 3, onBattery: true, lastRunAt: now.toISOString(), now };
+    const manual = {
+      ...base,
+      manual: true,
+      newMessages: 3,
+      onBattery: true,
+      lastRunAt: now.toISOString(),
+      now,
+    };
     expect(shouldDream(manual).run).toBe(true);
     expect(shouldDream({ ...manual, newMessages: 0 }).run).toBe(false);
   });

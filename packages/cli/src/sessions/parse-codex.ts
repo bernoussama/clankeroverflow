@@ -64,7 +64,9 @@ function toolCall(payload: Payload, id: string, ts: string | null): ParsedMessag
     : payload.name === "apply_patch"
       ? patchHeaderText(raw)
       : capToolText(redactSecrets(raw));
-  return [{ id: `${id}#0`, ts, role: "assistant", kind: "tool_call", toolName: payload.name, text }];
+  return [
+    { id: `${id}#0`, ts, role: "assistant", kind: "tool_call", toolName: payload.name, text },
+  ];
 }
 
 function updateMeta(meta: ParsedSessionMeta, payload: Payload) {

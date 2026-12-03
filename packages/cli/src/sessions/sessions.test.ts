@@ -264,7 +264,12 @@ describe("search and read", () => {
     // A stray unmatched word still finds the session, at the all-terms message.
     const hits = searchSessions(db, { query: "websocket bug nonexistentterm", repo: repoA });
     expect(hits).toHaveLength(1);
-    const page = readSession(db, { id: "claude:a", repo: repoA, around: hits[0]?.messageId, limit: 1 });
+    const page = readSession(db, {
+      id: "claude:a",
+      repo: repoA,
+      around: hits[0]?.messageId,
+      limit: 1,
+    });
     expect(page?.messages[0]?.text).toBe("we fixed the websocket reconnect bug");
     expect(searchSessions(db, { query: "nonexistentterm", repo: repoA })).toEqual([]);
   });
@@ -274,7 +279,9 @@ describe("search and read", () => {
     expect(page?.messages[0]?.text).toBe("we fixed the websocket reconnect bug");
     expect(page?.messages[0]?.index).toBe(0);
     expect(page?.messages.map((m) => m.index)).toEqual([0, 1, 2, 3]);
-    expect(readSession(db, { id: "claude:a", repo: repoA, query: "nonexistentterm" })?.messages).toEqual([]);
+    expect(
+      readSession(db, { id: "claude:a", repo: repoA, query: "nonexistentterm" })?.messages,
+    ).toEqual([]);
     expect(readSession(db, { id: "claude:b", repo: repoA, query: "websocket" })).toBeNull();
   });
 
@@ -292,7 +299,9 @@ describe("search and read", () => {
     const id = addSession("fold", ["Résumé du Café", "cafe cafe cafe cafe cafe", "filler"]);
     const page = readSession(db, { id, repo: repoA, query: "cafe resume", limit: 1 });
     expect(page?.messages[0]?.text).toBe("Résumé du Café");
-    const hit = searchSessions(db, { query: "cafe resume", repo: repoA }).find((h) => h.sessionId === id);
+    const hit = searchSessions(db, { query: "cafe resume", repo: repoA }).find(
+      (h) => h.sessionId === id,
+    );
     const around = readSession(db, { id, repo: repoA, around: hit?.messageId, limit: 1 });
     expect(around?.messages[0]?.text).toBe("Résumé du Café");
   });
@@ -300,9 +309,16 @@ describe("search and read", () => {
   it("dedupes terms case-insensitively", () => {
     // Without dedupe the repeated term counts twice and beats the two-distinct-term message.
     const id = addSession("dupes", [
-      "f0", "f1", "f2", "websocket", "f4", "f5", "f6",
+      "f0",
+      "f1",
+      "f2",
+      "websocket",
+      "f4",
+      "f5",
+      "f6",
       "reconnect error " + "filler ".repeat(30),
-      "f8", "f9",
+      "f8",
+      "f9",
     ]);
     const page = readSession(db, { id, repo: repoA, query: "WebSocket websocket reconnect error" });
     expect(page?.messages[1]?.text.startsWith("reconnect error")).toBe(true);
@@ -310,7 +326,10 @@ describe("search and read", () => {
 
   it("caps query-read text and total messages", () => {
     const long = "needle " + "x".repeat(5000);
-    const id = addSession("big", Array.from({ length: 60 }, (_, i) => (i % 2 ? long : "needle short")));
+    const id = addSession(
+      "big",
+      Array.from({ length: 60 }, (_, i) => (i % 2 ? long : "needle short")),
+    );
     const page = readSession(db, { id, repo: repoA, query: "needle" });
     expect(page?.messages.length).toBeLessThanOrEqual(15);
     expect(page?.messages.every((m) => m.text.length <= 2001)).toBe(true);
@@ -328,7 +347,7 @@ describe("search and read", () => {
     // Best match (9) first with neighbours, then the 2/3 matches merged without repeats.
     expect(indexes.slice(0, 3)).toEqual([8, 9, 10]);
     expect(new Set(indexes).size).toBe(indexes.length);
-    expect(indexes.slice(3)).toEqual([...indexes.slice(3)].sort((a, b) => a - b));
+    expect(indexes.slice(3)).toEqual(indexes.slice(3).toSorted((a, b) => a - b));
   });
 
   it("scopes search to the repo unless allRepos", () => {
@@ -358,12 +377,20 @@ describe("search and read", () => {
       "last",
     ]);
     const hit = searchSessions(db, { query: "websocket", repo: repoA })[0];
-    const around = readSession(db, { id: "claude:a", repo: repoA, around: hit?.messageId, limit: 2 });
+    const around = readSession(db, {
+      id: "claude:a",
+      repo: repoA,
+      around: hit?.messageId,
+      limit: 2,
+    });
     expect(around?.messages.map((m) => m.id)).toContain(hit?.messageId);
   });
 
   it("returns nothing for a null repo unless allRepos", () => {
-    writeFileSync(transcript("c.jsonl"), meta({ nativeId: "c", title: "No repo" }) + "websocket orphan\n");
+    writeFileSync(
+      transcript("c.jsonl"),
+      meta({ nativeId: "c", title: "No repo" }) + "websocket orphan\n",
+    );
     run();
     expect(searchSessions(db, { query: "orphan", repo: null })).toEqual([]);
     expect(searchSessions(db, { query: "orphan", repo: null, allRepos: true })).toHaveLength(1);

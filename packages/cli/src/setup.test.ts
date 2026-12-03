@@ -303,8 +303,7 @@ describe("smart setup", () => {
   });
 
   test("session capture defaults to no when prompted and honors explicit flags", async () => {
-    const readCapture = () =>
-      readPersistedConfig({}, { home: tempDir })?.sessions.capture;
+    const readCapture = () => readPersistedConfig({}, { home: tempDir })?.sessions.capture;
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       const prompts: Array<[string, boolean | undefined]> = [];
@@ -316,7 +315,14 @@ describe("smart setup", () => {
           return false;
         },
       };
-      const base = { agents: ["cursor" as const], mode: "local" as const, env: {}, home: tempDir, packageRoot, noApiKey: true };
+      const base = {
+        agents: ["cursor" as const],
+        mode: "local" as const,
+        env: {},
+        home: tempDir,
+        packageRoot,
+        noApiKey: true,
+      };
 
       await setupAgents(base, deps);
       expect(prompts).toEqual([["Enable session capture?", false]]);
@@ -348,7 +354,14 @@ describe("smart setup", () => {
           return message === "Enable session capture?";
         },
       };
-      const base = { agents: ["cursor" as const], mode: "local" as const, env: {}, home: tempDir, packageRoot, noApiKey: true };
+      const base = {
+        agents: ["cursor" as const],
+        mode: "local" as const,
+        env: {},
+        home: tempDir,
+        packageRoot,
+        noApiKey: true,
+      };
 
       // Capture answered yes: dreaming is asked, default no, answered no.
       await setupAgents(base, deps);

@@ -27,7 +27,8 @@ export function shouldDream(input: ShouldDreamInput): DreamDecision {
   }
   if (input.lastRunAt) {
     const hours = ((input.now ?? new Date()).getTime() - Date.parse(input.lastRunAt)) / 3_600_000;
-    if (hours < minHours) return { run: false, reason: `last dream ${hours.toFixed(1)}h ago, need ${minHours}h` };
+    if (hours < minHours)
+      return { run: false, reason: `last dream ${hours.toFixed(1)}h ago, need ${minHours}h` };
   }
   if (input.onBattery) return { run: false, reason: "on battery" };
   return { run: true, reason: "due" };
@@ -41,7 +42,8 @@ export function shouldDream(input: ShouldDreamInput): DreamDecision {
 export function detectOnBattery(
   platform: NodeJS.Platform = process.platform,
   powerSupplyDir = "/sys/class/power_supply",
-  pmset: () => string = () => execFileSync("pmset", ["-g", "batt"], { encoding: "utf8", timeout: 3000 }),
+  pmset: () => string = () =>
+    execFileSync("pmset", ["-g", "batt"], { encoding: "utf8", timeout: 3000 }),
 ): boolean {
   try {
     if (platform === "darwin") return /Battery Power/i.test(pmset());

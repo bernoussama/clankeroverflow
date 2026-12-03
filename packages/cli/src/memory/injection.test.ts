@@ -36,7 +36,10 @@ describe("readMemoryContext", () => {
   });
 
   it("works with only one layer and stays within the byte limit", () => {
-    const big = Array.from({ length: 2000 }, (_, i) => `- line ${i} ${"x".repeat(40)} (mem:${i})`).join("\n");
+    const big = Array.from(
+      { length: 2000 },
+      (_, i) => `- line ${i} ${"x".repeat(40)} (mem:${i})`,
+    ).join("\n");
     writeIndexFile(memoryIndexPath(home, REPO, "personal"), `${big}\n`);
     writeIndexFile(memoryIndexPath(home, REPO, "team"), `${big}\n`);
     const out = readMemoryContext(home, "/work/app", REPO);
@@ -86,7 +89,11 @@ describe("team index", () => {
 
   async function seed() {
     mkdirSync(home, { recursive: true });
-    const store = new LocalKnowledgeBackend({ dbPath: join(home, "team.sqlite"), workspaceId: "w", repositoryId: "org/app" });
+    const store = new LocalKnowledgeBackend({
+      dbPath: join(home, "team.sqlite"),
+      workspaceId: "w",
+      repositoryId: "org/app",
+    });
     const old = await store.remember(input("old provisional", { scope: "repository" }));
     const fresh = await store.remember(input("fresh provisional", { scope: "repository" }));
     const used = await store.remember(input("used provisional", { scope: "repository" }));
@@ -115,7 +122,10 @@ describe("team index", () => {
     const { path, entries } = writeTeamIndex({ home, repo: REPO, store });
     expect(entries).toBe(1);
     expect(readFileSync(path, "utf8")).toContain("workspace wide");
-    const empty = new LocalKnowledgeBackend({ dbPath: join(home, "empty.sqlite"), workspaceId: "w" });
+    const empty = new LocalKnowledgeBackend({
+      dbPath: join(home, "empty.sqlite"),
+      workspaceId: "w",
+    });
     writeTeamIndex({ home, repo: REPO, store: empty });
     expect(existsSync(path)).toBe(false);
     store.close();
@@ -132,7 +142,11 @@ describe("team index", () => {
       updatedAt,
     });
     // listForIndex owns the SQL ordering; verify it against the real store.
-    const store = new LocalKnowledgeBackend({ dbPath: join(home, "o.sqlite"), workspaceId: "w", repositoryId: "r" });
+    const store = new LocalKnowledgeBackend({
+      dbPath: join(home, "o.sqlite"),
+      workspaceId: "w",
+      repositoryId: "r",
+    });
     const db = (store as unknown as { db: import("better-sqlite3").Database }).db;
     const insert = (row: ReturnType<typeof item>) => {
       db.prepare(

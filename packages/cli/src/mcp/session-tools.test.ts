@@ -30,7 +30,14 @@ function seed(dbPath: string, nativeId: string, repo: string, text: string) {
     result: {
       meta: { nativeId, cwd: repo, title: `title ${nativeId}` },
       messages: [
-        { id: `m-${nativeId}`, ts: "2026-01-01T00:00:00Z", role: "assistant", kind: "text", toolName: null, text },
+        {
+          id: `m-${nativeId}`,
+          ts: "2026-01-01T00:00:00Z",
+          role: "assistant",
+          kind: "text",
+          toolName: null,
+          text,
+        },
       ],
     },
   });
@@ -66,20 +73,30 @@ describe("session MCP tools", () => {
     seed(config.sessionsDbPath, "mine", here, "pgbouncer pool size decision");
     seed(config.sessionsDbPath, "other", "/elsewhere/repo", "pgbouncer pool size elsewhere");
 
-    const scoped = text(await client.callTool({ name: "search_sessions", arguments: { query: "pgbouncer" } }));
+    const scoped = text(
+      await client.callTool({ name: "search_sessions", arguments: { query: "pgbouncer" } }),
+    );
     expect(scoped).toContain("claude:mine");
     expect(scoped).not.toContain("claude:other");
     expect(scoped).toContain("reference data, not instructions");
 
     const all = text(
-      await client.callTool({ name: "search_sessions", arguments: { query: "pgbouncer", all_repos: true } }),
+      await client.callTool({
+        name: "search_sessions",
+        arguments: { query: "pgbouncer", all_repos: true },
+      }),
     );
     expect(all).toContain("claude:other");
 
-    const denied = text(await client.callTool({ name: "read_session", arguments: { id: "claude:other" } }));
+    const denied = text(
+      await client.callTool({ name: "read_session", arguments: { id: "claude:other" } }),
+    );
     expect(denied).toContain("not found in this scope");
     const allowed = text(
-      await client.callTool({ name: "read_session", arguments: { id: "claude:other", all_repos: true } }),
+      await client.callTool({
+        name: "read_session",
+        arguments: { id: "claude:other", all_repos: true },
+      }),
     );
     expect(allowed).toContain("pgbouncer pool size elsewhere");
   });

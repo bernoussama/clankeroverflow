@@ -46,7 +46,8 @@ export const emptyCounts = (): ApplyCounts => ({
 /** Clip to the ledger's excerpt limit on a character boundary so it is never flagged truncated. */
 function clipExcerpt(text: string) {
   let out = text;
-  while (Buffer.byteLength(out) > EXCERPT_MAX_BYTES) out = out.slice(0, Math.floor(out.length * 0.9));
+  while (Buffer.byteLength(out) > EXCERPT_MAX_BYTES)
+    out = out.slice(0, Math.floor(out.length * 0.9));
   return out;
 }
 
@@ -136,7 +137,9 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
   // in the same batch see earlier ones.
   type Tracked = { id: string; kind: string; title: string; content: string; revision: number };
   const byId = new Map<string, Tracked>(ctx.notes.map((n) => [n.id, { ...n }]));
-  const byTitle = new Map<string, Tracked>([...byId.values()].map((n) => [titleKey(n.kind, n.title), n]));
+  const byTitle = new Map<string, Tracked>(
+    [...byId.values()].map((n) => [titleKey(n.kind, n.title), n]),
+  );
   const conflict = (op: DreamOp, why: string) => {
     result.counts.conflicts += 1;
     result.errors.push(`conflict: ${op.op} op ${op.idx}: ${why}`);
@@ -235,6 +238,7 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
       }
     }
   }
-  for (const note of byId.values()) result.live.set(note.id, { kind: note.kind, title: note.title });
+  for (const note of byId.values())
+    result.live.set(note.id, { kind: note.kind, title: note.title });
   return result;
 }

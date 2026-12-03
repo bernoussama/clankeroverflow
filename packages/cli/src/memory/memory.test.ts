@@ -19,7 +19,8 @@ import { promoteNotes } from "./promote";
 const directories: string[] = [];
 afterEach(() => {
   vi.restoreAllMocks();
-  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
 });
 
 function tempHome() {
@@ -84,7 +85,10 @@ describe("layered search", () => {
 
     const personal = openPersonalBackend(home);
     const inRepo = { scope: "repository" as const, repositoryId: "/work/app" };
-    const personalNote = await personal.remember({ ...note("personal cache invalidation habit"), ...inRepo });
+    const personalNote = await personal.remember({
+      ...note("personal cache invalidation habit"),
+      ...inRepo,
+    });
     const otherRepo = await personal.remember({
       ...note("other repo cache invalidation habit"),
       scope: "repository",
@@ -108,7 +112,10 @@ describe("layered search", () => {
       arguments: { id: personalNote.id },
     })) as { structuredContent: { layer: string } };
     expect(fetched.structuredContent.layer).toBe("personal");
-    const foreign = (await client.callTool({ name: "get_memory", arguments: { id: otherRepo.id } })) as {
+    const foreign = (await client.callTool({
+      name: "get_memory",
+      arguments: { id: otherRepo.id },
+    })) as {
       isError?: boolean;
     };
     expect(foreign.isError).toBe(true);
@@ -155,7 +162,9 @@ describe("promotion", () => {
       throw new Error("exit");
     }) as never);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    await expect(program.parseAsync(["node", "clanker", "memory", "promote", "x"])).rejects.toThrow("exit");
+    await expect(program.parseAsync(["node", "clanker", "memory", "promote", "x"])).rejects.toThrow(
+      "exit",
+    );
     expect(exit).toHaveBeenCalledWith(1);
     expect(error.mock.calls.join(" ")).toContain("remote mode");
   });

@@ -177,7 +177,9 @@ export async function runDream(options: DreamOptions): Promise<DreamReport> {
           );
           counts = applied.counts;
           errors = applied.errors;
-          const { content } = renderIndex(indexLines(output, notes, applied.createdByIdx, applied.live));
+          const { content } = renderIndex(
+            indexLines(output, notes, applied.createdByIdx, applied.live),
+          );
           const indexPath = memoryIndexPath(options.home, repo, "personal");
           if (content) writeIndexFile(indexPath, content);
           // No index and no live notes left: a stale file would keep injecting dead notes.
@@ -201,7 +203,14 @@ export async function runDream(options: DreamOptions): Promise<DreamReport> {
           advanced,
         });
         done += 1;
-        report.batches.push({ repo, messages: batch.messages.length, output, counts, errors, advanced });
+        report.batches.push({
+          repo,
+          messages: batch.messages.length,
+          output,
+          counts,
+          errors,
+          advanced,
+        });
         // Retrying the same batch now would fail the same way; leave it for the next run.
         if (!advanced) break;
         after = batch.toSeq;

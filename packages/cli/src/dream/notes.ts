@@ -19,7 +19,11 @@ export type NoteView = {
  * Live personal notes for one repo, most recently updated first. Reads the
  * store directly (read-only query) and never creates the file.
  */
-export function listPersonalNotes(dbPath: string, repo: string, limit = MAX_NOTES_IN_PROMPT): NoteView[] {
+export function listPersonalNotes(
+  dbPath: string,
+  repo: string,
+  limit = MAX_NOTES_IN_PROMPT,
+): NoteView[] {
   if (!existsSync(dbPath)) return [];
   const db = openLocalDb(dbPath);
   try {

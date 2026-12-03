@@ -36,11 +36,7 @@ describe("evaluateRecall", () => {
     const db = openSessionsDb(":memory:");
     // "long": the gold message is far from the search hit, so the 40-message page misses it.
     const filler = Array.from({ length: 100 }, (_, i) => `filler ${i}`);
-    seed(db, "long", [
-      "zebra stripes here",
-      ...filler,
-      "the real answer is gold",
-    ]);
+    seed(db, "long", ["zebra stripes here", ...filler, "the real answer is gold"]);
     seed(db, "a", ["pineapple decision made"]);
     seed(db, "b", ["pineapple pizza"]);
     seed(db, "other-repo", ["walrus"], "/r/other");
@@ -111,9 +107,7 @@ describe("evaluateRecall", () => {
   it("ranks the gold session by its position in the results", () => {
     const db = openSessionsDb(":memory:");
     seed(db, "first", ["kiwi kiwi kiwi"]);
-    seed(db, "second", [
-      "kiwi and a lot of other unrelated words to dilute bm25",
-    ]);
+    seed(db, "second", ["kiwi and a lot of other unrelated words to dilute bm25"]);
     const report = evaluateRecall(
       db,
       [

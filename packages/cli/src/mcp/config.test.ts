@@ -162,11 +162,9 @@ describe("sessions config", () => {
       const configPath = await writePersistedConfig(base, env, { home });
       expect(JSON.parse(await readFile(configPath, "utf8"))).not.toHaveProperty("sessions");
 
-      await writePersistedConfig(
-        { ...base, sessions: { capture: true, ignoreCwds: [] } },
-        env,
-        { home },
-      );
+      await writePersistedConfig({ ...base, sessions: { capture: true, ignoreCwds: [] } }, env, {
+        home,
+      });
       expect(JSON.parse(await readFile(configPath, "utf8")).sessions).toEqual({
         capture: true,
         ignoreCwds: [],
@@ -183,11 +181,18 @@ describe("dream config", () => {
     try {
       const env = { HOME: home };
       const base = toPersistedConfig(resolveConfig(env, { home }), "local");
-      expect(base.dream).toMatchObject({ enabled: false, agent: "auto", minNewMessages: 200, minIntervalHours: 6 });
+      expect(base.dream).toMatchObject({
+        enabled: false,
+        agent: "auto",
+        minNewMessages: 200,
+        minIntervalHours: 6,
+      });
       const configPath = await writePersistedConfig(base, env, { home });
       expect(JSON.parse(await readFile(configPath, "utf8"))).not.toHaveProperty("dream");
 
-      await writePersistedConfig({ ...base, dream: { ...base.dream, enabled: true } }, env, { home });
+      await writePersistedConfig({ ...base, dream: { ...base.dream, enabled: true } }, env, {
+        home,
+      });
       expect(resolveConfig(env, { home }).dream.enabled).toBe(true);
     } finally {
       await rm(home, { recursive: true, force: true });

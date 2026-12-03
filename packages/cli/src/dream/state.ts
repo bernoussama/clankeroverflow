@@ -134,7 +134,9 @@ export function nextBatch(
   let chars = 0;
   for (const row of rows) {
     const text =
-      row.text.length > MESSAGE_CHAR_CAP ? `${row.text.slice(0, MESSAGE_CHAR_CAP)} [clipped]` : row.text;
+      row.text.length > MESSAGE_CHAR_CAP
+        ? `${row.text.slice(0, MESSAGE_CHAR_CAP)} [clipped]`
+        : row.text;
     const message: BatchMessage = {
       alias: `m${messages.length + 1}`,
       id: row.id,

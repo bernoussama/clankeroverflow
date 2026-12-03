@@ -39,7 +39,8 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
   const { server, knowledgeBackend, knowledgeBackendForSource, logger, sanitizeForLog } = deps;
   const home = () => deps.home ?? process.env.HOME ?? homedir();
   let cachedRepo: string | null | undefined = deps.personalRepo;
-  const personalRepo = () => (cachedRepo === undefined ? (cachedRepo = repoKey(process.cwd())) : cachedRepo);
+  const personalRepo = () =>
+    cachedRepo === undefined ? (cachedRepo = repoKey(process.cwd())) : cachedRepo;
 
   const withBackend = async <T>(
     source: "configured" | "local" | "remote",
@@ -175,14 +176,19 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         let results;
         try {
           results = await withBackend(source, (backend) =>
-            searchLayers(backend, personal, {
-              query,
-              limit,
-              kind: kind as KnowledgeKind,
-              scope,
-              repositoryId: repository_id,
-              includeStale: include_stale,
-            }, personalRepo()),
+            searchLayers(
+              backend,
+              personal,
+              {
+                query,
+                limit,
+                kind: kind as KnowledgeKind,
+                scope,
+                repositoryId: repository_id,
+                includeStale: include_stale,
+              },
+              personalRepo(),
+            ),
           );
         } finally {
           personal?.close();

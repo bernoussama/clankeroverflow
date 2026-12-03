@@ -13,7 +13,10 @@ import { openSessionsDb } from "./store.js";
 type CaptureConfig = Pick<ServerConfig, "sessionsDbPath" | "sessionsIgnoreCwds">;
 
 /** Transcript directories. Honors the harnesses' own relocation variables. */
-export function transcriptRoots(env: NodeJS.ProcessEnv = process.env, home = env.HOME ?? homedir()) {
+export function transcriptRoots(
+  env: NodeJS.ProcessEnv = process.env,
+  home = env.HOME ?? homedir(),
+) {
   return {
     claude: join(env.CLAUDE_CONFIG_DIR || join(home, ".claude"), "projects"),
     codex: join(env.CODEX_HOME || join(home, ".codex"), "sessions"),
@@ -56,10 +59,14 @@ export function spawnCapture(
 ) {
   const entry = deps.entry ?? process.argv[1];
   if (!config.sessionsCapture || !entry) return false;
-  const child = (deps.spawn ?? spawn)(deps.execPath ?? process.execPath, [entry, "capture", ...(deps.dream ? ["--dream-if-due"] : [])], {
-    detached: true,
-    stdio: "ignore",
-  });
+  const child = (deps.spawn ?? spawn)(
+    deps.execPath ?? process.execPath,
+    [entry, "capture", ...(deps.dream ? ["--dream-if-due"] : [])],
+    {
+      detached: true,
+      stdio: "ignore",
+    },
+  );
   child.on("error", () => {
     // Capture is best-effort; the next trigger retries.
   });

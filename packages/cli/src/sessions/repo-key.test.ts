@@ -10,7 +10,9 @@ const tmp = realpathSync(mkdtempSync(join(tmpdir(), "repo-key-")));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
 function git(cwd: string, ...args: string[]) {
-  execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdio: "ignore" });
+  execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+    stdio: "ignore",
+  });
 }
 
 describe("repoKey", () => {

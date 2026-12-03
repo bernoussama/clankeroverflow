@@ -63,7 +63,8 @@ type Scope = {
  */
 function rankedRowids(db: SessionsDb, terms: string[], scope: Scope) {
   const sets = terms.map(
-    (_, i) => `t${i} AS MATERIALIZED (SELECT rowid AS r FROM message_fts WHERE message_fts MATCH @t${i})`,
+    (_, i) =>
+      `t${i} AS MATERIALIZED (SELECT rowid AS r FROM message_fts WHERE message_fts MATCH @t${i})`,
   );
   const coverage = terms.map((_, i) => `(m.rowid IN (SELECT r FROM t${i}))`).join(" + ");
   const params = Object.fromEntries(terms.map((term, i) => [`t${i}`, `${quoteTerm(term)} *`]));

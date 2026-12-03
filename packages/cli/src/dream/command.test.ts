@@ -38,14 +38,31 @@ function seed(messages: number) {
 }
 
 const answer = JSON.stringify({
-  ops: [{ op: "remember", id: null, kind: "fact", title: "Tests run with pnpm", content: "Use pnpm test.", reason: null, evidence: ["m1"] }],
+  ops: [
+    {
+      op: "remember",
+      id: null,
+      kind: "fact",
+      title: "Tests run with pnpm",
+      content: "Use pnpm test.",
+      reason: null,
+      evidence: ["m1"],
+    },
+  ],
   index: ["op0"],
 });
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "clanker-dream-cmd-"));
-  config = resolveConfig({ HOME: home, XDG_CONFIG_HOME: join(home, "cfg"), XDG_DATA_HOME: join(home, "data") }, { home });
-  config = { ...config, sessionsDbPath: join(home, "sessions.db"), dream: { ...config.dream, enabled: true, minNewMessages: 3 } };
+  config = resolveConfig(
+    { HOME: home, XDG_CONFIG_HOME: join(home, "cfg"), XDG_DATA_HOME: join(home, "data") },
+    { home },
+  );
+  config = {
+    ...config,
+    sessionsDbPath: join(home, "sessions.db"),
+    dream: { ...config.dream, enabled: true, minNewMessages: 3 },
+  };
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -69,7 +86,9 @@ describe("dream --if-due wiring", () => {
   it("does nothing when dreaming is disabled", async () => {
     seed(3);
     const runner = vi.fn(async () => answer);
-    expect((await run(runner, false, { ...config, dream: { ...config.dream, enabled: false } })).ran).toBe(false);
+    expect(
+      (await run(runner, false, { ...config, dream: { ...config.dream, enabled: false } })).ran,
+    ).toBe(false);
     expect(runner).not.toHaveBeenCalled();
   });
 

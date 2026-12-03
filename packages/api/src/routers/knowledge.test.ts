@@ -142,7 +142,11 @@ describe("knowledgeRouter", () => {
       sourceRef: "agent:installation-b",
       authorInstallationId: "installation-b",
     };
-    const select: any = { from: () => select, where: () => select, limit: () => Promise.resolve([current]) };
+    const select: any = {
+      from: () => select,
+      where: () => select,
+      limit: () => Promise.resolve([current]),
+    };
     const tx = {
       insert: () => ({ values: () => Promise.resolve() }),
       update: () => ({

@@ -66,11 +66,7 @@ export type RecallReport = {
 const SEARCH_LIMIT = 5;
 const READ_LIMIT = 40;
 
-function runQuery(
-  db: SessionsDb,
-  question: RecallQuestion,
-  query: string,
-): QueryResult {
+function runQuery(db: SessionsDb, question: RecallQuestion, query: string): QueryResult {
   const hits = searchSessions(db, {
     query,
     repo: question.repo,
@@ -110,9 +106,7 @@ export function evaluateRecall(
   queries: RecallQueries,
 ): RecallReport {
   const results = questions.map((question): QuestionResult => {
-    const runs = (queries[question.id] ?? []).map((query) =>
-      runQuery(db, question, query),
-    );
+    const runs = (queries[question.id] ?? []).map((query) => runQuery(db, question, query));
     const ranks = runs.flatMap((run) => (run.rank === null ? [] : [run.rank]));
     return {
       id: question.id,
@@ -125,8 +119,7 @@ export function evaluateRecall(
     };
   });
   const total = results.length;
-  const mean = (values: number[]) =>
-    total ? values.reduce((a, b) => a + b, 0) / total : 0;
+  const mean = (values: number[]) => (total ? values.reduce((a, b) => a + b, 0) / total : 0);
   return {
     total,
     strict: results.filter((r) => r.firstQueryHit).length,
@@ -134,9 +127,7 @@ export function evaluateRecall(
     queryReadStrict: results.filter((r) => r.queryReadFirstQueryHit).length,
     queryReadAny: results.filter((r) => r.queryReadAnyQueryHit).length,
     mrr: mean(results.map((r) => reciprocal(r.rank))),
-    mrrFirstQuery: mean(
-      results.map((r) => reciprocal(r.queries[0]?.rank ?? null)),
-    ),
+    mrrFirstQuery: mean(results.map((r) => reciprocal(r.queries[0]?.rank ?? null))),
     results,
   };
 }
@@ -171,12 +162,8 @@ function main() {
       "usage: --db <sessions.db> --questions <questions.json> --queries <queries.json> [--out <report.json>]",
     );
   }
-  const questions = JSON.parse(
-    readFileSync(values.questions, "utf8"),
-  ) as RecallQuestion[];
-  const queries = JSON.parse(
-    readFileSync(values.queries, "utf8"),
-  ) as RecallQueries;
+  const questions = JSON.parse(readFileSync(values.questions, "utf8")) as RecallQuestion[];
+  const queries = JSON.parse(readFileSync(values.queries, "utf8")) as RecallQueries;
   const db = new Database(values.db, { readonly: true, fileMustExist: true });
   try {
     const report = evaluateRecall(db, questions, queries);
@@ -190,10 +177,7 @@ function main() {
   }
 }
 
-if (
-  process.argv[1] &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     main();
   } catch (error) {

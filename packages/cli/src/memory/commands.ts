@@ -64,7 +64,9 @@ export function registerMemoryCommands(program: Command, deps: Deps) {
       const config = deps.resolveConfig();
       const result = refreshTeamIndexSafely(config, home());
       if (!result) {
-        console.error(pc.red("No team index written: not in a git repository, or no local knowledge database."));
+        console.error(
+          pc.red("No team index written: not in a git repository, or no local knowledge database."),
+        );
         process.exit(1);
       }
       console.log(`${result.entries} team note(s) -> ${result.path}`);
@@ -85,7 +87,12 @@ export function registerMemoryCommands(program: Command, deps: Deps) {
       const team = createKnowledgeBackend(config, "remote");
       let failed = false;
       try {
-        for (const outcome of await promoteNotes({ personal, team, ids, repositoryId: config.repositoryId })) {
+        for (const outcome of await promoteNotes({
+          personal,
+          team,
+          ids,
+          repositoryId: config.repositoryId,
+        })) {
           if (outcome.ok) {
             const note = outcome.queued
               ? "queued (offline)"

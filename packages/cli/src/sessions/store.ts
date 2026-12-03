@@ -132,7 +132,10 @@ export function markIgnored(db: SessionsDb, progress: SourceProgress) {
 const earliest = (...values: Array<string | null | undefined>) =>
   values.filter((v): v is string => Boolean(v)).sort()[0] ?? null;
 const latest = (...values: Array<string | null | undefined>) =>
-  values.filter((v): v is string => Boolean(v)).sort().at(-1) ?? null;
+  values
+    .filter((v): v is string => Boolean(v))
+    .sort()
+    .at(-1) ?? null;
 
 function upsertSession(
   db: SessionsDb,
@@ -167,9 +170,9 @@ function upsertSession(
 }
 
 function insertMessages(db: SessionsDb, sessionId: string, result: ParseResult) {
-  let seq =
-    (db.prepare("SELECT COALESCE(MAX(ingest_seq), 0) AS seq FROM message").get() as { seq: number })
-      .seq;
+  let seq = (
+    db.prepare("SELECT COALESCE(MAX(ingest_seq), 0) AS seq FROM message").get() as { seq: number }
+  ).seq;
   const insert = db.prepare(
     `INSERT OR IGNORE INTO message (id, ingest_seq, session_id, ts, role, kind, tool_name, text)
      VALUES (@id, @seq, @sessionId, @ts, @role, @kind, @toolName, @text)`,
