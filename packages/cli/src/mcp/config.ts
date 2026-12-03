@@ -31,6 +31,29 @@ const sessionsSchema = z
   })
   .strict();
 
+const dreamSchema = z
+  .object({
+    /** Distill captured sessions into personal notes automatically. Off until the user opts in. */
+    enabled: z.boolean().default(false),
+    /** Which agent CLI runs the model. "auto" picks the first installed one. */
+    agent: z.enum(["auto", "claude", "codex"]).default("auto"),
+    /** Model name for the agent CLI. Empty means a mid-size default per agent. */
+    model: z.string().default(""),
+    minNewMessages: z.number().int().positive().default(200),
+    minIntervalHours: z.number().nonnegative().default(6),
+  })
+  .strict();
+
+export type DreamSettings = z.infer<typeof dreamSchema>;
+
+export const DEFAULT_DREAM_SETTINGS: DreamSettings = {
+  enabled: false,
+  agent: "auto",
+  model: "",
+  minNewMessages: 200,
+  minIntervalHours: 6,
+};
+
 export const persistedConfigSchema = z
   .object({
     version: z.literal(3),
@@ -53,6 +76,8 @@ export const persistedConfigSchema = z
     // Added without a version bump: absent means capture off, so existing v3
     // files parse unchanged and are never rewritten just for this field.
     sessions: sessionsSchema.default({ capture: false, ignoreCwds: [] }),
+    // Same rule as `sessions`: absent means all defaults, and it is omitted from the file then.
+    dream: dreamSchema.default(DEFAULT_DREAM_SETTINGS),
   })
   .strict();
 
@@ -106,6 +131,7 @@ export type ServerConfig = {
   sessionsCapture: boolean;
   sessionsIgnoreCwds: string[];
   sessionsDbPath: string;
+  dream: DreamSettings;
 };
 
 function defaultLocalDbPath(home: string) {
@@ -265,6 +291,7 @@ function readPersistedConfigDetailed(
       },
       repositoryId: "",
       sessions: { capture: false, ignoreCwds: [] },
+      dream: DEFAULT_DREAM_SETTINGS,
     };
     const legacyModelPath = normalizePath(legacy.local.modelPath, home);
     const managedModelPath = resolve(defaultLegacyModelPath(env, home));
@@ -337,6 +364,7 @@ export function resolveConfig(
     ),
     // sessions.db sits next to the solutions DB so both follow CLANKER_LOCAL_DB.
     sessionsDbPath: join(dirname(localDbPath), "sessions.db"),
+    dream: persisted?.dream ?? DEFAULT_DREAM_SETTINGS,
   };
 }
 
@@ -359,7 +387,14 @@ export function toPersistedConfig(
     },
     repositoryId: config.repositoryId,
     sessions: { capture: config.sessionsCapture, ignoreCwds: config.sessionsIgnoreCwds },
+    dream: config.dream,
   };
+}
+
+function isDefaultDream(dream: DreamSettings) {
+  return (Object.keys(DEFAULT_DREAM_SETTINGS) as Array<keyof DreamSettings>).every(
+    (key) => dream[key] === DEFAULT_DREAM_SETTINGS[key],
+  );
 }
 
 export async function writePersistedConfig(
@@ -379,10 +414,11 @@ export async function writePersistedConfig(
   const temporaryPath = join(directory, `.config.json.${process.pid}.${Date.now()}.tmp`);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   try {
-    // Older CLIs reject the unknown `sessions` key, so omit it while it is the default.
-    const { sessions, ...withoutSessions } = config;
-    const isDefault = !sessions.capture && sessions.ignoreCwds.length === 0;
-    const serialized = isDefault ? withoutSessions : config;
+    // Older CLIs reject the unknown `sessions`/`dream` keys, so omit each while it is the default.
+    const { sessions, dream, ...rest } = config;
+    const serialized: Record<string, unknown> = { ...rest };
+    if (sessions.capture || sessions.ignoreCwds.length > 0) serialized.sessions = sessions;
+    if (!isDefaultDream(dream)) serialized.dream = dream;
     await writeFile(temporaryPath, `${JSON.stringify(serialized, null, 2)}\n`, {
       encoding: "utf8",
       mode: 0o600,

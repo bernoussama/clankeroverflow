@@ -34,9 +34,11 @@ import { EvidenceLedger, recentEvidenceIdsForSession } from "./mcp/evidence-ledg
 import { openLocalDb } from "./mcp/local-db.js";
 import { hasSetupFailures, setupAgents, type Agent, type SkillSelection } from "./setup.js";
 import { runHookEvent, type HookAdapter, type HookEventName } from "./hooks/controller.js";
+import { registerDreamCommand } from "./dream/command.js";
 import { currentRepo, runCapture, spawnCapture } from "./sessions/run.js";
 import { readSession, searchSessions } from "./sessions/search.js";
 import { openSessionsDb } from "./sessions/store.js";
+import { registerMemoryCommands } from "./memory/commands.js";
 import pc from "picocolors";
 
 type CreateProgramOptions = {
@@ -710,6 +712,8 @@ export function createProgram(options: CreateProgramOptions = {}) {
       }
     });
 
+  registerDreamCommand(program);
+
   const sessions = program.command("sessions").description("Search captured agent sessions");
 
   sessions
@@ -1281,6 +1285,8 @@ export function createProgram(options: CreateProgramOptions = {}) {
         }
       }
     });
+
+  registerMemoryCommands(program, { resolveConfig: () => resolveCliConfig() });
 
   return program;
 }

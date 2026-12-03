@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { dreamWorkDir } from "../dream/paths.js";
 import type { ServerConfig } from "../mcp/config.js";
 import { capture, type CaptureResult } from "./capture.js";
 import { parseClaude } from "./parse-claude.js";
@@ -27,7 +28,8 @@ export function runCapture(config: CaptureConfig, dbPath = config.sessionsDbPath
       db,
       parsers: { claude: parseClaude, codex: parseCodex },
       roots: transcriptRoots(),
-      ignoreCwds: config.sessionsIgnoreCwds,
+      // Dream runs spawn an agent CLI here; never record those sessions.
+      ignoreCwds: [...config.sessionsIgnoreCwds, dreamWorkDir(homedir())],
       lockPath: `${dbPath}.lock`,
     });
   } finally {

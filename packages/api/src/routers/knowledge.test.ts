@@ -57,4 +57,77 @@ describe("knowledgeRouter", () => {
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
+
+  describe("recordUse trust", () => {
+    /** Minimal drizzle stand-in: selects return queued rows, writes are recorded. */
+    function fakeDb(author: string | null) {
+      const selects = [
+        [
+          {
+            id: "k1",
+            status: "provisional",
+            currentRevision: 1,
+            sourceRef: "agent:someone-else",
+            authorInstallationId: author,
+            sourceValidity: "valid",
+          },
+        ],
+        [{ id: "rev1" }],
+      ];
+      const updates: unknown[] = [];
+      const chain = (rows: () => unknown[]) => {
+        const node: any = { from: () => node, where: () => node, limit: () => node };
+        node.then = (resolve: (value: unknown) => void) => resolve(rows());
+        return node;
+      };
+      let uses: Array<{ installationId: string; outcome: string }> = [];
+      const db = {
+        select: () => {
+          const queued = selects.shift();
+          return chain(() => queued ?? uses);
+        },
+        insert: () => ({
+          values: (row: { installationId: string; outcome: string }) => {
+            uses = [{ installationId: row.installationId, outcome: row.outcome }];
+            return Promise.resolve();
+          },
+        }),
+        update: () => ({
+          set: (value: unknown) => {
+            updates.push(value);
+            return { where: () => Promise.resolve() };
+          },
+        }),
+      };
+      return { db, updates };
+    }
+
+    const decisive = {
+      knowledgeId: "k1",
+      episodeId: "episode-1",
+      outcome: "decisive" as const,
+      appliedSummary: "The focused test passed.",
+      verificationEvidence: "test:x",
+      verificationLevel: "high" as const,
+    };
+
+    test("the author installation cannot verify its own note, whatever source_ref says", async () => {
+      const { db, updates } = fakeDb("installation-a");
+      const result = await caller({ db }).knowledge.recordUse(decisive);
+      expect(result).toMatchObject({ promoted: false, status: "provisional" });
+      expect(updates).toEqual([]);
+    });
+
+    test("a different installation verifies the note", async () => {
+      const { db } = fakeDb("installation-b");
+      const result = await caller({ db }).knowledge.recordUse(decisive);
+      expect(result).toMatchObject({ promoted: true, status: "verified" });
+    });
+
+    test("an unknown author is never treated as independent", async () => {
+      const { db } = fakeDb(null);
+      const result = await caller({ db }).knowledge.recordUse(decisive);
+      expect(result).toMatchObject({ promoted: false });
+    });
+  });
 });

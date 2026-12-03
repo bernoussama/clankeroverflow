@@ -44,7 +44,7 @@ export type CaptureResult = {
 
 const DEFAULT_STALE_LOCK_MS = 10 * 60 * 1000;
 
-function acquireLock(lockPath: string, staleMs: number) {
+export function acquireLock(lockPath: string, staleMs: number) {
   mkdirSync(dirname(lockPath), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -66,7 +66,7 @@ function acquireLock(lockPath: string, staleMs: number) {
 }
 
 /** Remove the lock only if it still holds our PID (it may have been reclaimed as stale). */
-function releaseLock(lockPath: string) {
+export function releaseLock(lockPath: string) {
   try {
     if (readFileSync(lockPath, "utf8") === String(process.pid)) rmSync(lockPath, { force: true });
   } catch {
@@ -75,7 +75,7 @@ function releaseLock(lockPath: string) {
 }
 
 /** Bump the lock mtime so a long run is not mistaken for an abandoned one. */
-function refreshLock(lockPath: string) {
+export function refreshLock(lockPath: string) {
   try {
     const now = new Date();
     utimesSync(lockPath, now, now);

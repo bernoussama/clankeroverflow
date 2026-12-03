@@ -575,6 +575,7 @@ async function rememberImpl(ctx: RouterCtx, input: z.infer<typeof rememberSchema
           currentRevision: 1,
           sourceDigest: input.sourceDigest,
           sourceRef,
+          authorInstallationId: ctx.installationId,
           sourceValidity: input.sourceValidity,
           sourceObservedAt: input.sourceObservedAt ?? null,
           sourceValidFrom: input.sourceValidFrom ?? null,
@@ -779,6 +780,7 @@ async function recordUseImpl(ctx: RouterCtx, input: z.infer<typeof useSchema>) {
         status: schema.knowledge.status,
         currentRevision: schema.knowledge.currentRevision,
         sourceRef: schema.knowledge.sourceRef,
+        authorInstallationId: schema.knowledge.authorInstallationId,
         sourceValidity: schema.knowledge.sourceValidity,
       })
       .from(schema.knowledge)
@@ -841,7 +843,10 @@ async function recordUseImpl(ctx: RouterCtx, input: z.infer<typeof useSchema>) {
     const hasIndependentDecisiveUse = uses.some(
       (use) => use.outcome === "decisive" && use.installationId !== ctx.installationId,
     );
-    const sourceIsIndependent = item.sourceRef !== `agent:${ctx.installationId}`;
+    // Independence comes from the authenticated author, never from the
+    // caller-supplied sourceRef. An unknown author is not independent.
+    const sourceIsIndependent =
+      item.authorInstallationId != null && item.authorInstallationId !== ctx.installationId;
     const promoted =
       item.status === "provisional" &&
       input.outcome === "decisive" &&

@@ -45,7 +45,7 @@ describe("MCP config", () => {
 
     const configPath = await writePersistedConfig(initial, env, { home });
 
-    const { sessions: _defaultSessions, ...onDisk } = initial;
+    const { sessions: _defaultSessions, dream: _defaultDream, ...onDisk } = initial;
     expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual(onDisk);
     expect(readPersistedConfig(env, { home })).toEqual(initial);
     expect(resolveConfig(env, { home }).localDbPath).toBe(
@@ -171,6 +171,24 @@ describe("sessions config", () => {
         capture: true,
         ignoreCwds: [],
       });
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("dream config", () => {
+  test("defaults are omitted from the written file and non-defaults round-trip", async () => {
+    const home = await mkdtemp(join(tmpdir(), "clanker-config-dream-"));
+    try {
+      const env = { HOME: home };
+      const base = toPersistedConfig(resolveConfig(env, { home }), "local");
+      expect(base.dream).toMatchObject({ enabled: false, agent: "auto", minNewMessages: 200, minIntervalHours: 6 });
+      const configPath = await writePersistedConfig(base, env, { home });
+      expect(JSON.parse(await readFile(configPath, "utf8"))).not.toHaveProperty("dream");
+
+      await writePersistedConfig({ ...base, dream: { ...base.dream, enabled: true } }, env, { home });
+      expect(resolveConfig(env, { home }).dream.enabled).toBe(true);
     } finally {
       await rm(home, { recursive: true, force: true });
     }

@@ -100,6 +100,12 @@ export const knowledge = pgTable(
     incompatible: boolean("incompatible").notNull().default(false),
     sourceDigest: text("source_digest").notNull(),
     sourceRef: text("source_ref"),
+    /**
+     * Authenticated installation that created the note. Trust independence is
+     * derived from this, never from the caller-supplied sourceRef. Null when
+     * unknown (pre-migration rows without an `agent:<id>` source ref).
+     */
+    authorInstallationId: text("author_installation_id"),
     sourceValidity: text("source_validity")
       .$type<KnowledgeSourceValidity>()
       .notNull()

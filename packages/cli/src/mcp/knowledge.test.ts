@@ -101,6 +101,35 @@ describe("local private knowledge backend", () => {
     local.close();
   });
 
+  test("an installation cannot verify its own note, even with a foreign source_ref", async () => {
+    const local = backend({ installationId: "agent-a" });
+    const note = await local.remember({
+      kind: "fact",
+      title: "Self authored note",
+      content: { answer: "x" },
+      sourceDigest: "sha256:self",
+      sourceRef: "agent:agent-z",
+    });
+    const own = await local.recordUse({
+      knowledgeId: note.id,
+      episodeId: "episode-self",
+      outcome: "decisive",
+      appliedSummary: "Applied it myself.",
+      verificationEvidence: "test:self",
+    });
+    expect(own).toMatchObject({ status: "provisional", promoted: false });
+    const other = await local.recordUse({
+      knowledgeId: note.id,
+      episodeId: "episode-other",
+      outcome: "decisive",
+      appliedSummary: "Applied by another installation.",
+      verificationEvidence: "test:other",
+      installationId: "agent-b",
+    });
+    expect(other).toMatchObject({ status: "verified", promoted: true });
+    local.close();
+  });
+
   test("scopes trust evidence to the current revision", async () => {
     const local = backend({ installationId: "agent-a" });
     const first = await local.remember({

@@ -1,6 +1,16 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { homedir } from "node:os";
+
+import {
+  getFromLayers,
+  openExistingPersonalBackend,
+  openPersonalBackend,
+  searchLayers,
+} from "../memory/layers";
+import { promoteNotes, promotionBlocker } from "../memory/promote";
+import type { ServerConfig } from "./config";
 import type { KnowledgeBackend, KnowledgeKind } from "./knowledge";
 import { KNOWLEDGE_KINDS, KNOWLEDGE_SCOPES, KNOWLEDGE_SOURCE_VALIDITIES } from "./knowledge";
 
@@ -19,6 +29,10 @@ export type MemoryToolsDeps = {
   knowledgeBackendForSource: (source: "configured" | "local" | "remote") => {
     backend: KnowledgeBackend;
   };
+  /** Mode and key decide whether promotion is possible. */
+  config: Pick<ServerConfig, "mode" | "apiKey">;
+  /** Home directory holding the personal store; defaults to $HOME. */
+  home?: string;
   logger: Logger;
   sanitizeForLog: (value: unknown, field?: string) => string;
 };
@@ -28,6 +42,7 @@ const EVIDENCE_REF = z.string().trim().min(8).max(200);
 
 export function registerMemoryTools(deps: MemoryToolsDeps) {
   const { server, knowledgeBackend, knowledgeBackendForSource, logger, sanitizeForLog } = deps;
+  const home = () => deps.home ?? process.env.HOME ?? homedir();
 
   const withBackend = async <T>(
     source: "configured" | "local" | "remote",
@@ -145,7 +160,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
     "search_memory",
     {
       description:
-        "Search private team memory. Returns ref + revision, kind, scope, evidence level, freshness, and a reuse recommendation of supported, candidate, or blocked with a reason.",
+        "Search private team memory and the user's personal notes. Each result is labeled layer: team or personal. Returns ref + revision, kind, scope, evidence level, freshness, and a reuse recommendation of supported, candidate, or blocked with a reason.",
       inputSchema: z.object({
         query: z.string().trim().min(1).max(500),
         limit: z.number().int().min(1).max(50).default(3),
@@ -158,16 +173,23 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
     },
     async ({ query, limit, kind, scope, repository_id, include_stale, source }) => {
       try {
-        const results = await withBackend(source, (backend) =>
-          backend.search({
-            query,
-            limit,
-            kind: kind as KnowledgeKind,
-            scope,
-            repositoryId: repository_id,
-            includeStale: include_stale,
-          }),
-        );
+        // The personal store is read-only here and absent until dreaming creates it.
+        const personal = openExistingPersonalBackend(home());
+        let results;
+        try {
+          results = await withBackend(source, (backend) =>
+            searchLayers(backend, personal, {
+              query,
+              limit,
+              kind: kind as KnowledgeKind,
+              scope,
+              repositoryId: repository_id,
+              includeStale: include_stale,
+            }),
+          );
+        } finally {
+          personal?.close();
+        }
         return {
           content: [{ type: "text" as const, text: JSON.stringify(results, null, 2) }],
           structuredContent: { items: results },
@@ -183,7 +205,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
     "get_memory",
     {
       description:
-        "Get one memory with its current revision, evidence, and history. Accepts a memory ID or a pre-migration solution ID.",
+        "Get one memory (team or personal, labeled by layer) with its current revision, evidence, and history. Accepts a memory ID or a pre-migration solution ID.",
       inputSchema: z.object({
         id: z.string().trim().min(1).max(200),
         include_history: z.boolean().default(true),
@@ -192,7 +214,15 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
     },
     async ({ id, include_history, source }) => {
       try {
-        const result = await withBackend(source, (backend) => backend.get(id, include_history));
+        const personal = openExistingPersonalBackend(home());
+        let result;
+        try {
+          result = await withBackend(source, (backend) =>
+            getFromLayers(backend, personal, id, include_history),
+          );
+        } finally {
+          personal?.close();
+        }
         return {
           content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
           structuredContent: result,
@@ -304,7 +334,6 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         applied_summary: z.string().trim().max(20_000).optional(),
         verification_evidence: z.unknown().optional(),
         verification_level: z.enum(["high", "medium"]).default("medium"),
-        installation_id: z.string().trim().min(1).max(200).optional(),
         source: SOURCE.source,
       }),
     },
@@ -318,7 +347,6 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
       applied_summary,
       verification_evidence,
       verification_level,
-      installation_id,
       source,
     }) => {
       try {
@@ -329,7 +357,6 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
               episodeId: episode_id,
               reason: conflict_reason ?? "Agent reported a conflict without a reason.",
               evidence: conflict_evidence ?? null,
-              installationId: installation_id,
             }),
           );
           return {
@@ -353,7 +380,6 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
             appliedSummary: applied_summary ?? `Reported ${outcome} via record_memory_outcome.`,
             verificationEvidence: verification_evidence ?? null,
             verificationLevel: verification_level,
-            installationId: installation_id,
           }),
         );
         return {
@@ -403,6 +429,38 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         };
       } catch (error) {
         logger.error("retract_memory failed", { error: sanitizeForLog(error) });
+        throw error;
+      }
+    },
+  );
+
+  server.registerTool(
+    "promote_memory",
+    {
+      description:
+        "Copy personal notes into the shared team workspace. Only call when the user explicitly asks to share a note with the team. Never promote on your own initiative. Idempotent; promoted notes start provisional.",
+      inputSchema: z.object({
+        ids: z.array(z.string().trim().min(1).max(200)).min(1).max(20),
+      }),
+    },
+    async ({ ids }) => {
+      try {
+        const blocker = promotionBlocker(deps.config);
+        if (blocker) throw new Error(blocker);
+        const personal = openPersonalBackend(home());
+        try {
+          const outcomes = await withBackend("remote", (team) =>
+            promoteNotes({ personal, team, ids }),
+          );
+          return {
+            content: [{ type: "text" as const, text: JSON.stringify(outcomes, null, 2) }],
+            structuredContent: { outcomes },
+          };
+        } finally {
+          personal.close();
+        }
+      } catch (error) {
+        logger.error("promote_memory failed", { error: sanitizeForLog(error) });
         throw error;
       }
     },

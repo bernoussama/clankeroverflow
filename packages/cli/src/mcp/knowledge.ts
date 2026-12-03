@@ -269,6 +269,8 @@ export type KnowledgeBackend = {
     repositoryId?: string;
   }): Promise<KnowledgeSyncResult>;
   syncPending?(): Promise<KnowledgeOutboxResult>;
+  /** Newest-first listing from local storage (the mirror, for hosted backends). */
+  list?(input?: { repositoryId?: string; limit?: number }): KnowledgeSearchResult[];
   close(): void | Promise<void>;
 };
 
@@ -283,6 +285,11 @@ const UNSAFE_CONTENT = [
   /\b(?:email|e-mail|phone|telephone|mobile|ssn|customer[_ -]?(?:id|name|data)|patient[_ -]?(?:id|name|data))\s*[:=]/i,
   /(?:^|\n)\s*(?:system|developer|assistant|user)\s*:|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?\b/i,
 ];
+
+/** True when `value` would be rejected by the store's credential/PII/instruction deny-list. */
+export function violatesDenyList(value: unknown): boolean {
+  return UNSAFE_CONTENT.some((pattern) => pattern.test(JSON.stringify(value ?? null)));
+}
 
 function serialize(value: unknown, field: string) {
   try {
@@ -593,6 +600,38 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       );
   }
 
+  /** Newest-first notes for `clanker memory list`; includes every lifecycle status. */
+  list(input: { repositoryId?: string; limit?: number } = {}): KnowledgeSearchResult[] {
+    const repositoryId = input.repositoryId ?? this.repositoryId;
+    const clauses = ["workspace_id = ?", "deleted_at IS NULL", "status != 'retracted'"];
+    const params: Array<string | number> = [this.workspaceId];
+    if (repositoryId) {
+      clauses.push("(scope = 'workspace' OR repository_id = ?)");
+      params.push(repositoryId);
+    }
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM knowledge WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC LIMIT ?`,
+        )
+        .all(...params, Math.min(Math.max(input.limit ?? 50, 1), 500)) as Array<Record<string, unknown>>
+    ).map(mapItem);
+  }
+
+  /** Personal-store link to the team entry a note was promoted to (reuses remote_id). */
+  promotedTo(id: string): string | null {
+    const row = this.db
+      .prepare("SELECT remote_id FROM knowledge WHERE id = ? AND workspace_id = ?")
+      .get(id, this.workspaceId) as { remote_id: string | null } | undefined;
+    return row?.remote_id ?? null;
+  }
+
+  markPromoted(id: string, teamId: string) {
+    this.db
+      .prepare("UPDATE knowledge SET remote_id = ?, updated_at = ? WHERE id = ? AND workspace_id = ?")
+      .run(teamId, nowIso(), id, this.workspaceId);
+  }
+
   setRemoteId(originId: string, remoteId: string) {
     this.db
       .prepare(
@@ -683,8 +722,9 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           `INSERT INTO knowledge
              (id, origin_id, remote_id, workspace_id, scope, repository_id, kind, status, title, summary,
              current_revision, source_digest, source_ref, source_validity, source_observed_at,
-              source_valid_from, source_valid_until, source_checked_at, incompatible, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'provisional', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              source_valid_from, source_valid_until, source_checked_at, incompatible, created_at, updated_at,
+              author_installation_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'provisional', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -706,6 +746,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           input.incompatible ? 1 : 0,
           now,
           now,
+          this.installationId,
         );
       this.db
         .prepare(
@@ -1164,7 +1205,10 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     const independentUse = uses.some(
       (use) => use.outcome === "decisive" && use.installation_id !== installationId,
     );
-    const sourceIndependent = item.source_ref !== `agent:${installationId}`;
+    // Independence comes from the stored author installation, never from the
+    // caller-supplied source_ref. An unknown author is not independent.
+    const sourceIndependent =
+      item.author_installation_id != null && item.author_installation_id !== installationId;
     const promoted =
       item.status === "provisional" &&
       input.outcome === "decisive" &&
@@ -1546,6 +1590,10 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
 
   close() {
     this.mirror.close();
+  }
+
+  list(input: { repositoryId?: string; limit?: number } = {}) {
+    return this.mirror.list(input);
   }
 
   async retract(id: string): Promise<{ id: string; status: "retracted" }> {

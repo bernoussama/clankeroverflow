@@ -1,0 +1,166 @@
+import { spawn } from "node:child_process";
+import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+
+import { HOOKS_DISABLED_ENV } from "./paths";
+
+/**
+ * Sends one prompt to a model and returns its raw response text (JSON matching
+ * `schema`). Implementations must not give the model tools or side effects.
+ */
+export type DreamRunner = (prompt: string, schema: Record<string, unknown>) => Promise<string>;
+
+export type DreamAgent = "claude" | "codex";
+
+export type RunnerOptions = {
+  /** Directory the agent CLI starts in (the dream work dir). */
+  cwd: string;
+  /** Model name; empty uses the agent's default. */
+  model: string;
+  timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+};
+
+const DEFAULT_TIMEOUT_MS = 10 * 60_000;
+
+/** Mid-size model per agent when `dream.model` is empty. Codex uses the user's configured model. */
+export function defaultModel(agent: DreamAgent) {
+  return agent === "claude" ? "sonnet" : "";
+}
+
+export function onPath(binary: string, env: NodeJS.ProcessEnv = process.env) {
+  for (const dir of (env.PATH ?? "").split(delimiter).filter(Boolean)) {
+    try {
+      accessSync(join(dir, binary), constants.X_OK);
+      return true;
+    } catch {
+      // keep looking
+    }
+  }
+  return false;
+}
+
+/** `auto` prefers Claude Code, then Codex. Null when neither is installed. */
+export function resolveAgent(
+  setting: "auto" | DreamAgent,
+  env: NodeJS.ProcessEnv = process.env,
+): DreamAgent | null {
+  if (setting !== "auto") return onPath(setting, env) ? setting : null;
+  return (["claude", "codex"] as const).find((agent) => onPath(agent, env)) ?? null;
+}
+
+/**
+ * Spawn `bin args` with the prompt on stdin (then closed), cwd and hook-disabling
+ * env applied, killing it after the timeout. Resolves with stdout.
+ */
+function run(
+  bin: string,
+  args: string[],
+  stdin: string,
+  options: RunnerOptions,
+): Promise<string> {
+  mkdirSync(options.cwd, { recursive: true });
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, {
+      cwd: options.cwd,
+      env: { ...(options.env ?? process.env), [HOOKS_DISABLED_ENV]: "1" },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`${bin} timed out after ${options.timeoutMs ?? DEFAULT_TIMEOUT_MS}ms`));
+    }, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(stdout);
+      else reject(new Error(`${bin} exited with ${code}: ${(stderr || stdout).slice(-500)}`));
+    });
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(stdin);
+  });
+}
+
+/** Argument list for `claude -p`; exported for tests. */
+export function claudeArgs(model: string, schema: Record<string, unknown>) {
+  return [
+    "-p",
+    "--output-format",
+    "json",
+    "--json-schema",
+    JSON.stringify(schema),
+    "--model",
+    model || defaultModel("claude"),
+    // No built-in tools, skills, MCP servers, or saved session: a pure text call.
+    "--tools",
+    "",
+    "--disable-slash-commands",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+  ];
+}
+
+/** `claude -p` headless: JSON result envelope, structured output preferred. */
+export function claudeRunner(options: RunnerOptions): DreamRunner {
+  return async (prompt, schema) => {
+    const out = await run("claude", claudeArgs(options.model, schema), prompt, options);
+    const envelope = JSON.parse(out) as {
+      is_error?: boolean;
+      result?: string;
+      structured_output?: unknown;
+    };
+    if (envelope.is_error) throw new Error(`claude reported an error: ${String(envelope.result).slice(0, 300)}`);
+    if (envelope.structured_output !== undefined) return JSON.stringify(envelope.structured_output);
+    return envelope.result ?? "";
+  };
+}
+
+/** Argument list for `codex exec`; exported for tests. */
+export function codexArgs(model: string, cwd: string, schemaPath: string, outPath: string) {
+  return [
+    "exec",
+    "--output-schema",
+    schemaPath,
+    "--output-last-message",
+    outPath,
+    // Codex cannot disable its shell tool; the read-only sandbox bounds it.
+    "--sandbox",
+    "read-only",
+    "--ephemeral",
+    "--skip-git-repo-check",
+    "--color",
+    "never",
+    "--cd",
+    cwd,
+    ...(model ? ["--model", model] : []),
+    "-",
+  ];
+}
+
+/** `codex exec` headless: the final message is written to a temp file. */
+export function codexRunner(options: RunnerOptions): DreamRunner {
+  return async (prompt, schema) => {
+    const dir = mkdtempSync(join(tmpdir(), "clanker-dream-"));
+    try {
+      const schemaPath = join(dir, "schema.json");
+      const outPath = join(dir, "out.txt");
+      writeFileSync(schemaPath, JSON.stringify(schema));
+      await run("codex", codexArgs(options.model, options.cwd, schemaPath, outPath), prompt, options);
+      return readFileSync(outPath, "utf8");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+}
+
+export function createRunner(agent: DreamAgent, options: RunnerOptions): DreamRunner {
+  return agent === "claude" ? claudeRunner(options) : codexRunner(options);
+}

@@ -161,7 +161,7 @@ describe("CLI MCP server", () => {
   test("lists all MCP tools", async () => {
     const result = await client.listTools();
     const toolNames = result.tools.map((t) => t.name).sort();
-    // The agent-facing surface: six memory tools, the released solution
+    // The agent-facing surface: memory tools, the released solution
     // wrappers, and clanker_status (plan §3.7).
     expect(toolNames).toEqual([
       "clanker_status",
@@ -170,6 +170,7 @@ describe("CLI MCP server", () => {
       "get_solution",
       "learn_solution",
       "log_solution",
+      "promote_memory",
       "record_memory_outcome",
       "remember_memory",
       "retract_memory",

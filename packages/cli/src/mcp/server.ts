@@ -85,6 +85,7 @@ export function createMcpServer(config: ServerConfig = resolveConfig()) {
 
   registerMemoryTools({
     server,
+    config,
     knowledgeBackend,
     knowledgeBackendForSource,
     logger,

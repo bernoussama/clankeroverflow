@@ -358,6 +358,14 @@ function initializeKnowledgeSchema(db: LocalDb) {
   addColumn(db, "knowledge", "incompatible", "INTEGER NOT NULL DEFAULT 0");
   addColumn(db, "knowledge_revision", "incompatible", "INTEGER NOT NULL DEFAULT 0");
   migrateKnowledgeEnums(db);
+  // Trust independence derives from the creating installation. Backfill from
+  // the `agent:<installationId>` default source_ref; other rows stay unknown.
+  if (!hasColumn(db, "knowledge", "author_installation_id")) {
+    db.exec("ALTER TABLE knowledge ADD COLUMN author_installation_id TEXT");
+    db.exec(
+      "UPDATE knowledge SET author_installation_id = substr(source_ref, 7) WHERE source_ref LIKE 'agent:%'",
+    );
+  }
   addColumn(db, "knowledge_use", "revision_id", "TEXT");
   addColumn(db, "knowledge_conflict", "revision_id", "TEXT");
   addColumn(db, "knowledge_pending_queue", "workspace_id", "TEXT NOT NULL DEFAULT 'default'");
