@@ -105,6 +105,9 @@ export function claudeArgs(model: string, schema: Record<string, unknown>) {
     "--disable-slash-commands",
     "--strict-mcp-config",
     "--no-session-persistence",
+    // Skip the user's settings (hooks, plugins) but keep auth; a dream workdir has no project settings.
+    "--setting-sources",
+    "project",
   ];
 }
 
