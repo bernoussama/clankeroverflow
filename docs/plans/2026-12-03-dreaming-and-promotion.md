@@ -97,6 +97,29 @@ is deferred until there is enough promoted content to need it.
   triggers capture or another dream; promotion requires an explicit action.
 - **Cost:** time and model calls per dream run, recorded.
 
+## Results
+
+`pnpm eval:dream`, 26 batches over 5 repos, 15 questions whose answers lie in
+the dreamed range, Opus as grader. "Supported" is the share of notes fully
+backed by their cited messages (target 90%); the answer columns count correct
+answers out of 15. Session search does not depend on notes, so its 9-12
+spread is grader noise.
+
+| Dreaming model, prompt | Notes | Supported | Index only | Notes search | Session search |
+|---|---|---|---|---|---|
+| Sonnet, v1 (original) | 118 | 45% | 2 | 9 | 10 |
+| Sonnet, v2 (takeaway titles, cited-only claims) | 95 | 60% | 9 | 13 | 12 |
+| DeepSeek V4.1 Flash, v2 | 207 | 59% | 7 | 12 | 11 |
+| GLM 5.3 Flash, v2 | 103 | 29% | 8 | 11 | 9 |
+| DeepSeek V4.1 Flash, v3 | 186 | 52% | 5 | 10 | 12 |
+| GLM 5.3 Flash, v3 | 94 | 38% | 4 | 8 | 11 |
+
+v3 added "cite the message for each specific" and a title cap. It helped
+GLM's faithfulness, hurt DeepSeek's, and lowered answers for both, so v2 is
+kept. Notes that miss full support almost always add a general rule, cause,
+or exact detail that the cited messages do not contain. Zero secrets and
+zero recursive transcripts in every run. The 90% target is not met.
+
 ## Out of scope
 
 Server-side model calls, embeddings, OpenCode transcripts, a web UI for
