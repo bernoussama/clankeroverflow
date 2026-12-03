@@ -9,5 +9,7 @@ export default defineConfig({
   ],
   format: ["esm"],
   clean: true,
+  // memory-core is a private workspace package that ships raw TS; inline it.
+  deps: { alwaysBundle: [/^@clankeroverflow\/memory-core/] },
   outDir: "dist",
 });

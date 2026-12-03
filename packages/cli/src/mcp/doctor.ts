@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import os from "node:os";
 
+import packageJson from "../../package.json";
 import { resolveConfig } from "./config";
 import { openLocalDb } from "./local-db";
 import { pendingSolutionsMigrationCount } from "./solutions-migration";
@@ -66,7 +67,6 @@ function opencodeInstalled(configDir: string) {
 export async function gatherKnowledgeDoctor(
   options: { localDbPath?: string } = {},
 ): Promise<KnowledgeDoctorReport> {
-  const packageJson = (await import("../../package.json")).default as { version: string };
   const config = resolveConfig({
     ...(options.localDbPath ? { CLANKER_LOCAL_DB: options.localDbPath } : {}),
   });

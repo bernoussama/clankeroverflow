@@ -334,9 +334,6 @@ importers:
 
   packages/cli:
     dependencies:
-      '@clankeroverflow/memory-core':
-        specifier: workspace:*
-        version: link:../memory-core
       '@modelcontextprotocol/sdk':
         specifier: ^1.27.1
         version: 1.29.0(zod@4.4.3)
@@ -365,6 +362,9 @@ importers:
       '@clankeroverflow/api':
         specifier: workspace:*
         version: link:../api
+      '@clankeroverflow/memory-core':
+        specifier: workspace:*
+        version: link:../memory-core
       '@types/better-sqlite3':
         specifier: 7.6.13
         version: 7.6.13
