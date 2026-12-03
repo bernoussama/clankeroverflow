@@ -50,22 +50,28 @@ collector-computed, never model-asserted. Secrets: transcript text is
 already redacted; notes also pass the existing knowledge deny-list.
 
 **Index (injected context).** One file per repo and layer, e.g.
-`memory/<repo-hash>/personal.md`, at most 200 lines / 25 KB. Each line is a
-one-sentence fact or rule with the note id for details. The SessionStart
+`memory/<repo-hash>/personal.md`, at most 200 lines / 25 KB. Each line is
+built by our code from the note's kind and title, with the note id for
+details; the model only chooses which notes are listed and in what order.
+When no live notes remain, the file is removed. The SessionStart
 hook injects the personal and team indexes (Claude Code and Codex both
 support `additionalContext`). Small on purpose: a wrong line here reaches
 every session.
 
 **Retrieval.** `search_memory` searches team and personal notes and labels
-which is which.
+which is which. Personal results are limited to the repo the MCP server runs
+in (its sessions repo key); personal notes from other repos never appear.
 
 ## Step 3: team promotion
 
 **Explicit only.** Personal notes never reach the team automatically.
-`clanker memory promote <id...>` (and a `promote_memory` MCP tool the agent
-calls only when the user asks) copies a personal note into the team
-workspace through the existing `remember` API. `origin_id` = personal note
-id, so promotion is idempotent. The personal note records where it went.
+`clanker memory promote <id...>` copies a personal note into the team
+workspace through the existing `remember` API. There is no MCP tool for it:
+promotion is a CLI action the user takes. `origin_id` = personal note id, so
+promotion is idempotent. The personal note records where it went. The
+personal note's repository is a local path, which is never sent: a
+promoted note is repository-scoped to the configured `repositoryId` when one
+is set, else workspace-scoped.
 
 **Trust.** Promoted notes enter the existing lifecycle as `provisional`.
 They become `verified` only through independent use. A pre-existing hole
@@ -95,3 +101,14 @@ is deferred until there is enough promoted content to need it.
 
 Server-side model calls, embeddings, OpenCode transcripts, a web UI for
 promotion.
+
+## Known limits
+
+- Older CLIs whose config schema is strict reject the `sessions` and `dream`
+  keys a newer CLI writes to the shared config file. Mixing versions on one
+  machine can make the older one fail to load its config.
+- Legacy notes created before `author_installation_id` existed had their
+  author backfilled from `source_ref` when it looked like `agent:<id>`. That
+  value was caller-set, so independence for those notes rests on an
+  unauthenticated claim. Notes with no such ref have a NULL author and are
+  never independently sourced.

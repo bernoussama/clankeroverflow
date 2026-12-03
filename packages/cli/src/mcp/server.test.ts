@@ -170,7 +170,6 @@ describe("CLI MCP server", () => {
       "get_solution",
       "learn_solution",
       "log_solution",
-      "promote_memory",
       "record_memory_outcome",
       "remember_memory",
       "retract_memory",

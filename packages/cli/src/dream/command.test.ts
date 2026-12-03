@@ -39,7 +39,7 @@ function seed(messages: number) {
 
 const answer = JSON.stringify({
   ops: [{ op: "remember", id: null, kind: "fact", title: "Tests run with pnpm", content: "Use pnpm test.", reason: null, evidence: ["m1"] }],
-  index: [{ text: "Tests run with pnpm", noteRef: "op0" }],
+  index: ["op0"],
 });
 
 beforeEach(() => {

@@ -118,6 +118,21 @@ describe.skipIf(!reachable)("knowledge verification independence (Postgres)", ()
     expect(result.status).toBe("verified");
   });
 
+  test("a revision by another installation makes the reviser the author", async () => {
+    const note = (await remember("inst-a", "revised note")) as { id: string };
+    await as("inst-b").knowledge.revise({
+      knowledgeId: note.id,
+      kind: "fact",
+      title: "revised note",
+      content: { body: "rewritten by b" },
+      sourceDigest: "digest-revised",
+    });
+    const own = (await use("inst-b", note.id)) as { status: string };
+    expect(own.status).toBe("provisional");
+    const other = (await use("inst-a", note.id)) as { status: string };
+    expect(other.status).toBe("verified");
+  });
+
   test("a note with unknown author is never independently sourced", async () => {
     const note = await remember("inst-a", "legacy note");
     await pool.query(`UPDATE knowledge SET author_installation_id = NULL WHERE id = $1`, [note.id]);

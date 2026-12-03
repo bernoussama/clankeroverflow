@@ -30,7 +30,14 @@ export async function promoteNotes(input: {
   personal: LocalKnowledgeBackend;
   team: KnowledgeBackend;
   ids: string[];
+  /**
+   * Team repository id (config.repositoryId). Personal notes store a local
+   * repo path, which is never sent: notes are repository-scoped to this id
+   * when set, else workspace-scoped with no repository.
+   */
+  repositoryId?: string;
 }): Promise<PromoteOutcome[]> {
+  const repositoryId = input.repositoryId || undefined;
   const outcomes: PromoteOutcome[] = [];
   for (const id of input.ids) {
     try {
@@ -44,8 +51,8 @@ export async function promoteNotes(input: {
         summary: item.summary ?? undefined,
         content: detail.content ?? null,
         sourceDigest: item.sourceDigest || createHash("sha256").update(JSON.stringify(detail.content ?? null)).digest("hex"),
-        scope: item.scope,
-        repositoryId: item.repositoryId ?? undefined,
+        scope: repositoryId ? "repository" : "workspace",
+        repositoryId,
         provenance: { promotedFrom: "personal", personalId: item.id },
       });
       // A queued result carries a local mirror id, not the team id; the

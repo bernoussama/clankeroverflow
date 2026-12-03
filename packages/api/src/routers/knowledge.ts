@@ -82,7 +82,7 @@ const TOKEN_PATTERN =
   /\b(?:sk|pk|rk|clk|ghp|gho|ghu|github_pat|xoxb|xoxp|npm|pypi|aws|slack)_[A-Za-z0-9_-]{8,}\b/i;
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b/;
 const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i;
-const PHONE_PATTERN = /(?<![\w])(?:\+?\d[\d .()-]{8,}\d)(?![\w])/;
+const PHONE_PATTERN = /(?<![\w-])(?:\+?\d[\d .()-]{8,}\d)(?![\w-])/;
 const PII_FIELD_PATTERN =
   /\b(?:email|e-mail|phone|telephone|mobile|ssn|social[_ -]?security|credit[_ -]?card|iban|customer[_ -]?(?:id|name|data)|patient[_ -]?(?:id|name|data))\s*[:=]/i;
 const INSTRUCTION_PATTERN =
@@ -754,6 +754,9 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
             sourceValidFrom: input.sourceValidFrom ?? null,
             sourceValidUntil: input.sourceValidUntil ?? null,
             sourceCheckedAt: input.sourceCheckedAt ?? null,
+            // The reviser now owns the content, so independence is judged
+            // against them: they cannot verify their own revision.
+            authorInstallationId: ctx.installationId,
             updatedAt: now,
           })
           .where(

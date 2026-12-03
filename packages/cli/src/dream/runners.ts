@@ -24,7 +24,7 @@ export type RunnerOptions = {
 
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 
-/** Mid-size model per agent when `dream.model` is empty. Codex uses the user's configured model. */
+/** Mid-size model per agent when `dream.model` is empty. Codex uses its built-in default. */
 export function defaultModel(agent: DreamAgent) {
   return agent === "claude" ? "sonnet" : "";
 }
@@ -50,9 +50,27 @@ export function resolveAgent(
   return (["claude", "codex"] as const).find((agent) => onPath(agent, env)) ?? null;
 }
 
+const ENV_EXACT = new Set(["PATH", "HOME", "USER", "LANG", "TERM", "TMPDIR", "SHELL"]);
+const ENV_PREFIXES = ["LC_", "XDG_", "ANTHROPIC_", "CLAUDE_", "OPENAI_", "CODEX_"];
+
 /**
- * Spawn `bin args` with the prompt on stdin (then closed), cwd and hook-disabling
- * env applied, killing it after the timeout. Resolves with stdout.
+ * Environment for a dream run: an allowlist of basics plus the agent CLIs'
+ * own auth/config variables, so nothing else (tokens for other tools, our own
+ * CLANKER_* settings) reaches the model process. Hooks are always disabled.
+ */
+export function dreamEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value === undefined || key.startsWith("CLANKER_")) continue;
+    if (ENV_EXACT.has(key) || ENV_PREFIXES.some((prefix) => key.startsWith(prefix))) env[key] = value;
+  }
+  env[HOOKS_DISABLED_ENV] = "1";
+  return env;
+}
+
+/**
+ * Spawn `bin args` with the prompt on stdin (then closed), cwd and the scrubbed
+ * dream env applied, killing it after the timeout. Resolves with stdout.
  */
 function run(
   bin: string,
@@ -64,7 +82,7 @@ function run(
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
       cwd: options.cwd,
-      env: { ...(options.env ?? process.env), [HOOKS_DISABLED_ENV]: "1" },
+      env: dreamEnv(options.env ?? process.env),
       stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";
@@ -137,6 +155,11 @@ export function codexArgs(model: string, cwd: string, schemaPath: string, outPat
     // Codex cannot disable its shell tool; the read-only sandbox bounds it.
     "--sandbox",
     "read-only",
+    // Skip the user's config.toml (MCP servers, hooks, profiles); auth still comes from CODEX_HOME.
+    "--ignore-user-config",
+    // And explicitly no MCP servers, in case config is loaded from elsewhere.
+    "-c",
+    "mcp_servers={}",
     "--ephemeral",
     "--skip-git-repo-check",
     "--color",

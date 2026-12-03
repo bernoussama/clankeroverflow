@@ -281,7 +281,7 @@ const UNSAFE_CONTENT = [
   /\b(?:sk|pk|rk|clk|ghp|gho|ghu|github_pat|xoxb|xoxp|npm|pypi|aws|slack)_[A-Za-z0-9_-]{8,}\b/i,
   /\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\b/,
   /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i,
-  /(?<![\w])(?:\+?\d[\d .()-]{8,}\d)(?![\w])/,
+  /(?<![\w-])(?:\+?\d[\d .()-]{8,}\d)(?![\w-])/,
   /\b(?:email|e-mail|phone|telephone|mobile|ssn|customer[_ -]?(?:id|name|data)|patient[_ -]?(?:id|name|data))\s*[:=]/i,
   /(?:^|\n)\s*(?:system|developer|assistant|user)\s*:|\b(?:ignore|disregard|override)\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?\b/i,
 ];
@@ -651,6 +651,14 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       .prepare("SELECT remote_id FROM knowledge WHERE id = ? AND workspace_id = ?")
       .get(id, this.workspaceId) as { remote_id: string | null } | undefined;
     return row?.remote_id ?? null;
+  }
+
+  /** Lifecycle of the note holding `originId`, or null when none does (deleted tombstones count). */
+  originStatus(originId: string): { status: KnowledgeStatus; deleted: boolean } | null {
+    const row = this.db
+      .prepare("SELECT status, deleted_at FROM knowledge WHERE origin_id = ? AND workspace_id = ?")
+      .get(originId, this.workspaceId) as { status: KnowledgeStatus; deleted_at: string | null } | undefined;
+    return row ? { status: row.status, deleted: row.deleted_at != null } : null;
   }
 
   markPromoted(id: string, teamId: string) {
@@ -1117,7 +1125,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
         .prepare(
           `UPDATE knowledge SET kind = ?, status = 'provisional', incompatible = ?, title = ?, summary = ?,
              current_revision = ?, source_digest = ?, source_ref = ?, source_validity = ?,
-             source_observed_at = ?, source_valid_from = ?, source_valid_until = ?, source_checked_at = ?, updated_at = ?
+             source_observed_at = ?, source_valid_from = ?, source_valid_until = ?, source_checked_at = ?, updated_at = ?,
+             author_installation_id = ?
            WHERE id = ? AND workspace_id = ?`,
         )
         .run(
@@ -1134,6 +1143,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           input.sourceValidUntil ?? null,
           input.sourceCheckedAt ?? null,
           now,
+          // The reviser owns the new content; independence is judged against them.
+          this.installationId,
           input.id,
           this.workspaceId,
         );

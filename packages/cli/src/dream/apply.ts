@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { EXCERPT_MAX_BYTES } from "@clankeroverflow/memory-core";
 
 import { violatesDenyList, type LocalKnowledgeBackend } from "../mcp/knowledge";
-import type { NoteView } from "./notes";
+import { NOTE_CONTENT_CHARS, type NoteView } from "./notes";
 import type { DreamOp } from "./schema";
 import type { Batch, BatchMessage } from "./state";
 
@@ -11,19 +11,25 @@ export type ApplyCounts = {
   remembered: number;
   revised: number;
   retracted: number;
-  /** remember matched an existing dream note with the same kind and title. */
+  /** remember matched a live dream note with the same kind, title and content. */
   duplicates: number;
   /** Skipped by the knowledge deny-list. */
   denied: number;
+  /** revise/retract of a note that changed or went away since the prompt was built. */
+  conflicts: number;
+  /** Unexpected errors. */
   failed: number;
 };
+
+/** A live note after this batch, for rendering the index. */
+export type LiveNote = { kind: string; title: string };
 
 export type ApplyResult = {
   counts: ApplyCounts;
   /** Note id behind each applied remember op, by op idx (for index `op<k>` refs). */
   createdByIdx: Map<number, string>;
-  /** Note ids retracted by this batch. */
-  retractedIds: Set<string>;
+  /** Live notes this batch knows of (prompt notes and remembered ones, minus retracted), by id. */
+  live: Map<string, LiveNote>;
   errors: string[];
 };
 
@@ -33,6 +39,7 @@ export const emptyCounts = (): ApplyCounts => ({
   retracted: 0,
   duplicates: 0,
   denied: 0,
+  conflicts: 0,
   failed: 0,
 });
 
@@ -43,10 +50,27 @@ function clipExcerpt(text: string) {
   return out;
 }
 
-/** Stable per (repo, kind, title) so a replay after a crash reuses the note instead of duplicating it. */
-function originIdFor(repo: string, kind: string, title: string) {
-  return `dream:${createHash("sha256").update(`${repo}\0${kind}\0${title.toLowerCase()}`).digest("hex").slice(0, 32)}`;
+const RETIRED = new Set(["retracted", "superseded", "reverted"]);
+const MAX_GENERATIONS = 100;
+
+/**
+ * Origin id for a new dream note: stable per (repo, kind, title) so a replay
+ * after a crash reuses the note instead of duplicating it. When that origin
+ * belongs to a retired (retracted, superseded, reverted or deleted) note, a
+ * generation suffix gives the new note a fresh origin instead of resurrecting it.
+ */
+function originIdFor(backend: LocalKnowledgeBackend, repo: string, kind: string, title: string) {
+  const base = `dream:${createHash("sha256").update(`${repo}\0${kind}\0${title.toLowerCase()}`).digest("hex").slice(0, 32)}`;
+  for (let gen = 0; gen < MAX_GENERATIONS; gen++) {
+    const originId = gen === 0 ? base : `${base}:${gen}`;
+    const existing = backend.originStatus(originId);
+    if (!existing || (!existing.deleted && !RETIRED.has(existing.status))) return originId;
+  }
+  throw new Error("too many retired notes with this title");
 }
+
+const STALE = /revision is stale|Knowledge item not found/;
+const titleKey = (kind: string, title: string) => `${kind}\0${title.trim().toLowerCase()}`;
 
 export type ApplyContext = {
   backend: LocalKnowledgeBackend;
@@ -60,13 +84,14 @@ export type ApplyContext = {
  * Apply validated ops to the personal store. Each cited message is recorded in
  * the evidence ledger by us (sessionId = sessions.db session, excerpt = message
  * text), so digests are collector-computed. A failing op is counted and skipped;
- * it never aborts the batch.
+ * it never aborts the batch. Expected outcomes (deny-list, duplicates, notes
+ * changed since the prompt) are counted separately from real failures.
  */
 export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<ApplyResult> {
   const result: ApplyResult = {
     counts: emptyCounts(),
     createdByIdx: new Map(),
-    retractedIds: new Set(),
+    live: new Map(),
     errors: [],
   };
   const messages = new Map(ctx.batch.messages.map((m) => [m.alias, m]));
@@ -107,6 +132,34 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
     };
   };
 
+  // Live notes by id and by (kind, title); updated as ops apply so later ops
+  // in the same batch see earlier ones.
+  type Tracked = { id: string; kind: string; title: string; content: string; revision: number };
+  const byId = new Map<string, Tracked>(ctx.notes.map((n) => [n.id, { ...n }]));
+  const byTitle = new Map<string, Tracked>([...byId.values()].map((n) => [titleKey(n.kind, n.title), n]));
+  const conflict = (op: DreamOp, why: string) => {
+    result.counts.conflicts += 1;
+    result.errors.push(`conflict: ${op.op} op ${op.idx}: ${why}`);
+  };
+
+  const revise = async (note: Tracked, content: string, reason: string, evidence: string[]) => {
+    const ev = evidenceFor(evidence);
+    const revised = await ctx.backend.revise({
+      id: note.id,
+      expectedRevision: note.revision,
+      kind: note.kind as "fix" | "fact" | "decision",
+      title: note.title,
+      content,
+      sourceDigest: ev.sourceDigest,
+      sourceRef: ev.sourceRef,
+      evidenceRefs: ev.refs,
+      sessionId: ev.sessionId,
+      provenance: { ...ev.provenance, reason },
+    });
+    note.revision = revised.revision;
+    note.content = content.slice(0, NOTE_CONTENT_CHARS);
+  };
+
   for (const op of ops) {
     try {
       if (op.op === "remember") {
@@ -114,9 +167,21 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
           result.counts.denied += 1;
           continue;
         }
+        const live = byTitle.get(titleKey(op.kind, op.title));
+        if (live) {
+          // Same title as a live note: identical content is a duplicate, new content revises it.
+          result.createdByIdx.set(op.idx, live.id);
+          if (op.content.slice(0, NOTE_CONTENT_CHARS) === live.content) {
+            result.counts.duplicates += 1;
+          } else {
+            await revise(live, op.content, "remembered again with new content", op.evidence);
+            result.counts.revised += 1;
+          }
+          continue;
+        }
         const ev = evidenceFor(op.evidence);
         const stored = await ctx.backend.remember({
-          originId: originIdFor(ctx.repo, op.kind, op.title),
+          originId: originIdFor(ctx.backend, ctx.repo, op.kind, op.title),
           kind: op.kind,
           title: op.title,
           content: op.content,
@@ -129,39 +194,47 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
           provenance: ev.provenance,
         });
         result.createdByIdx.set(op.idx, stored.id);
+        const tracked = {
+          id: stored.id,
+          kind: op.kind,
+          title: op.title,
+          content: op.content.slice(0, NOTE_CONTENT_CHARS),
+          revision: stored.revision,
+        };
+        byId.set(tracked.id, tracked);
+        byTitle.set(titleKey(op.kind, op.title), tracked);
         if (stored.reused) result.counts.duplicates += 1;
         else result.counts.remembered += 1;
-      } else if (op.op === "revise") {
-        const note = notes.get(op.id)!;
-        if (violatesDenyList(op.content)) {
-          result.counts.denied += 1;
+      } else {
+        const note = byId.get(notes.get(op.id)!.id);
+        if (!note) {
+          conflict(op, "note was already retracted in this batch");
           continue;
         }
-        const ev = evidenceFor(op.evidence);
-        await ctx.backend.revise({
-          id: note.id,
-          expectedRevision: note.revision,
-          kind: note.kind as "fix" | "fact" | "decision",
-          title: note.title,
-          content: op.content,
-          sourceDigest: ev.sourceDigest,
-          sourceRef: ev.sourceRef,
-          evidenceRefs: ev.refs,
-          sessionId: ev.sessionId,
-          provenance: { ...ev.provenance, reason: op.reason },
-        });
-        result.counts.revised += 1;
-      } else {
-        const note = notes.get(op.id)!;
-        await ctx.backend.retract(note.id);
-        result.retractedIds.add(note.id);
-        result.counts.retracted += 1;
+        if (op.op === "revise") {
+          if (violatesDenyList(op.content) || violatesDenyList(op.reason)) {
+            result.counts.denied += 1;
+            continue;
+          }
+          await revise(note, op.content, op.reason, op.evidence);
+          result.counts.revised += 1;
+        } else {
+          await ctx.backend.retract(note.id);
+          byId.delete(note.id);
+          byTitle.delete(titleKey(note.kind, note.title));
+          result.counts.retracted += 1;
+        }
       }
     } catch (error) {
-      result.counts.failed += 1;
-      result.errors.push(`${op.op}: ${error instanceof Error ? error.message : String(error)}`);
+      const message = error instanceof Error ? error.message : String(error);
+      // A note edited or removed since the prompt was built is expected, not a failure.
+      if (op.op !== "remember" && STALE.test(message)) conflict(op, message);
+      else {
+        result.counts.failed += 1;
+        result.errors.push(`failed: ${op.op} op ${op.idx}: ${message}`);
+      }
     }
   }
+  for (const note of byId.values()) result.live.set(note.id, { kind: note.kind, title: note.title });
   return result;
 }
-

@@ -130,4 +130,36 @@ describe("knowledgeRouter", () => {
       expect(result).toMatchObject({ promoted: false });
     });
   });
+
+  test("revise makes the reviser the author for independence", async () => {
+    const updates: Array<Record<string, unknown>> = [];
+    const current = {
+      id: "k1",
+      workspaceId: "workspace-a",
+      currentRevision: 1,
+      scope: "workspace",
+      repositoryId: null,
+      sourceRef: "agent:installation-b",
+      authorInstallationId: "installation-b",
+    };
+    const select: any = { from: () => select, where: () => select, limit: () => Promise.resolve([current]) };
+    const tx = {
+      insert: () => ({ values: () => Promise.resolve() }),
+      update: () => ({
+        set: (value: Record<string, unknown>) => {
+          updates.push(value);
+          return { where: () => Promise.resolve() };
+        },
+      }),
+    };
+    const db = { select: () => select, transaction: (fn: (t: unknown) => Promise<void>) => fn(tx) };
+    await caller({ db }).knowledge.revise({
+      knowledgeId: "k1",
+      kind: "fact",
+      title: "Revised",
+      content: { body: "new" },
+      sourceDigest: "sha256:new",
+    });
+    expect(updates[0]).toMatchObject({ authorInstallationId: "installation-a" });
+  });
 });

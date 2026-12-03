@@ -3,20 +3,15 @@ import { z } from "zod";
 
 import { homedir } from "node:os";
 
-import {
-  getFromLayers,
-  openExistingPersonalBackend,
-  openPersonalBackend,
-  searchLayers,
-} from "../memory/layers";
-import { promoteNotes, promotionBlocker } from "../memory/promote";
-import type { ServerConfig } from "./config";
+import { getFromLayers, openExistingPersonalBackend, searchLayers } from "../memory/layers";
+import { repoKey } from "../sessions/repo-key";
 import type { KnowledgeBackend, KnowledgeKind } from "./knowledge";
 import { KNOWLEDGE_KINDS, KNOWLEDGE_SCOPES, KNOWLEDGE_SOURCE_VALIDITIES } from "./knowledge";
 
 /**
  * The agent-facing memory surface (plan §3.7): six tools that retire the
- * `*_knowledge` generation. `record_memory_outcome` folds applied-use,
+ * `*_knowledge` generation. Promotion of personal notes is deliberately not a
+ * tool; it is CLI-only (`clanker memory promote`). `record_memory_outcome` folds applied-use,
  * conflict, and (for migrated solutions) dismissal signals into one
  * outcome record.
  */
@@ -29,10 +24,10 @@ export type MemoryToolsDeps = {
   knowledgeBackendForSource: (source: "configured" | "local" | "remote") => {
     backend: KnowledgeBackend;
   };
-  /** Mode and key decide whether promotion is possible. */
-  config: Pick<ServerConfig, "mode" | "apiKey">;
   /** Home directory holding the personal store; defaults to $HOME. */
   home?: string;
+  /** Sessions repo key personal notes are limited to; defaults to repoKey(process.cwd()). */
+  personalRepo?: string | null;
   logger: Logger;
   sanitizeForLog: (value: unknown, field?: string) => string;
 };
@@ -43,6 +38,8 @@ const EVIDENCE_REF = z.string().trim().min(8).max(200);
 export function registerMemoryTools(deps: MemoryToolsDeps) {
   const { server, knowledgeBackend, knowledgeBackendForSource, logger, sanitizeForLog } = deps;
   const home = () => deps.home ?? process.env.HOME ?? homedir();
+  let cachedRepo: string | null | undefined = deps.personalRepo;
+  const personalRepo = () => (cachedRepo === undefined ? (cachedRepo = repoKey(process.cwd())) : cachedRepo);
 
   const withBackend = async <T>(
     source: "configured" | "local" | "remote",
@@ -185,7 +182,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
               scope,
               repositoryId: repository_id,
               includeStale: include_stale,
-            }),
+            }, personalRepo()),
           );
         } finally {
           personal?.close();
@@ -218,7 +215,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         let result;
         try {
           result = await withBackend(source, (backend) =>
-            getFromLayers(backend, personal, id, include_history),
+            getFromLayers(backend, personal, id, include_history, personalRepo()),
           );
         } finally {
           personal?.close();
@@ -429,38 +426,6 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         };
       } catch (error) {
         logger.error("retract_memory failed", { error: sanitizeForLog(error) });
-        throw error;
-      }
-    },
-  );
-
-  server.registerTool(
-    "promote_memory",
-    {
-      description:
-        "Copy personal notes into the shared team workspace. Only call when the user explicitly asks to share a note with the team. Never promote on your own initiative. Idempotent; promoted notes start provisional.",
-      inputSchema: z.object({
-        ids: z.array(z.string().trim().min(1).max(200)).min(1).max(20),
-      }),
-    },
-    async ({ ids }) => {
-      try {
-        const blocker = promotionBlocker(deps.config);
-        if (blocker) throw new Error(blocker);
-        const personal = openPersonalBackend(home());
-        try {
-          const outcomes = await withBackend("remote", (team) =>
-            promoteNotes({ personal, team, ids }),
-          );
-          return {
-            content: [{ type: "text" as const, text: JSON.stringify(outcomes, null, 2) }],
-            structuredContent: { outcomes },
-          };
-        } finally {
-          personal.close();
-        }
-      } catch (error) {
-        logger.error("promote_memory failed", { error: sanitizeForLog(error) });
         throw error;
       }
     },

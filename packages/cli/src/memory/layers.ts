@@ -54,32 +54,49 @@ export function mergeLayers(
   return scored.sort((a, b) => b.score - a.score).slice(0, limit).map((entry) => entry.item);
 }
 
-/** Search team and personal stores; a missing personal store means team only. */
+/**
+ * Search team and personal stores; a missing personal store means team only.
+ * Personal notes are repo-local: only notes stored under `personalRepo` (the
+ * sessions repo key of the caller's cwd) are returned, none outside a repo.
+ */
 export async function searchLayers(
   team: KnowledgeBackend,
   personal: KnowledgeBackend | undefined,
   input: SearchKnowledgeInput,
+  personalRepo: string | null,
 ): Promise<LayeredResult[]> {
   const [teamResults, personalResults] = await Promise.all([
     team.search(input),
-    personal ? personal.search(input).catch(() => []) : [],
+    personal && personalRepo
+      ? personal
+          .search({ ...input, scope: "repository", repositoryId: personalRepo })
+          .then((items) => items.filter((item) => item.repositoryId === personalRepo))
+          .catch(() => [])
+      : [],
   ]);
   return mergeLayers(teamResults, personalResults, input.limit);
 }
 
-/** Resolve an id from the team store first, then the personal store. */
+/**
+ * Resolve an id from the team store first, then the personal store. A personal
+ * note from another repo (or any personal note when `personalRepo` is null) is
+ * reported as not found.
+ */
 export async function getFromLayers(
   team: KnowledgeBackend,
   personal: KnowledgeBackend | undefined,
   id: string,
-  includeHistory?: boolean,
+  includeHistory: boolean | undefined,
+  personalRepo: string | null,
 ): Promise<LayeredDetail> {
   try {
     return { ...(await team.get(id, includeHistory)), layer: "team" };
   } catch (teamError) {
-    if (!personal) throw teamError;
+    if (!personal || !personalRepo) throw teamError;
     try {
-      return { ...(await personal.get(id, includeHistory)), layer: "personal" };
+      const detail = await personal.get(id, includeHistory);
+      if (detail.item.repositoryId !== personalRepo) throw teamError;
+      return { ...detail, layer: "personal" };
     } catch {
       throw teamError;
     }

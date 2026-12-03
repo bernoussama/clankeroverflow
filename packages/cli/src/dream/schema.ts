@@ -7,7 +7,9 @@ import { z } from "zod";
  *
  * Ids in the wire format are per-prompt aliases: `m<k>` for transcript
  * messages, `n<k>` for existing notes, and `op<k>` (index into `ops`) in
- * `index[].noteRef` for notes created by this very response.
+ * `index` for notes created by this very response. The index is a list of
+ * note refs only: our code renders each line from the note's kind and title,
+ * so no model-written text reaches injected context.
  */
 const wireOp = z.object({
   op: z.enum(["remember", "revise", "retract"]),
@@ -27,11 +29,14 @@ const wireOp = z.object({
 
 export const INDEX_MAX_ENTRIES = 40;
 export const INDEX_TEXT_MAX_CHARS = 300;
+/** Message kind a remember/revise op must cite at least once (user or assistant prose). */
+const TEXT_KIND = "text";
 const MAX_OPS = 30;
 
 export const dreamWireSchema = z.object({
   ops: z.array(wireOp),
-  index: z.array(z.object({ text: z.string(), noteRef: z.string() })),
+  /** Note refs (`n<k>` or `op<k>`), most useful first. */
+  index: z.array(z.string()),
 });
 
 /** JSON Schema handed to the runners. */
@@ -53,17 +58,16 @@ export type DreamOp =
   | { op: "revise"; idx: number; id: string; content: string; reason: string; evidence: string[] }
   | { op: "retract"; idx: number; id: string; reason: string; evidence: string[] };
 
-export type DreamIndexEntry = { text: string; noteRef: string };
-
 export type DreamOutput = {
   ops: DreamOp[];
-  index: DreamIndexEntry[];
+  /** Validated note refs in the model's order. */
+  index: string[];
   /** Human-readable reasons for each op or index entry that was dropped. */
   rejected: string[];
 };
 
-/** What the model was shown; anything else it cites is invalid. */
-export type KnownIds = { messages: ReadonlySet<string>; notes: ReadonlySet<string> };
+/** What the model was shown (message alias -> message kind); anything else it cites is invalid. */
+export type KnownIds = { messages: ReadonlyMap<string, string>; notes: ReadonlySet<string> };
 
 /** Pull a JSON object out of raw model text (plain, fenced, or with prose around it). */
 function extractJson(raw: string): unknown {
@@ -86,6 +90,10 @@ function validateOp(wire: z.infer<typeof wireOp>, idx: number, known: KnownIds):
   const unknownMessage = evidence.find((id) => !known.messages.has(id));
   if (evidence.length === 0) return `op ${idx} (${wire.op}): no evidence`;
   if (unknownMessage) return `op ${idx} (${wire.op}): unknown message ${unknownMessage}`;
+  // Tool inputs and outputs alone cannot justify a note; a user or assistant message must.
+  if (wire.op !== "retract" && !evidence.some((id) => known.messages.get(id) === TEXT_KIND)) {
+    return `op ${idx} (${wire.op}): evidence cites no user or assistant text message`;
+  }
   const reason = text(wire.reason);
   const content = text(wire.content);
   if (wire.op === "remember") {
@@ -120,13 +128,13 @@ export function parseDreamOutput(raw: string, known: KnownIds): DreamOutput {
   });
 
   const rememberIdx = new Set(ops.filter((op) => op.op === "remember").map((op) => op.idx));
-  const index: DreamIndexEntry[] = [];
+  const index: string[] = [];
   for (const entry of wire.index.slice(0, INDEX_MAX_ENTRIES)) {
-    const noteRef = entry.noteRef.trim();
+    const noteRef = entry.trim();
     const created = /^op(\d+)$/.exec(noteRef);
     const valid = created ? rememberIdx.has(Number(created[1])) : known.notes.has(noteRef);
-    if (!valid || !entry.text.trim()) rejected.push(`index entry with bad noteRef ${noteRef}`);
-    else index.push({ text: entry.text.trim(), noteRef });
+    if (!valid) rejected.push(`index entry with bad noteRef ${noteRef}`);
+    else if (!index.includes(noteRef)) index.push(noteRef);
   }
   if (wire.index.length > INDEX_MAX_ENTRIES) {
     rejected.push(`dropped ${wire.index.length - INDEX_MAX_ENTRIES} index entries over the limit`);

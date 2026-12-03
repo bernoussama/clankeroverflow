@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, test } from "vitest";
 
-import { LocalKnowledgeBackend } from "./knowledge";
+import { LocalKnowledgeBackend, violatesDenyList } from "./knowledge";
 
 describe("local private knowledge backend", () => {
   const directories: string[] = [];
@@ -128,6 +128,45 @@ describe("local private knowledge backend", () => {
     });
     expect(other).toMatchObject({ status: "verified", promoted: true });
     local.close();
+  });
+
+  test("the phone-number rule ignores UUIDs but still catches phone numbers", () => {
+    expect(violatesDenyList({ messageId: "550e8400-e29b-41d4-a716-446655440000#0" })).toBe(false);
+    expect(violatesDenyList("call +1 555-123-4567")).toBe(true);
+  });
+
+  test("a revision by another installation makes the reviser the author", async () => {
+    const authorA = backend({ installationId: "agent-a" });
+    const note = await authorA.remember({
+      kind: "fact",
+      title: "Revised by b",
+      content: { answer: "v1" },
+      sourceDigest: "sha256:v1",
+    });
+    const reviserB = new LocalKnowledgeBackend({
+      dbPath: join(directories.at(-1)!, "knowledge.sqlite"),
+      installationId: "agent-b",
+    });
+    await reviserB.revise({
+      id: note.id,
+      kind: "fact",
+      title: "Revised by b",
+      content: { answer: "v2" },
+      sourceDigest: "sha256:v2",
+    });
+    const useBy = (installationId: string) =>
+      authorA.recordUse({
+        knowledgeId: note.id,
+        episodeId: `episode-${installationId}`,
+        outcome: "decisive",
+        appliedSummary: "applied",
+        verificationEvidence: "test:x",
+        installationId,
+      });
+    await expect(useBy("agent-b")).resolves.toMatchObject({ status: "provisional", promoted: false });
+    await expect(useBy("agent-a")).resolves.toMatchObject({ status: "verified", promoted: true });
+    reviserB.close();
+    authorA.close();
   });
 
   test("scopes trust evidence to the current revision", async () => {

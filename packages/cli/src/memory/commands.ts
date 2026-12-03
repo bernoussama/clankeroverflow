@@ -7,6 +7,7 @@ import { createKnowledgeBackend } from "../mcp/knowledge";
 import type { ServerConfig } from "../mcp/config";
 import { safeErrorMessage } from "../mcp/sanitize";
 import { openExistingPersonalBackend, openPersonalBackend } from "./layers";
+import { repoKey } from "../sessions/repo-key";
 import { refreshTeamIndexSafely } from "./team-index";
 import { promoteNotes, promotionBlocker } from "./promote";
 
@@ -30,7 +31,9 @@ export function registerMemoryCommands(program: Command, deps: Deps) {
     .action(async (options: { personal?: boolean; repo?: boolean; limit: string }) => {
       const config = deps.resolveConfig();
       const limit = Math.min(Math.max(Number.parseInt(options.limit, 10) || 50, 1), 500);
-      const repositoryId = options.repo ? config.repositoryId || undefined : undefined;
+      // Personal notes are keyed by the local repo key, team notes by the configured id.
+      const repoId = options.personal ? repoKey(process.cwd()) : config.repositoryId;
+      const repositoryId = options.repo ? repoId || undefined : undefined;
       if (options.repo && !repositoryId) {
         console.error(pc.red("No repository detected for --repo."));
         process.exit(1);
@@ -82,7 +85,7 @@ export function registerMemoryCommands(program: Command, deps: Deps) {
       const team = createKnowledgeBackend(config, "remote");
       let failed = false;
       try {
-        for (const outcome of await promoteNotes({ personal, team, ids })) {
+        for (const outcome of await promoteNotes({ personal, team, ids, repositoryId: config.repositoryId })) {
           if (outcome.ok) {
             const note = outcome.queued
               ? "queued (offline)"

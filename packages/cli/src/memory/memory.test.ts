@@ -62,7 +62,7 @@ describe("layered search", () => {
       registerMemoryTools({
         server,
         home,
-        config: { mode: "local", apiKey: "" },
+        personalRepo: "/work/app",
         knowledgeBackend: team,
         knowledgeBackendForSource: () => ({ backend: team }),
         logger: { error() {} },
@@ -83,7 +83,13 @@ describe("layered search", () => {
     expect(noPersonal.structuredContent.items).toMatchObject([{ id: teamNote.id, layer: "team" }]);
 
     const personal = openPersonalBackend(home);
-    const personalNote = await personal.remember(note("personal cache invalidation habit"));
+    const inRepo = { scope: "repository" as const, repositoryId: "/work/app" };
+    const personalNote = await personal.remember({ ...note("personal cache invalidation habit"), ...inRepo });
+    const otherRepo = await personal.remember({
+      ...note("other repo cache invalidation habit"),
+      scope: "repository",
+      repositoryId: "/work/other",
+    });
     personal.close();
 
     const both = (await client.callTool({
@@ -102,6 +108,10 @@ describe("layered search", () => {
       arguments: { id: personalNote.id },
     })) as { structuredContent: { layer: string } };
     expect(fetched.structuredContent.layer).toBe("personal");
+    const foreign = (await client.callTool({ name: "get_memory", arguments: { id: otherRepo.id } })) as {
+      isError?: boolean;
+    };
+    expect(foreign.isError).toBe(true);
     await client.close();
     team.close();
   });
@@ -150,30 +160,27 @@ describe("promotion", () => {
     expect(error.mock.calls.join(" ")).toContain("remote mode");
   });
 
-  test("promote_memory is registered, warns to use only on request, and refuses in local mode", async () => {
+  test("never sends the local repo path: maps to the configured repository id or workspace scope", async () => {
     const home = tempHome();
-    const team = new LocalKnowledgeBackend({ dbPath: join(home, "team.sqlite") });
-    const server = new McpServer({ name: "t", version: "1" });
-    registerMemoryTools({
-      server,
-      home,
-      config: { mode: "local", apiKey: "" },
-      knowledgeBackend: team,
-      knowledgeBackendForSource: () => ({ backend: team }),
-      logger: { error() {} },
-      sanitizeForLog: String,
+    const personal = openPersonalBackend(home);
+    const created = await personal.remember({
+      ...note("local path note"),
+      scope: "repository",
+      repositoryId: "/home/someone/src/app",
     });
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    const client = new Client({ name: "c", version: "1" });
-    await server.connect(b);
-    await client.connect(a);
-    const tool = (await client.listTools()).tools.find((entry) => entry.name === "promote_memory");
-    expect(tool?.description).toContain("explicitly asks to share a note with the team");
-    const result = (await client.callTool({ name: "promote_memory", arguments: { ids: ["x"] } })) as {
-      isError?: boolean;
-    };
-    expect(result.isError).toBe(true);
-    await client.close();
-    team.close();
+    const sent: Array<{ scope?: string; repositoryId?: string }> = [];
+    const team = {
+      remember: async (input: { scope?: string; repositoryId?: string }) => {
+        sent.push({ scope: input.scope, repositoryId: input.repositoryId });
+        return { id: `t${sent.length}`, revision: 1, status: "provisional" };
+      },
+    } as never;
+    await promoteNotes({ personal, team, ids: [created.id], repositoryId: "repo-team-1" });
+    await promoteNotes({ personal, team, ids: [created.id], repositoryId: "" });
+    expect(sent).toEqual([
+      { scope: "repository", repositoryId: "repo-team-1" },
+      { scope: "workspace", repositoryId: undefined },
+    ]);
+    personal.close();
   });
 });

@@ -24,7 +24,7 @@ function printReport(report: DreamReport, dryRun: boolean) {
       `${batch.repo}: ${batch.messages} messages -> ${batch.output.ops.length} op(s)` +
         (dryRun
           ? " (dry run)"
-          : `: +${c.remembered} ~${c.revised} -${c.retracted}, ${c.duplicates} duplicate, ${c.denied} denied, ${c.failed} failed`),
+          : `: +${c.remembered} ~${c.revised} -${c.retracted}, ${c.duplicates} duplicate, ${c.denied} denied, ${c.conflicts} conflict, ${c.failed} failed`),
     );
     if (dryRun) {
       for (const op of batch.output.ops) {
@@ -32,10 +32,10 @@ function printReport(report: DreamReport, dryRun: boolean) {
         console.log(`  ${op.op} ${label} [${op.evidence.join(",")}]`);
         if (op.op !== "retract") console.log(`    ${op.content.replace(/\n/g, "\n    ")}`);
       }
-      for (const entry of batch.output.index) console.log(`  index ${entry.noteRef}: ${entry.text}`);
+      console.log(`  index ${batch.output.index.join(", ")}`);
     }
     for (const reason of batch.output.rejected) console.log(`  rejected: ${reason}`);
-    for (const error of batch.errors) console.log(`  failed: ${error}`);
+    for (const error of batch.errors) console.log(`  ${error}`);
   }
   if (report.batches.length === 0 && !report.error) console.log("Nothing to dream about.");
   if (report.error) console.error(`Dream stopped: ${report.error}`);
