@@ -45,7 +45,8 @@ import {
  * Dreaming eval (docs/plans/2026-12-03-dreaming-and-promotion.md, "How we know it works").
  *
  *   --phase dream     run dreaming over the question repos with a per-repo batch budget
- *                     (--dream-model, default --model; --check-model adds the grounding check)
+ *                     (--dream-model, default --model; --check-model adds the grounding check;
+ *                     --dream-exchange / --check-exchange hand those calls to an outside agent)
  *   --phase index     re-render personal index files from live notes (no model call)
  *   --phase faith     grade every live note against the full text of its cited messages
  *   --phase use       answer the questions from index / notes / sessions and judge them
@@ -82,8 +83,10 @@ type Ctx = {
   model: string;
   /** Dreaming model; defaults to `model` (the grader). */
   dreamModel: string;
-  /** Grounding-check model; no check when unset. */
+  /** Grounding-check model; no check when unset (or set checkExchange). */
   checkModel?: string;
+  /** Exchange dir for an outside agent that answers check calls (may equal `exchange`). */
+  checkExchange?: string;
   maxCalls: number;
   exchange?: string;
 };
@@ -241,13 +244,13 @@ async function phaseDream(ctx: Ctx, budget: number) {
     "dream",
     budget + repos.length,
   );
-  const checker = ctx.checkModel
-    ? counted(
-        claudeRunner({ cwd: dreamWorkDir(paths.home), model: ctx.checkModel }),
-        paths.callsPath,
-        "check",
-        2 * (budget + repos.length),
-      )
+  const checkInner = ctx.checkExchange
+    ? fileRunner(ctx.checkExchange)
+    : ctx.checkModel
+      ? claudeRunner({ cwd: dreamWorkDir(paths.home), model: ctx.checkModel })
+      : undefined;
+  const checker = checkInner
+    ? counted(checkInner, paths.callsPath, "check", 2 * (budget + repos.length))
     : undefined;
   const started = Date.now();
   const rows: unknown[] = [];
@@ -780,6 +783,7 @@ function main() {
       model: { type: "string", default: "sonnet" },
       "dream-model": { type: "string" },
       "check-model": { type: "string" },
+      "check-exchange": { type: "string" },
       "dream-exchange": { type: "string" },
       budget: { type: "string", default: "40" },
       "max-calls": { type: "string", default: "100" },
@@ -800,6 +804,7 @@ function main() {
     model: values.model,
     dreamModel: values["dream-model"] ?? values.model,
     checkModel: values["check-model"],
+    checkExchange: values["check-exchange"] ? resolve(values["check-exchange"]) : undefined,
     maxCalls: Number(values["max-calls"]),
     exchange: values["dream-exchange"] ? resolve(values["dream-exchange"]) : undefined,
     paths: {
