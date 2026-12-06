@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import type { LocalKnowledgeBackend } from "../mcp/knowledge";
 import { refreshLock } from "../sessions/capture";
 import type { SessionsDb } from "../sessions/store";
+import { checkOps } from "./check";
 import { applyOps, emptyCounts, type ApplyCounts, type LiveNote } from "./apply";
 import { renderIndex, writeIndexFile, type IndexLine } from "./index-file";
 import { listPersonalNotes, type NoteView } from "./notes";
@@ -26,6 +27,8 @@ export type DreamOptions = {
   home: string;
   db: SessionsDb;
   runner: DreamRunner;
+  /** Grounding check after each model response (see check.ts); off when absent. */
+  checker?: DreamRunner;
   /** Personal store path; the backend is only opened when something is applied. */
   personalDbPath: string;
   openBackend: () => LocalKnowledgeBackend;
@@ -47,6 +50,8 @@ export type BatchReport = {
   output: DreamOutput;
   counts: ApplyCounts;
   errors: string[];
+  /** Grounding check: ops dropped whole, and sentences trimmed from kept notes. */
+  check: { dropped: number; trimmedSentences: number } | null;
   /** False when the batch must be retried: ops failed and nothing applied. */
   advanced: boolean;
 };
@@ -152,8 +157,14 @@ export async function runDream(options: DreamOptions): Promise<DreamReport> {
         if (options.lockPath) refreshLock(options.lockPath);
 
         let output: DreamOutput;
+        let check: BatchReport["check"] = null;
         try {
           output = await askModel(options.runner, prompt, batch, notes);
+          if (options.checker) {
+            const checked = await checkOps(options.checker, output.ops, batch);
+            output = { ...output, ops: checked.ops };
+            check = { dropped: checked.dropped, trimmedSentences: checked.trimmedSentences };
+          }
         } catch (error) {
           report.error = error instanceof Error ? error.message : String(error);
           logBatch(options.home, {
@@ -199,6 +210,8 @@ export async function runDream(options: DreamOptions): Promise<DreamReport> {
           ops: output.ops.length,
           rejected: output.rejected.length,
           indexRefs: output.index.length,
+          checkDropped: check?.dropped ?? null,
+          checkTrimmed: check?.trimmedSentences ?? null,
           ...counts,
           advanced,
         });
@@ -209,6 +222,7 @@ export async function runDream(options: DreamOptions): Promise<DreamReport> {
           output,
           counts,
           errors,
+          check,
           advanced,
         });
         // Retrying the same batch now would fail the same way; leave it for the next run.

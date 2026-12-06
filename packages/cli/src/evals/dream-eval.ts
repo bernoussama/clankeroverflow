@@ -45,6 +45,7 @@ import {
  * Dreaming eval (docs/plans/2026-12-03-dreaming-and-promotion.md, "How we know it works").
  *
  *   --phase dream     run dreaming over the question repos with a per-repo batch budget
+ *                     (--dream-model, default --model; --check-model adds the grounding check)
  *   --phase index     re-render personal index files from live notes (no model call)
  *   --phase faith     grade every live note against the full text of its cited messages
  *   --phase use       answer the questions from index / notes / sessions and judge them
@@ -76,7 +77,16 @@ type Paths = {
   callsPath: string;
 };
 
-type Ctx = { paths: Paths; model: string; maxCalls: number; exchange?: string };
+type Ctx = {
+  paths: Paths;
+  model: string;
+  /** Dreaming model; defaults to `model` (the grader). */
+  dreamModel: string;
+  /** Grounding-check model; no check when unset. */
+  checkModel?: string;
+  maxCalls: number;
+  exchange?: string;
+};
 
 const readJson = <T>(path: string) => JSON.parse(readFileSync(path, "utf8")) as T;
 const writeReport = (path: string, value: unknown) =>
@@ -87,7 +97,7 @@ const base = (repo: string) => repo.split("/").pop() ?? repo;
 function counted(
   inner: DreamRunner,
   callsPath: string,
-  kind: "dream" | "grader",
+  kind: "dream" | "check" | "grader",
   cap: number,
 ): DreamRunner {
   return async (prompt, schema) => {
@@ -226,11 +236,19 @@ async function phaseDream(ctx: Ctx, budget: number) {
   const runner = counted(
     ctx.exchange
       ? fileRunner(ctx.exchange)
-      : claudeRunner({ cwd: dreamWorkDir(paths.home), model: ctx.model }),
+      : claudeRunner({ cwd: dreamWorkDir(paths.home), model: ctx.dreamModel }),
     paths.callsPath,
     "dream",
     budget + repos.length,
   );
+  const checker = ctx.checkModel
+    ? counted(
+        claudeRunner({ cwd: dreamWorkDir(paths.home), model: ctx.checkModel }),
+        paths.callsPath,
+        "check",
+        2 * (budget + repos.length),
+      )
+    : undefined;
   const started = Date.now();
   const rows: unknown[] = [];
   for (const { repo, messages } of repos) {
@@ -239,11 +257,12 @@ async function phaseDream(ctx: Ctx, budget: number) {
       home: paths.home,
       db,
       runner,
+      checker,
       repos: [repo],
       maxBatches: plan.get(repo) ?? 1,
       personalDbPath: personalKnowledgeDbPath(paths.home),
       openBackend: () => new LocalKnowledgeBackend({ dbPath: personalKnowledgeDbPath(paths.home) }),
-      provenance: { agent: ctx.exchange ? "external" : "claude", model: ctx.model },
+      provenance: { agent: ctx.exchange ? "external" : "claude", model: ctx.dreamModel },
     });
     const sum = (pick: (b: (typeof report.batches)[number]) => number) =>
       report.batches.reduce((n, b) => n + pick(b), 0);
@@ -262,6 +281,8 @@ async function phaseDream(ctx: Ctx, budget: number) {
       conflicts: sum((b) => b.counts.conflicts),
       failedApply: sum((b) => b.counts.failed),
       invalidOps: sum((b) => b.output.rejected.length),
+      checkDropped: sum((b) => b.check?.dropped ?? 0),
+      checkTrimmedSentences: sum((b) => b.check?.trimmedSentences ?? 0),
       error: report.error ? "model call failed" : null,
       seconds: Math.round((Date.now() - t0) / 1000),
     });
@@ -757,6 +778,8 @@ function main() {
       bench: { type: "string" },
       eval: { type: "string" },
       model: { type: "string", default: "sonnet" },
+      "dream-model": { type: "string" },
+      "check-model": { type: "string" },
       "dream-exchange": { type: "string" },
       budget: { type: "string", default: "40" },
       "max-calls": { type: "string", default: "100" },
@@ -775,6 +798,8 @@ function main() {
   mkdirSync(evalDir, { recursive: true, mode: 0o700 });
   const ctx: Ctx = {
     model: values.model,
+    dreamModel: values["dream-model"] ?? values.model,
+    checkModel: values["check-model"],
     maxCalls: Number(values["max-calls"]),
     exchange: values["dream-exchange"] ? resolve(values["dream-exchange"]) : undefined,
     paths: {
