@@ -32,9 +32,9 @@ export type RunnerOptions = {
 
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 
-/** Mid-size model per agent when `dream.model` is empty. Codex uses its built-in default. */
+/** Model per agent when `dream.model` is empty: Haiku with the grounding check beat Sonnet in the eval. Codex uses its built-in default. */
 export function defaultModel(agent: DreamAgent) {
-  return agent === "claude" ? "sonnet" : "";
+  return agent === "claude" ? "haiku" : "";
 }
 
 export function onPath(binary: string, env: NodeJS.ProcessEnv = process.env) {

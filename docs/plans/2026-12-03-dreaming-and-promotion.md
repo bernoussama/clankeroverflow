@@ -22,7 +22,7 @@ applies it.
 
 **Who runs the model.** The user's own agent CLI, headless and with tools
 disabled: `claude -p` or `codex exec`. Config `dream.agent` (auto-detected),
-`dream.model` (default a mid-size model, not the largest). No inference cost
+`dream.model` (default Haiku for Claude Code, the Codex default for Codex). No inference cost
 for ClankerOverflow.
 
 **When it runs.** Opportunistically, never on a schedule:
