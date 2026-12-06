@@ -287,6 +287,25 @@ describe("runDream", () => {
     expect(getDreamState(db, REPO).lastIngestSeq).toBe(2);
   });
 
+  it("stores only what the grounding check keeps", async () => {
+    addSession("a", REPO, ["hello"]);
+    const dream = respond({
+      ops: [remember("Kept", "Supported. Invented."), remember("Dropped", "Invented.")],
+      index: ["op0", "op1"],
+    });
+    const checker = respond({
+      notes: [
+        { note: 1, titleSupported: true, keep: [1] },
+        { note: 2, titleSupported: false, keep: [] },
+      ],
+    });
+    const report = await runDream(options(dream, { checker }));
+    expect(report.batches[0]!.check).toEqual({ dropped: 1, trimmedSentences: 1 });
+    expect(
+      listPersonalNotes(personalKnowledgeDbPath(home), REPO).map((n) => [n.title, n.content]),
+    ).toEqual([["Kept", "Supported."]]);
+  });
+
   it("retries once on invalid JSON", async () => {
     addSession("a", REPO, ["hello"]);
     const answers = ["oops", JSON.stringify({ ops: [], index: [] })];

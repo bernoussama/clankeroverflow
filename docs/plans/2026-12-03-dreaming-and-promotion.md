@@ -114,6 +114,8 @@ spread is grader noise.
 | DeepSeek V4.1 Flash, v3 | 186 | 52% | 5 | 10 | 12 |
 | GLM 5.3 Flash, v3 | 94 | 38% | 4 | 8 | 11 |
 | DeepSeek V4.1 Flash, v4 | 195 | 57% | 6 | 9 | 12 |
+| Haiku, v2 | 176 | 64% | 5 | 9 | 12 |
+| Haiku, v2 + grounding check | 121 | 86% | 8 | 9 | 11 |
 
 v3 added "cite the message for each specific" and a title cap. It helped
 GLM's faithfulness, hurt DeepSeek's, and lowered answers for both. v4 went
@@ -121,7 +123,18 @@ back to v2 and added one finding per note, keep the source's certainty, cite
 every message a detail came from, and a self-check; it matched v2 within
 noise. v2 is kept: prompt wording has plateaued near 60%. Notes that miss full support almost always add a general rule, cause,
 or exact detail that the cited messages do not contain. Zero secrets and
-zero recursive transcripts in every run. The 90% target is not met.
+zero recursive transcripts in every run.
+
+The grounding check (`dream/check.ts`) closes most of the remaining gap. A
+second call with the same model sees each new or revised note, split into
+sentences, next to its cited messages; only sentences it marks supported are
+kept, and a note with an unsupported title or nothing left is dropped. With
+Haiku it lifted fully supported notes from 64% to 86%: partially supported
+notes fell from 63 to 16, at the cost of 31% fewer notes, shorter content and
+one extra call per batch (dream time 13 to 22 minutes). Notes search answered
+the same 9 on the first query; on the best query it fell from 13 to 10, which
+may be real. `clanker dream` runs the check on every batch. The 90% target is
+close but not met.
 
 ## Out of scope
 

@@ -53,6 +53,8 @@ export type DreamCommandDeps = {
   onBattery?: () => boolean;
   /** Test seam; defaults to the user's agent CLI. */
   runner?: DreamRunner;
+  /** Test seam for the grounding check; with a test runner and no checker, the check is off. */
+  checker?: DreamRunner;
 };
 
 /**
@@ -71,6 +73,7 @@ export async function runDreamCommand(
   if (ifDue && !settings.enabled) return { ran: false };
 
   let runner = deps.runner;
+  let checker = deps.checker;
   let agent: string = "fake";
   let model = "fake";
   if (!runner) {
@@ -80,6 +83,9 @@ export async function runDreamCommand(
     agent = resolved;
     model = settings.model || defaultModel(resolved);
     runner = createRunner(resolved, { cwd: dreamWorkDir(home), model });
+    // Same agent and model check every response: in the eval this lifted fully
+    // supported notes from 64% to 86% for about one extra call per batch.
+    checker = runner;
   }
 
   const lockPath = join(dataDir(home), "dream.lock");
@@ -121,6 +127,7 @@ export async function runDreamCommand(
       dryRun,
       maxBatches: options.maxBatches ?? 5,
       runner,
+      checker,
       personalDbPath: personalKnowledgeDbPath(home),
       openBackend: () => new LocalKnowledgeBackend({ dbPath: personalKnowledgeDbPath(home) }),
       provenance: { agent, model },
