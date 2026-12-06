@@ -117,6 +117,7 @@ spread is grader noise.
 | Haiku, v2 | 176 | 64% | 5 | 9 | 12 |
 | Haiku, v2 + grounding check | 121 | 86% | 8 | 9 | 11 |
 | DeepSeek V4.1 Flash, v2 + grounding check | 163 | 58% | 7 | 13 | 9 |
+| GLM 5.3 Flash, v2 + grounding check | 87 | 74% | 3 | 7 | 12 |
 
 v3 added "cite the message for each specific" and a title cap. It helped
 GLM's faithfulness, hurt DeepSeek's, and lowered answers for both. v4 went
@@ -137,6 +138,9 @@ the same 9 on the first query; on the best query it fell from 13 to 10, which
 may be real. The check is only as strict as the model running it: with
 DeepSeek checking its own notes it dropped 5 notes and trimmed 64 sentences
 (Haiku: 71 and 75), and faithfulness stayed at 58%, within noise of no check.
+GLM checking its own notes dropped 13 and trimmed 71 and went from 29% to
+74%, but its notes stayed long (165-character titles, 652-character content)
+and answered the fewest questions: 3 from the index, 7 from notes search.
 `clanker dream` runs the check on every batch. The 90% target is
 close but not met.
 
