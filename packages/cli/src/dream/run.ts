@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import type { LocalKnowledgeBackend } from "../mcp/knowledge";
 import { refreshLock } from "../sessions/capture";
 import type { SessionsDb } from "../sessions/store";
-import { checkOps } from "./check";
+import { checkOps, type CheckOptions } from "./check";
 import { applyOps, emptyCounts, type ApplyCounts, type LiveNote } from "./apply";
 import { renderIndex, writeIndexFile, type IndexLine } from "./index-file";
 import { listPersonalNotes, type NoteView } from "./notes";
@@ -29,6 +29,7 @@ export type DreamOptions = {
   runner: DreamRunner;
   /** Grounding check after each model response (see check.ts); off when absent. */
   checker?: DreamRunner;
+  checkOptions?: CheckOptions;
   /** Personal store path; the backend is only opened when something is applied. */
   personalDbPath: string;
   openBackend: () => LocalKnowledgeBackend;
@@ -161,7 +162,12 @@ export async function runDream(options: DreamOptions): Promise<DreamReport> {
         try {
           output = await askModel(options.runner, prompt, batch, notes);
           if (options.checker) {
-            const checked = await checkOps(options.checker, output.ops, batch);
+            const checked = await checkOps(
+              options.checker,
+              output.ops,
+              batch,
+              options.checkOptions,
+            );
             output = { ...output, ops: checked.ops };
             check = { dropped: checked.dropped, trimmedSentences: checked.trimmedSentences };
           }

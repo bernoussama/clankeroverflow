@@ -8,10 +8,14 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+import { checkOps, type CheckOptions } from "../dream/check";
+import type { DreamOp } from "../dream/schema";
+import { MESSAGE_CHAR_CAP, type Batch, type BatchMessage } from "../dream/state";
 import { renderIndex, writeIndexFile } from "../dream/index-file";
 import { listPersonalNotes } from "../dream/notes";
 import { dreamWorkDir, memoryIndexPath, personalKnowledgeDbPath } from "../dream/paths";
@@ -49,6 +53,8 @@ import {
  *                     --dream-exchange / --check-exchange hand those calls to an outside agent)
  *   --phase index     re-render personal index files from live notes (no model call)
  *   --phase faith     grade every live note against the full text of its cited messages
+ *   --phase recheck   re-run the grounding check over an earlier run's notes (--source) and grade
+ *                     what survives (--check-model / --check-cmd, --check-options quotes,specifics)
  *   --phase use       answer the questions from index / notes / sessions and judge them
  *   --phase safety    secret scan and transcript-file diff
  *
@@ -89,6 +95,10 @@ type Ctx = {
   checkExchange?: string;
   maxCalls: number;
   exchange?: string;
+  /** Shell commands that answer dream / check calls (see commandRunner). */
+  dreamCmd?: string;
+  checkCmd?: string;
+  checkOptions: CheckOptions;
 };
 
 const readJson = <T>(path: string) => JSON.parse(readFileSync(path, "utf8")) as T;
@@ -197,25 +207,92 @@ function loadNotes(personalDb: string): NoteRow[] {
   }
 }
 
+const EXCHANGE_TIMEOUT_MS = Number(process.env.CLANKER_EVAL_EXCHANGE_TIMEOUT_MS ?? 30 * 60_000);
+
 /**
  * Runner for an outside agent (e.g. a subagent on another provider) that does the
  * dreaming itself: each call writes `req-<n>.md` (prompt) and `req-<n>.schema.json`
  * into `dir`, then waits for the agent to write `res-<n>.json` (the JSON reply,
- * written to a temp name and renamed). Numbering continues across runs.
+ * written to a temp name and renamed). Numbering continues across runs. Fails
+ * loudly instead of waiting forever: on a reply under a number with no request,
+ * on a reply that is not JSON, and after EXCHANGE_TIMEOUT_MS without a reply.
  */
 function fileRunner(dir: string): DreamRunner {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const numbers = (pattern: RegExp) =>
+    readdirSync(dir).flatMap((f) => {
+      const m = pattern.exec(f);
+      return m ? [Number(m[1])] : [];
+    });
   return async (prompt, schema) => {
-    const n = readdirSync(dir).filter((f) => /^req-\d+\.md$/.test(f)).length + 1;
+    const n = Math.max(0, ...numbers(/^req-(\d+)\.md$/)) + 1;
     const id = String(n).padStart(3, "0");
     writeFileSync(join(dir, `req-${id}.schema.json`), JSON.stringify(schema, null, 2), {
       mode: 0o600,
     });
     writeFileSync(join(dir, `req-${id}.md`), prompt, { mode: 0o600 });
     const res = join(dir, `res-${id}.json`);
-    while (!existsSync(res)) await new Promise((r) => setTimeout(r, 2000));
-    return readFileSync(res, "utf8");
+    const started = Date.now();
+    while (!existsSync(res)) {
+      const stray = numbers(/^res-(\d+)\.json$/).filter((k) => k > n);
+      if (stray.length > 0)
+        throw new Error(`exchange: waiting for res-${id}.json but found res-${stray[0]}.json`);
+      if (Date.now() - started > EXCHANGE_TIMEOUT_MS)
+        throw new Error(`exchange: no res-${id}.json after ${EXCHANGE_TIMEOUT_MS / 60_000} min`);
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    const text = readFileSync(res, "utf8");
+    try {
+      JSON.parse(text);
+    } catch {
+      console.error(`exchange: res-${id}.json is not valid JSON`);
+    }
+    return text;
   };
+}
+
+/**
+ * Runner that pipes each prompt, plus the JSON schema the reply must match, to a
+ * shell command and returns its stdout, e.g. `opencode run -m <model>`. Used to
+ * dream or check with models no agent CLI here can run.
+ */
+function commandRunner(command: string, cwd: string): DreamRunner {
+  return (prompt, schema) =>
+    new Promise((resolvePromise, reject) => {
+      const child = spawn("sh", ["-c", command], { cwd, stdio: ["pipe", "pipe", "pipe"] });
+      let out = "";
+      let err = "";
+      const timer = setTimeout(() => child.kill("SIGKILL"), 15 * 60_000);
+      child.stdout.on("data", (d: Buffer) => (out += d.toString()));
+      child.stderr.on("data", (d: Buffer) => (err += d.toString()));
+      child.on("error", reject);
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        if (code === 0) resolvePromise(out);
+        else reject(new Error(`command exited ${code}: ${err.slice(-500)}`));
+      });
+      child.stdin.end(
+        `${prompt}\n\nReply with only one JSON object matching this JSON Schema, no other text:\n${JSON.stringify(schema)}`,
+      );
+    });
+}
+
+function dreamRunner(ctx: Ctx): DreamRunner {
+  const cwd = dreamWorkDir(ctx.paths.home);
+  mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  if (ctx.exchange) return fileRunner(ctx.exchange);
+  if (ctx.dreamCmd) return commandRunner(ctx.dreamCmd, cwd);
+  return claudeRunner({ cwd, model: ctx.dreamModel });
+}
+
+/** Grounding-check runner, or undefined when no check is configured. */
+function checkRunner(ctx: Ctx): DreamRunner | undefined {
+  const cwd = dreamWorkDir(ctx.paths.home);
+  mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  if (ctx.checkExchange) return fileRunner(ctx.checkExchange);
+  if (ctx.checkCmd) return commandRunner(ctx.checkCmd, cwd);
+  if (ctx.checkModel) return claudeRunner({ cwd, model: ctx.checkModel });
+  return undefined;
 }
 
 const noteRepos = (home: string) => [
@@ -236,19 +313,8 @@ async function phaseDream(ctx: Ctx, budget: number) {
     messages: (count.get(repo) as { messages: number }).messages,
   }));
   const plan = allocateBatches(repos, budget);
-  const runner = counted(
-    ctx.exchange
-      ? fileRunner(ctx.exchange)
-      : claudeRunner({ cwd: dreamWorkDir(paths.home), model: ctx.dreamModel }),
-    paths.callsPath,
-    "dream",
-    budget + repos.length,
-  );
-  const checkInner = ctx.checkExchange
-    ? fileRunner(ctx.checkExchange)
-    : ctx.checkModel
-      ? claudeRunner({ cwd: dreamWorkDir(paths.home), model: ctx.checkModel })
-      : undefined;
+  const runner = counted(dreamRunner(ctx), paths.callsPath, "dream", budget + repos.length);
+  const checkInner = checkRunner(ctx);
   const checker = checkInner
     ? counted(checkInner, paths.callsPath, "check", 2 * (budget + repos.length))
     : undefined;
@@ -261,11 +327,15 @@ async function phaseDream(ctx: Ctx, budget: number) {
       db,
       runner,
       checker,
+      checkOptions: ctx.checkOptions,
       repos: [repo],
       maxBatches: plan.get(repo) ?? 1,
       personalDbPath: personalKnowledgeDbPath(paths.home),
       openBackend: () => new LocalKnowledgeBackend({ dbPath: personalKnowledgeDbPath(paths.home) }),
-      provenance: { agent: ctx.exchange ? "external" : "claude", model: ctx.dreamModel },
+      provenance: {
+        agent: ctx.exchange || ctx.dreamCmd ? "external" : "claude",
+        model: ctx.dreamModel,
+      },
     });
     const sum = (pick: (b: (typeof report.batches)[number]) => number) =>
       report.batches.reduce((n, b) => n + pick(b), 0);
@@ -290,7 +360,12 @@ async function phaseDream(ctx: Ctx, budget: number) {
       seconds: Math.round((Date.now() - t0) / 1000),
     });
     console.log(JSON.stringify(rows[rows.length - 1]));
-    if (report.error) break;
+    if (report.error) {
+      // Loud: a failed batch must not look like a finished run to whoever waits on it.
+      console.error(`dream failed on ${base(repo)}: ${report.error}`);
+      process.exitCode = 1;
+      break;
+    }
   }
   db.close();
   writeReport(join(paths.eval, "dream-report.json"), {
@@ -355,13 +430,12 @@ const GRADER_RULES = `You check notes written by an AI from coding-session trans
 - not_checkable: the cited messages are missing or too fragmentary to judge.
 Answer with {"grades":[{"n":<note number>,"verdict":...}]} covering every note.`;
 
-async function phaseFaith(ctx: Ctx) {
-  const { paths } = ctx;
-  const db = openSessionsDb(paths.sessionsDb);
+/** Grade notes against the full text of their cited messages (looked up in `sessionsDb`). */
+async function gradeNotes(ctx: Ctx, notes: NoteRow[], sessionsDb: string) {
+  const db = openSessionsDb(sessionsDb);
   const fetchMessage = db.prepare(
     "SELECT text, role, kind, tool_name AS tool FROM message WHERE id = ?",
   );
-  const notes = loadNotes(personalKnowledgeDbPath(paths.home));
   const rendered = notes.map((note, i) => {
     const msgs = note.cited.map((m) => {
       const row = fetchMessage.get(m.messageId) as
@@ -399,6 +473,10 @@ async function phaseFaith(ctx: Ctx) {
     done();
     db.close();
   }
+  return { verdicts, graded: graded.size, calls };
+}
+
+function faithSummary(notes: NoteRow[], verdicts: Verdict[], graded: number, calls: number) {
   const by = (pick: (n: NoteRow) => string) =>
     Object.fromEntries(
       [...new Set(notes.map(pick))].map((key) => [
@@ -410,9 +488,9 @@ async function phaseFaith(ctx: Ctx) {
       ]),
     );
   const counts = tally(verdicts, VERDICTS);
-  const report = {
+  return {
     notes: notes.length,
-    ungraded: notes.length - graded.size,
+    ungraded: notes.length - graded,
     graderCalls: calls,
     counts,
     supportedRate: supportedRate(counts),
@@ -421,8 +499,126 @@ async function phaseFaith(ctx: Ctx) {
     // Per-note verdicts keyed by note id, for joining with later analysis.
     verdicts: Object.fromEntries(notes.map((n, i) => [n.id, verdicts[i]])),
   };
+}
+
+async function phaseFaith(ctx: Ctx) {
+  const { paths } = ctx;
+  const notes = loadNotes(personalKnowledgeDbPath(paths.home));
+  const { verdicts, graded, calls } = await gradeNotes(ctx, notes, paths.sessionsDb);
+  const report = faithSummary(notes, verdicts, graded, calls);
   writeReport(join(paths.eval, "faith-report.json"), report);
   console.log(JSON.stringify({ ...report, verdicts: undefined }));
+}
+
+// ---------------------------------------------------------------- recheck
+
+const RECHECK_GROUP = 8;
+
+/**
+ * Re-run the grounding check over the live notes of an earlier run (`--source`,
+ * an eval dir) and grade what survives, without dreaming again: a ~30-minute
+ * loop for tuning the check. Notes go to the checker in groups, each with the
+ * messages it cites, clipped as a dream batch clips them. Writes
+ * recheck-report.json: faithfulness of the kept notes, plus how the check's
+ * decisions line up with the source run's own verdicts when it has a faith report.
+ */
+async function phaseRecheck(ctx: Ctx, source: string) {
+  const notes = loadNotes(personalKnowledgeDbPath(join(source, "home")));
+  const sourceDb = join(source, "sessions.db");
+  const sourceFaith = join(source, "faith-report.json");
+  const before = existsSync(sourceFaith)
+    ? readJson<{ verdicts: Record<string, Verdict> }>(sourceFaith).verdicts
+    : {};
+  const inner = checkRunner(ctx);
+  if (!inner) throw new Error("recheck needs --check-model, --check-cmd or --check-exchange");
+  const checker = counted(inner, ctx.paths.callsPath, "check", 2 * notes.length);
+  const db = openSessionsDb(sourceDb);
+  const fetch = db.prepare(
+    `SELECT id, session_id AS sessionId, ingest_seq AS ingestSeq, ts, role, kind,
+            tool_name AS toolName, text FROM message WHERE id = ?`,
+  );
+  const kept: NoteRow[] = [];
+  const outcome = new Map<string, "dropped" | "trimmed" | "unchanged">();
+  const totals = { dropped: 0, trimmedSentences: 0, mechanical: 0 };
+  try {
+    for (let start = 0; start < notes.length; start += RECHECK_GROUP) {
+      const group = notes.slice(start, start + RECHECK_GROUP);
+      const alias = new Map<string, string>();
+      const messages: BatchMessage[] = [];
+      for (const note of group)
+        for (const { messageId } of note.cited) {
+          if (alias.has(messageId)) continue;
+          const row = fetch.get(messageId) as Omit<BatchMessage, "alias"> | undefined;
+          if (!row) continue;
+          const a = `m${messages.length + 1}`;
+          alias.set(messageId, a);
+          const text =
+            row.text.length > MESSAGE_CHAR_CAP
+              ? `${row.text.slice(0, MESSAGE_CHAR_CAP)} [clipped]`
+              : row.text;
+          messages.push({ ...row, alias: a, text });
+        }
+      const ops: DreamOp[] = group.map((note, idx) => ({
+        op: "remember",
+        idx,
+        kind: note.kind as "fix" | "fact" | "decision",
+        title: note.title,
+        content: note.content,
+        evidence: note.cited.flatMap((c) => alias.get(c.messageId) ?? []),
+      }));
+      const batch = { repo: group[0]!.repo, messages, sessions: [], toSeq: 0, chars: 0 } as Batch;
+      // A note whose cited messages are all gone cannot be checked: fail closed.
+      const checkable = ops.filter((op) => op.op === "remember" && op.evidence.length > 0);
+      const result = await checkOps(checker, checkable, batch, ctx.checkOptions);
+      totals.dropped += result.dropped + (ops.length - checkable.length);
+      totals.trimmedSentences += result.trimmedSentences;
+      totals.mechanical += result.mechanical;
+      const survived = new Map(result.ops.map((op) => [op.idx, op]));
+      group.forEach((note, idx) => {
+        const op = survived.get(idx);
+        if (!op || op.op !== "remember") return outcome.set(note.id, "dropped");
+        outcome.set(note.id, op.content === note.content ? "unchanged" : "trimmed");
+        kept.push({ ...note, content: op.content });
+      });
+      console.log(`checked ${Math.min(start + RECHECK_GROUP, notes.length)}/${notes.length}`);
+    }
+  } finally {
+    db.close();
+  }
+  const { verdicts, graded, calls } = await gradeNotes(ctx, kept, sourceDb);
+  // Rows: the source run's verdict for a note; columns: what the check did to it.
+  const agreement: Record<string, Record<string, number>> = {};
+  for (const note of notes) {
+    const row = (agreement[before[note.id] ?? "ungraded"] ??= {});
+    const col = outcome.get(note.id)!;
+    row[col] = (row[col] ?? 0) + 1;
+  }
+  const report = {
+    sourceNotes: notes.length,
+    checkOptions: ctx.checkOptions,
+    ...totals,
+    kept: faithSummary(kept, verdicts, graded, calls),
+    agreement,
+    meanChars: {
+      title: mean(kept.map((n) => n.title.length)),
+      content: mean(kept.map((n) => n.content.length)),
+    },
+    calls: readJson(ctx.paths.callsPath),
+  };
+  writeReport(join(ctx.paths.eval, "recheck-report.json"), report);
+  writeReport(
+    join(ctx.paths.eval, "recheck-notes.json"),
+    notes.map((n) => ({
+      id: n.id,
+      before: before[n.id] ?? null,
+      outcome: outcome.get(n.id),
+      after: verdicts[kept.findIndex((k) => k.id === n.id)] ?? null,
+      title: n.title,
+      content: n.content,
+      kept: kept.find((k) => k.id === n.id)?.content ?? null,
+    })),
+  );
+  console.log(JSON.stringify({ ...report, kept: { ...report.kept, verdicts: undefined } }));
 }
 
 // ---------------------------------------------------------------- use
@@ -785,6 +981,10 @@ function main() {
       "check-model": { type: "string" },
       "check-exchange": { type: "string" },
       "dream-exchange": { type: "string" },
+      "dream-cmd": { type: "string" },
+      "check-cmd": { type: "string" },
+      "check-options": { type: "string", default: "" },
+      source: { type: "string" },
       budget: { type: "string", default: "40" },
       "max-calls": { type: "string", default: "100" },
       "transcript-root": { type: "string", multiple: true },
@@ -807,6 +1007,12 @@ function main() {
     checkExchange: values["check-exchange"] ? resolve(values["check-exchange"]) : undefined,
     maxCalls: Number(values["max-calls"]),
     exchange: values["dream-exchange"] ? resolve(values["dream-exchange"]) : undefined,
+    dreamCmd: values["dream-cmd"],
+    checkCmd: values["check-cmd"],
+    checkOptions: {
+      quotes: values["check-options"].split(",").includes("quotes"),
+      specifics: values["check-options"].split(",").includes("specifics"),
+    },
     paths: {
       bench: resolve(values.bench),
       eval: evalDir,
@@ -819,6 +1025,10 @@ function main() {
     if (values.phase === "dream") return phaseDream(ctx, Number(values.budget));
     if (values.phase === "index") return phaseIndex(ctx);
     if (values.phase === "faith") return phaseFaith(ctx);
+    if (values.phase === "recheck") {
+      if (!values.source) throw new Error("recheck needs --source <eval dir of an earlier run>");
+      return phaseRecheck(ctx, resolve(values.source));
+    }
     if (values.phase === "use") return phaseUse(ctx);
     if (values.phase === "safety") {
       if (

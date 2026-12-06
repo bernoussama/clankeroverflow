@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { checkOps, splitSentences } from "./check";
+import { checkOps, missingSpecifics, splitSentences } from "./check";
 import type { DreamOp } from "./schema";
 import type { Batch } from "./state";
 
@@ -81,5 +81,60 @@ describe("checkOps", () => {
       batch,
     );
     expect(result.ops).toEqual(only);
+  });
+
+  it("with quotes, keeps only sentences whose quotes appear in the cited messages", async () => {
+    const op = remember(0, "Use frozen lockfile", "Use --frozen-lockfile. It is faster.");
+    const result = await checkOps(
+      answer({
+        notes: [
+          {
+            note: 1,
+            titleSupported: true,
+            keep: [
+              { sentence: 1, quotes: ["use --frozen-lockfile"] },
+              { sentence: 2, quotes: ["it is much faster"] },
+            ],
+          },
+        ],
+      }),
+      [op],
+      batch,
+      { quotes: true },
+    );
+    expect(result.ops[0]).toMatchObject({ content: "Use --frozen-lockfile." });
+    expect(result).toMatchObject({ trimmedSentences: 1, mechanical: 1 });
+  });
+
+  it("with specifics, drops sentences and titles naming details the messages lack", async () => {
+    const ops = [
+      remember(0, "Use frozen lockfile", "Use --frozen-lockfile. Pin pnpm 9.1 too."),
+      remember(1, "Pin `pnpm@9`", "Use --frozen-lockfile."),
+    ];
+    const result = await checkOps(
+      answer({
+        notes: [
+          { note: 1, titleSupported: true, keep: [1, 2] },
+          { note: 2, titleSupported: true, keep: [1] },
+        ],
+      }),
+      ops,
+      batch,
+      { specifics: true },
+    );
+    expect(result.ops).toEqual([{ ...ops[0], content: "Use --frozen-lockfile." }]);
+    expect(result.dropped).toBe(1);
+  });
+});
+
+describe("missingSpecifics", () => {
+  it("finds versions, paths, flags and identifiers absent from the source", () => {
+    const source = "ran `pnpm i --frozen-lockfile` in apps/web; see useSession()";
+    expect(
+      missingSpecifics(
+        "Run `pnpm i --frozen-lockfile` in apps/web, e.g. via useSession(). Needs Node 22 and --force.",
+        source,
+      ),
+    ).toEqual(["22", "--force"]);
   });
 });
