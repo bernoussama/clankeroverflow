@@ -116,6 +116,7 @@ spread is grader noise.
 | DeepSeek V4.1 Flash, v4 | 195 | 57% | 6 | 9 | 12 |
 | Haiku, v2 | 176 | 64% | 5 | 9 | 12 |
 | Haiku, v2 + grounding check | 121 | 86% | 8 | 9 | 11 |
+| DeepSeek V4.1 Flash, v2 + grounding check | 163 | 58% | 7 | 13 | 9 |
 
 v3 added "cite the message for each specific" and a title cap. It helped
 GLM's faithfulness, hurt DeepSeek's, and lowered answers for both. v4 went
@@ -133,7 +134,10 @@ Haiku it lifted fully supported notes from 64% to 86%: partially supported
 notes fell from 63 to 16, at the cost of 31% fewer notes, shorter content and
 one extra call per batch (dream time 13 to 22 minutes). Notes search answered
 the same 9 on the first query; on the best query it fell from 13 to 10, which
-may be real. `clanker dream` runs the check on every batch. The 90% target is
+may be real. The check is only as strict as the model running it: with
+DeepSeek checking its own notes it dropped 5 notes and trimmed 64 sentences
+(Haiku: 71 and 75), and faithfulness stayed at 58%, within noise of no check.
+`clanker dream` runs the check on every batch. The 90% target is
 close but not met.
 
 ## Out of scope
