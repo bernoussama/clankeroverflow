@@ -131,7 +131,19 @@ export type KnowledgeItem = {
 export type KnowledgeSearchResult = KnowledgeItem & {
   /** Monotonic hosted feed position; absent on purely local rows. */
   seq?: number | null;
+  /** Start of the current revision's content, so a hit is usable without get_memory. Local stores only. */
+  excerpt?: string | null;
 };
+
+/** Characters of content a local search hit carries. */
+export const SEARCH_EXCERPT_CHARS = 500;
+
+function contentExcerpt(raw: unknown) {
+  const content = parseJson(raw, null);
+  if (content == null) return null;
+  const text = typeof content === "string" ? content : JSON.stringify(content);
+  return text.slice(0, SEARCH_EXCERPT_CHARS) || null;
+}
 
 export type KnowledgeDetail = {
   item: KnowledgeItem;
@@ -977,7 +989,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       [lexical, exact],
       (row) => String(row.id),
     ).slice(0, limit);
-    return fused.map(({ row }) => mapItem(row));
+    return fused.map(({ row }) => ({ ...mapItem(row), excerpt: contentExcerpt(row.content) }));
   }
 
   async get(id: string, includeHistory = true): Promise<KnowledgeDetail> {

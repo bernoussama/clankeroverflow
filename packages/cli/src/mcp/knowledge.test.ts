@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, test } from "vitest";
 
-import { LocalKnowledgeBackend, violatesDenyList } from "./knowledge";
+import { LocalKnowledgeBackend, SEARCH_EXCERPT_CHARS, violatesDenyList } from "./knowledge";
 
 describe("local private knowledge backend", () => {
   const directories: string[] = [];
@@ -39,7 +39,9 @@ describe("local private knowledge backend", () => {
     expect(first.status).toBe("provisional");
     await expect(
       local.search({ query: "internal worker", limit: 5, repositoryId: "repo-a" }),
-    ).resolves.toHaveLength(1);
+    ).resolves.toMatchObject([
+      { excerpt: '{"command":"pnpm worker:restart","path":"/srv/internal-worker"}' },
+    ]);
 
     const revised = await local.revise({
       id: first.id,
@@ -62,6 +64,19 @@ describe("local private knowledge backend", () => {
     const stored = await local.get(first.id);
     expect(stored.history).toHaveLength(2);
     local.close();
+  });
+
+  test("a search hit carries the start of a text note's content", async () => {
+    const local = backend();
+    await local.remember({
+      kind: "fix",
+      title: "Empty Array shape",
+      content: `Return [], (0,) before the unpack. ${"x".repeat(600)}`,
+      sourceDigest: "sha256:note",
+    });
+    const [hit] = await local.search({ query: "Empty Array shape", limit: 1 });
+    expect(hit.excerpt).toMatch(/^Return \[\], \(0,\) before the unpack\. x+$/);
+    expect(hit.excerpt).toHaveLength(SEARCH_EXCERPT_CHARS);
   });
 
   test("promotes only after independent decisive use and quarantines conflicts", async () => {

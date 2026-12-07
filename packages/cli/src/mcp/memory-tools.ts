@@ -158,7 +158,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
     "search_memory",
     {
       description:
-        "Search private team memory and the user's personal notes. Each result is labeled layer: team or personal. Returns ref + revision, kind, scope, evidence level, freshness, and a reuse recommendation of supported, candidate, or blocked with a reason.",
+        "Search private team memory and the user's personal notes. Each result is labeled layer: team or personal. Returns ref + revision, kind, scope, an excerpt of the content, evidence level, freshness, and a reuse recommendation of supported, candidate, or blocked with a reason.",
       inputSchema: z.object({
         query: z.string().trim().min(1).max(500),
         limit: z.number().int().min(1).max(50).default(3),
