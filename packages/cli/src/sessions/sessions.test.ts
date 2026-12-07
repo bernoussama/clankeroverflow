@@ -258,6 +258,9 @@ describe("search and read", () => {
     expect(hits).toHaveLength(1);
     expect(hits[0]).toMatchObject({ sessionId: "claude:a", title: "Session A", repo: repoA });
     expect(hits[0]?.snippet).toContain("[websocket]");
+    // The snippet is the hit message's own text, not another row's.
+    const [b] = searchSessions(db, { query: "websocket reconnect", repo: repoB });
+    expect(b?.snippet).toBe("[websocket] [reconnect] in repo B");
   });
 
   it("falls back to partial matches, and picks the message with the most terms", () => {

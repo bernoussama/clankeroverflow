@@ -117,13 +117,15 @@ export function searchSessions(db: SessionsDb, params: SearchParams): SearchHit[
   }
 
   // snippet() is the expensive part: only compute it for the returned rows.
+  // The CAST matters: with a plain bound `rowid = @rowid`, FTS5 ignored the
+  // constraint and snippet() came from the first matching row.
   const detail = db.prepare(
     `SELECT m.id, m.session_id, s.title, COALESCE(m.ts, s.started_at) AS date, s.repo,
             snippet(message_fts, 0, '[', ']', '...', 24) AS snippet
      FROM message_fts
      JOIN message m ON m.rowid = message_fts.rowid
      JOIN session s ON s.id = m.session_id
-     WHERE message_fts MATCH @match AND message_fts.rowid = @rowid`,
+     WHERE message_fts MATCH @match AND message_fts.rowid = CAST(@rowid AS INTEGER)`,
   );
   const match = toMatchQuery(terms);
   return [...best.values()].map((rowid) => {
