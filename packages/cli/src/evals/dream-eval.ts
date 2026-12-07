@@ -297,6 +297,16 @@ function checkRunner(ctx: Ctx): DreamRunner | undefined {
   return undefined;
 }
 
+/** Rejected op/index reasons counted by kind: op positions and message/note aliases are blanked so equal reasons group. */
+export function rejectedReasons(reasons: string[]) {
+  const counts: Record<string, number> = {};
+  for (const reason of reasons) {
+    const key = reason.replace(/\bop ?\d+\b/g, "op#").replace(/\b([mn])\d+\b/g, "$1#");
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return counts;
+}
+
 const noteRepos = (home: string) => [
   ...new Set(loadNotes(personalKnowledgeDbPath(home)).map((n) => n.repo)),
 ];
@@ -357,6 +367,7 @@ async function phaseDream(ctx: Ctx, budget: number) {
       conflicts: sum((b) => b.counts.conflicts),
       failedApply: sum((b) => b.counts.failed),
       invalidOps: sum((b) => b.output.rejected.length),
+      rejectedReasons: rejectedReasons(report.batches.flatMap((b) => b.output.rejected)),
       checkDropped: sum((b) => b.check?.dropped ?? 0),
       checkTrimmedSentences: sum((b) => b.check?.trimmedSentences ?? 0),
       checkTitleDrops: sum((b) => b.check?.titleDrops ?? 0),

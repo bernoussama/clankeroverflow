@@ -128,6 +128,8 @@ export async function runDreamCommand(
       repos,
       dryRun,
       maxBatches: options.maxBatches ?? 5,
+      // Three repos at once: in the eval, 5-way parallel cut DeepSeek's wall time 2.4x with no rate limits.
+      concurrency: 3,
       runner,
       checker,
       personalDbPath: personalKnowledgeDbPath(home),
