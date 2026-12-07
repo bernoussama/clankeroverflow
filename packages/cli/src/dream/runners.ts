@@ -19,7 +19,7 @@ import { HOOKS_DISABLED_ENV } from "./paths";
  */
 export type DreamRunner = (prompt: string, schema: Record<string, unknown>) => Promise<string>;
 
-export type DreamAgent = "claude" | "codex";
+export type DreamAgent = "claude" | "codex" | "opencode";
 
 export type RunnerOptions = {
   /** Directory the agent CLI starts in (the dream work dir). */
@@ -32,7 +32,10 @@ export type RunnerOptions = {
 
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
 
-/** Model per agent when `dream.model` is empty: Haiku with the grounding check beat Sonnet in the eval. Codex uses its built-in default. */
+/**
+ * Model per agent when `dream.model` is empty: Haiku with the grounding check
+ * beat Sonnet in the eval. Codex and OpenCode use their configured default.
+ */
 export function defaultModel(agent: DreamAgent) {
   return agent === "claude" ? "haiku" : "";
 }
@@ -49,17 +52,17 @@ export function onPath(binary: string, env: NodeJS.ProcessEnv = process.env) {
   return false;
 }
 
-/** `auto` prefers Claude Code, then Codex. Null when neither is installed. */
+/** `auto` prefers Claude Code, then Codex, then OpenCode. Null when none is installed. */
 export function resolveAgent(
   setting: "auto" | DreamAgent,
   env: NodeJS.ProcessEnv = process.env,
 ): DreamAgent | null {
   if (setting !== "auto") return onPath(setting, env) ? setting : null;
-  return (["claude", "codex"] as const).find((agent) => onPath(agent, env)) ?? null;
+  return (["claude", "codex", "opencode"] as const).find((agent) => onPath(agent, env)) ?? null;
 }
 
 const ENV_EXACT = new Set(["PATH", "HOME", "USER", "LANG", "TERM", "TMPDIR", "SHELL"]);
-const ENV_PREFIXES = ["LC_", "XDG_", "ANTHROPIC_", "CLAUDE_", "OPENAI_", "CODEX_"];
+const ENV_PREFIXES = ["LC_", "XDG_", "ANTHROPIC_", "CLAUDE_", "OPENAI_", "CODEX_", "OPENCODE_"];
 
 /**
  * Environment for a dream run: an allowlist of basics plus the agent CLIs'
@@ -197,6 +200,67 @@ export function codexRunner(options: RunnerOptions): DreamRunner {
   };
 }
 
+/** Agent defined inline for dream runs: one step, every tool and permission denied. */
+export const OPENCODE_AGENT = "clanker-dream";
+export const OPENCODE_CONFIG = JSON.stringify({
+  agents: {
+    [OPENCODE_AGENT]: {
+      mode: "primary",
+      steps: 1,
+      permissions: [{ action: "*", resource: "*", effect: "deny" }],
+    },
+  },
+});
+
+/** Argument list for `opencode run`; exported for tests. `model` is provider/model[#variant]. */
+export function opencodeArgs(model: string) {
+  return [
+    "run",
+    // A private server started with our env (config, hooks disabled), not the user's background service.
+    "--standalone",
+    "--archived",
+    "--agent",
+    OPENCODE_AGENT,
+    "--format",
+    "json",
+    ...(model ? ["--model", model] : []),
+  ];
+}
+
+/** Reply text from `opencode run --format json` output (one JSON event per line). */
+export function opencodeText(out: string) {
+  let text = "";
+  for (const line of out.split("\n")) {
+    if (!line.trim()) continue;
+    const event = JSON.parse(line) as { type?: string; part?: { text?: string }; error?: unknown };
+    if (event.type === "error")
+      throw new Error(`opencode reported an error: ${JSON.stringify(event.error).slice(0, 300)}`);
+    if (event.type === "text") text += event.part?.text ?? "";
+  }
+  return text;
+}
+
+/**
+ * `opencode run` headless. OpenCode has no structured-output flag, so the schema
+ * goes in the prompt and the dream/check parsers validate the reply.
+ */
+export function opencodeRunner(options: RunnerOptions): DreamRunner {
+  return async (prompt, schema) => {
+    const out = await run(
+      "opencode",
+      opencodeArgs(options.model),
+      `${prompt}\n\nReply with only one JSON object matching this JSON Schema, no other text:\n${JSON.stringify(schema)}`,
+      {
+        ...options,
+        env: { ...(options.env ?? process.env), OPENCODE_CONFIG_CONTENT: OPENCODE_CONFIG },
+      },
+    );
+    return opencodeText(out);
+  };
+}
+
 export function createRunner(agent: DreamAgent, options: RunnerOptions): DreamRunner {
-  return agent === "claude" ? claudeRunner(options) : codexRunner(options);
+  if (agent === "claude") return claudeRunner(options);
+  if (agent === "codex") return codexRunner(options);
+  return opencodeRunner(options);
 }

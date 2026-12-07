@@ -205,8 +205,8 @@ async function setConfigValue(key: string, value: string) {
       persisted.dream.enabled = value === "true";
       break;
     case "dream.agent":
-      if (value !== "auto" && value !== "claude" && value !== "codex") {
-        throw new Error("dream.agent must be auto, claude, or codex");
+      if (value !== "auto" && value !== "claude" && value !== "codex" && value !== "opencode") {
+        throw new Error("dream.agent must be auto, claude, codex, or opencode");
       }
       persisted.dream.agent = value;
       break;
@@ -215,7 +215,8 @@ async function setConfigValue(key: string, value: string) {
       break;
     case "dream.minNewMessages": {
       const n = Number(value);
-      if (!Number.isInteger(n) || n <= 0) throw new Error("dream.minNewMessages must be a positive integer");
+      if (!Number.isInteger(n) || n <= 0)
+        throw new Error("dream.minNewMessages must be a positive integer");
       persisted.dream.minNewMessages = n;
       break;
     }
@@ -719,7 +720,9 @@ export function createProgram(options: CreateProgramOptions = {}) {
 
   program
     .command("capture")
-    .description("Record new Claude Code and Codex session messages into the local sessions database")
+    .description(
+      "Record new Claude Code and Codex session messages into the local sessions database",
+    )
     .option("--db <path>", "Sessions database path")
     .option("--dream-if-due", "After capturing, dream when due (used by session-end hooks)")
     .action(async (options) => {
@@ -839,7 +842,9 @@ export function createProgram(options: CreateProgramOptions = {}) {
               ),
           );
           for (const m of page.messages) {
-            console.log(`\n${pc.dim(`[${m.id}]`)}${options.query ? pc.dim(` #${m.index + 1}`) : ""} ${pc.bold(m.role)}${m.toolName ? ` (${m.toolName})` : ""}\n${m.text}`);
+            console.log(
+              `\n${pc.dim(`[${m.id}]`)}${options.query ? pc.dim(` #${m.index + 1}`) : ""} ${pc.bold(m.role)}${m.toolName ? ` (${m.toolName})` : ""}\n${m.text}`,
+            );
           }
         } finally {
           db.close();
@@ -1012,7 +1017,9 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.log(
           [
             `Migrated ${result.migrated} solution(s) into knowledge as fix entries.`,
-            result.backupPath ? `Backup written to ${result.backupPath}.` : "Backup already existed.",
+            result.backupPath
+              ? `Backup written to ${result.backupPath}.`
+              : "Backup already existed.",
           ].join(" "),
         );
       } catch (error: any) {
@@ -1024,7 +1031,9 @@ export function createProgram(options: CreateProgramOptions = {}) {
 
   program
     .command("doctor")
-    .description("Diagnose the memory system: backend, workspace, hooks, evidence, queue, migration")
+    .description(
+      "Diagnose the memory system: backend, workspace, hooks, evidence, queue, migration",
+    )
     .option("--db <path>", "Local SQLite database path")
     .option("--json", "Print machine-readable JSON")
     .action(async (options) => {
@@ -1101,7 +1110,10 @@ export function createProgram(options: CreateProgramOptions = {}) {
     .option("--claude-plugin <identifier>", "Claude marketplace plugin identifier")
     .option("--session-capture", "Record Claude Code and Codex sessions locally")
     .option("--no-session-capture", "Do not record sessions")
-    .option("--dream", "Distill captured sessions into notes with your agent CLI (needs session capture)")
+    .option(
+      "--dream",
+      "Distill captured sessions into notes with your agent CLI (needs session capture)",
+    )
     .option("--no-dream", "Do not dream")
     .option("--dry-run", "Show planned changes without modifying configuration")
     .option("--uninstall", "Remove ClankerOverflow integrations")

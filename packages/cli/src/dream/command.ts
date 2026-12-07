@@ -79,7 +79,9 @@ export async function runDreamCommand(
   if (!runner) {
     const resolved = resolveAgent(settings.agent);
     if (!resolved)
-      throw new Error("No agent CLI found: install claude or codex, or set dream.agent.");
+      throw new Error(
+        "No agent CLI found: install claude, codex, or opencode, or set dream.agent.",
+      );
     agent = resolved;
     model = settings.model || defaultModel(resolved);
     runner = createRunner(resolved, { cwd: dreamWorkDir(home), model });

@@ -36,7 +36,7 @@ const dreamSchema = z
     /** Distill captured sessions into personal notes automatically. Off until the user opts in. */
     enabled: z.boolean().default(false),
     /** Which agent CLI runs the model. "auto" picks the first installed one. */
-    agent: z.enum(["auto", "claude", "codex"]).default("auto"),
+    agent: z.enum(["auto", "claude", "codex", "opencode"]).default("auto"),
     /** Model name for the agent CLI. Empty means a mid-size default per agent. */
     model: z.string().default(""),
     minNewMessages: z.number().int().positive().default(200),
