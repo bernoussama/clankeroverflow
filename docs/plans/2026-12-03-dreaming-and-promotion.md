@@ -116,8 +116,10 @@ spread is grader noise.
 | DeepSeek V4.1 Flash, v4 | 195 | 57% | 6 | 9 | 12 |
 | Haiku, v2 | 176 | 64% | 5 | 9 | 12 |
 | Haiku, v2 + grounding check | 121 | 86% | 8 | 9 | 11 |
-| DeepSeek V4.1 Flash, v2 + grounding check | 163 | 58% | 7 | 13 | 9 |
+| DeepSeek V4.1 Flash, v2 + grounding check (agent answering files) | 163 | 58% | 7 | 13 | 9 |
 | GLM 5.3 Flash, v2 + grounding check | 87 | 74% | 3 | 7 | 12 |
+| DeepSeek V4.1 Flash, v2 + check + specifics (direct calls) | 69 | 99% | 3 | 4 | 12 |
+| DeepSeek V4.1 Flash, v2 + grounding check (direct calls) | 99 | 97% | 3 | 7 | 10 |
 
 v3 added "cite the message for each specific" and a title cap. It helped
 GLM's faithfulness, hurt DeepSeek's, and lowered answers for both. v4 went
@@ -141,6 +143,24 @@ DeepSeek checking its own notes it dropped 5 notes and trimmed 64 sentences
 GLM checking its own notes dropped 13 and trimmed 71 and went from 29% to
 74%, but its notes stayed long (165-character titles, 652-character content)
 and answered the fewest questions: 3 from the index, 7 from notes search.
+
+The DeepSeek check results above were an artifact of how DeepSeek was run.
+Those runs had an agent read request files and write replies, and it checked
+leniently. Called directly (one call per request through Cursor's CLI or the
+OpenCode Go API, as `clanker dream` calls Claude), the same model with the
+same check prompt is strict. Rechecking the 207 notes of the unchecked
+DeepSeek run (`--phase recheck`) kept 153-173 notes at 90-94% fully supported
+across three routes. End to end, DeepSeek dreaming and checking with direct
+calls reached 97% fully supported with 99 notes: 48 notes dropped, 28 of them
+only because the title was unsupported. Notes search answered 9 of 15 on the
+best query (Haiku with the check: 10), but the index alone answered only 3.
+Each DeepSeek call took about 190 seconds at high reasoning, so dreaming took
+2.8 hours against 22 minutes for Haiku. Two optional hardenings in
+`dream/check.ts` raise faithfulness further at a large cost in notes:
+`specifics` (every version, path, flag and identifier must appear in the cited
+messages) reached 99% with only 69 notes and 4 of 15 from notes search;
+`quotes` (verbatim quotes per kept sentence, verified in code) reached 96% in
+recheck with 110 of 207 notes kept. Both stay off by default.
 `clanker dream` runs the check on every batch. The 90% target is
 close but not met.
 
