@@ -164,6 +164,10 @@ export function parseDreamOutput(raw: string, known: KnownIds): DreamOutput {
   });
 
   const rememberIdx = new Set(ops.filter((op) => op.op === "remember").map((op) => op.idx));
+  // "op<k>" naming a revise means the note it revised.
+  const revisedIdx = new Map(
+    ops.flatMap((op) => (op.op === "revise" ? [[op.idx, op.id] as const] : [])),
+  );
   const index: string[] = [];
   if (!wire.index) rejected.push("no index in response");
   const entries = wire.index ?? [];
@@ -172,7 +176,9 @@ export function parseDreamOutput(raw: string, known: KnownIds): DreamOutput {
       rejected.push("index entry that is not a string");
       continue;
     }
-    const noteRef = entry.trim();
+    const ref = entry.trim();
+    const opRef = /^op(\d+)$/.exec(ref);
+    const noteRef = (opRef && revisedIdx.get(Number(opRef[1]))) || ref;
     const created = /^op(\d+)$/.exec(noteRef);
     const valid = created ? rememberIdx.has(Number(created[1])) : known.notes.has(noteRef);
     if (!valid) rejected.push(`index entry with bad noteRef ${noteRef}`);

@@ -10,7 +10,7 @@ import { applyOps, emptyCounts, type ApplyCounts, type LiveNote } from "./apply"
 import { renderIndex, writeIndexFile, type IndexLine } from "./index-file";
 import { listPersonalNotes, type NoteView } from "./notes";
 import { dataDir, dreamWorkDir, memoryIndexPath } from "./paths";
-import { buildPrompt } from "./prompt";
+import { buildPrompt, retryPrompt } from "./prompt";
 import type { DreamRunner } from "./runners";
 import { dreamJsonSchema, parseDreamOutput, type DreamOutput } from "./schema";
 import {
@@ -81,7 +81,7 @@ async function askModel(
   let last: unknown;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     try {
-      return parseDreamOutput(await runner(prompt, dreamJsonSchema), known);
+      return parseDreamOutput(await runner(retryPrompt(prompt, last), dreamJsonSchema), known);
     } catch (error) {
       last = error;
     }

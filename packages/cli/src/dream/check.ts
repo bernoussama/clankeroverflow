@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { formatMessage } from "./prompt";
+import { formatMessage, retryPrompt } from "./prompt";
 import type { DreamRunner } from "./runners";
 import type { DreamOp } from "./schema";
 import type { Batch } from "./state";
@@ -213,7 +213,10 @@ export async function checkOps(
   let last: unknown;
   for (let attempt = 0; attempt < MAX_ATTEMPTS && !verdicts; attempt++) {
     try {
-      verdicts = parseVerdicts(await runner(prompt, schema), Boolean(options.quotes));
+      verdicts = parseVerdicts(
+        await runner(retryPrompt(prompt, last), schema),
+        Boolean(options.quotes),
+      );
     } catch (error) {
       last = error;
     }

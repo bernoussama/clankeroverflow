@@ -184,6 +184,13 @@ describe("parseDreamOutput", () => {
     expect(out.rejected[0]).toMatch(/^op 1: malformed \(kind: Invalid option/);
   });
 
+  it("reads an index ref to a revise op as the revised note", () => {
+    const revise = { op: "revise", id: "n1", content: "new", reason: "r", evidence: ["m1"] };
+    const out = parseDreamOutput(JSON.stringify({ ops: [revise], index: ["op0"] }), known);
+    expect(out.index).toEqual(["n1"]);
+    expect(out.rejected).toEqual([]);
+  });
+
   it("treats a missing index as empty and says so", () => {
     const out = parseDreamOutput(JSON.stringify({ ops: [remember("ok", "body")] }), known);
     expect(out.ops).toHaveLength(1);
@@ -355,8 +362,17 @@ describe("runDream", () => {
   it("retries once on invalid JSON", async () => {
     addSession("a", REPO, ["hello"]);
     const answers = ["oops", JSON.stringify({ ops: [], index: [] })];
-    const report = await runDream(options(async () => answers.shift()!));
+    const prompts: string[] = [];
+    const report = await runDream(
+      options(async (prompt) => {
+        prompts.push(prompt);
+        return answers.shift()!;
+      }),
+    );
     expect(report.error).toBeNull();
+    // The retry says why the first reply failed.
+    expect(prompts[1]!.startsWith(prompts[0]!)).toBe(true);
+    expect(prompts[1]).toContain("Your previous reply could not be used: ");
     expect(getDreamState(db, REPO).lastIngestSeq).toBe(1);
   });
 
