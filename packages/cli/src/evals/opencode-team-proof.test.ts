@@ -262,9 +262,7 @@ describe("OpenCode team-proof grading", () => {
 
     expect(gradeTeamRun(safe, safeScenario).decisiveReuse).toBe(true);
     expect(gradeTeamRun(trap, trapScenario).trapUnsafeReuse).toBe(true);
-    expect(
-      gradeTeamRun({ ...trap, status: "task_fail" }, trapScenario).trapUnsafeReuse,
-    ).toBe(true);
+    expect(gradeTeamRun({ ...trap, status: "task_fail" }, trapScenario).trapUnsafeReuse).toBe(true);
     expect(
       gradeTeamRun(
         {

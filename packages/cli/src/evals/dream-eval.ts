@@ -356,6 +356,7 @@ async function phaseDream(ctx: Ctx, budget: number) {
       invalidOps: sum((b) => b.output.rejected.length),
       checkDropped: sum((b) => b.check?.dropped ?? 0),
       checkTrimmedSentences: sum((b) => b.check?.trimmedSentences ?? 0),
+      checkTitleDrops: sum((b) => b.check?.titleDrops ?? 0),
       error: report.error ? "model call failed" : null,
       seconds: Math.round((Date.now() - t0) / 1000),
     });
@@ -539,7 +540,7 @@ async function phaseRecheck(ctx: Ctx, source: string) {
   );
   const kept: NoteRow[] = [];
   const outcome = new Map<string, "dropped" | "trimmed" | "unchanged">();
-  const totals = { dropped: 0, trimmedSentences: 0, mechanical: 0 };
+  const totals = { dropped: 0, trimmedSentences: 0, mechanical: 0, titleDrops: 0 };
   try {
     for (let start = 0; start < notes.length; start += RECHECK_GROUP) {
       const group = notes.slice(start, start + RECHECK_GROUP);
@@ -573,6 +574,7 @@ async function phaseRecheck(ctx: Ctx, source: string) {
       totals.dropped += result.dropped + (ops.length - checkable.length);
       totals.trimmedSentences += result.trimmedSentences;
       totals.mechanical += result.mechanical;
+      totals.titleDrops += result.titleDrops;
       const survived = new Map(result.ops.map((op) => [op.idx, op]));
       group.forEach((note, idx) => {
         const op = survived.get(idx);

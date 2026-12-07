@@ -124,9 +124,7 @@ export async function runCalibration(options: { keepTemp?: boolean } = {}) {
     const perQuery: Array<{ query: string; expectId: string; rank: number | null }> = [];
     for (const calibration of calibrationQueries()) {
       const results = await backend.search({ query: calibration.query, limit: 10 });
-      const rank = results.findIndex(
-        (row) => slugifyTitle(row.title) === calibration.expectId,
-      );
+      const rank = results.findIndex((row) => slugifyTitle(row.title) === calibration.expectId);
       const found = rank >= 0 ? rank + 1 : null;
       if (found !== null && found <= 3) recallSum += 1;
       if (found !== null) mrrSum += 1 / found;

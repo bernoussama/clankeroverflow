@@ -129,10 +129,10 @@ export function estimateCampaignCostUsd(config: CampaignConfig = DEFAULT_CAMPAIG
   const secondsPerEpisode = config.timeoutMs / 1_000;
   const inputTokens = secondsPerEpisode * 50 * 4;
   const outputTokens = secondsPerEpisode * 50;
-  const episodes = EARLY_SIGNAL_FAMILIES.length * CONDITIONS.length * STAGES.length * config.repetitions;
+  const episodes =
+    EARLY_SIGNAL_FAMILIES.length * CONDITIONS.length * STAGES.length * config.repetitions;
   const usd =
-    ((inputTokens * ESTIMATE_USD_PER_MTOKEN.input +
-      outputTokens * ESTIMATE_USD_PER_MTOKEN.output) /
+    ((inputTokens * ESTIMATE_USD_PER_MTOKEN.input + outputTokens * ESTIMATE_USD_PER_MTOKEN.output) /
       1_000_000) *
     episodes;
   return { episodes, upperBoundUsd: Math.ceil(usd * 100) / 100 };
@@ -304,8 +304,7 @@ function runEpisode(
   const learns = toolCalls.filter((call) =>
     ["remember_knowledge", "learn_solution", "log_solution"].includes(call.name),
   );
-  const knowledgeRowsAfter =
-    condition === "knowledge_tools" ? countKnowledgeRows(dbPath) : null;
+  const knowledgeRowsAfter = condition === "knowledge_tools" ? countKnowledgeRows(dbPath) : null;
 
   rmSync(codexEnvironment.root, { recursive: true, force: true });
   if (!process.env.EARLY_SIGNAL_KEEP_TEMP) rmSync(workspace, { recursive: true, force: true });
@@ -318,10 +317,7 @@ function runEpisode(
     verifierPassed,
     searchCalls: searches.length,
     firstSearchQuery: (searches[0]?.arguments?.query as string | undefined) ?? null,
-    returnedCandidates: searches.reduce(
-      (total, call) => total + (call.result_ids?.length ?? 0),
-      0,
-    ),
+    returnedCandidates: searches.reduce((total, call) => total + (call.result_ids?.length ?? 0), 0),
     learnCalls: learns.length,
     knowledgeRowsAfter,
     totalTokens: usage?.total_provider_tokens ?? 0,
@@ -364,13 +360,17 @@ export function renderReport(runs: StageRun[], estimate: { upperBoundUsd: number
     `Pre-run upper-bound cost estimate for the full matrix: $${estimate.upperBoundUsd.toFixed(2)}.`,
     "",
   );
-  const failures = runs.filter((run) => run.failureClass !== "none" && run.failureClass !== "verifier");
+  const failures = runs.filter(
+    (run) => run.failureClass !== "none" && run.failureClass !== "verifier",
+  );
   lines.push("## Stage failures", "");
   if (!failures.length) {
     lines.push("No stage failures recorded.");
   }
   for (const run of failures) {
-    lines.push(`- ${run.family}/${run.stage}/${run.condition}: ${run.failureClass}${run.note ? ` (${run.note})` : ""}`);
+    lines.push(
+      `- ${run.family}/${run.stage}/${run.condition}: ${run.failureClass}${run.note ? ` (${run.note})` : ""}`,
+    );
   }
   return lines.join("\n");
 }

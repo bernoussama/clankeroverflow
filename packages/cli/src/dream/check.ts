@@ -150,6 +150,8 @@ export type CheckResult = {
   trimmedSentences: number;
   /** Of those removals, how many the mechanical quote/specifics checks made. */
   mechanical: number;
+  /** Of the dropped ops, those that had supported sentences but an unsupported title. */
+  titleDrops: number;
 };
 
 const MAX_ATTEMPTS = 2;
@@ -190,7 +192,8 @@ export async function checkOps(
   options: CheckOptions = {},
 ): Promise<CheckResult> {
   const checked = ops.filter((op): op is Checked => op.op !== "retract");
-  if (checked.length === 0) return { ops, dropped: 0, trimmedSentences: 0, mechanical: 0 };
+  if (checked.length === 0)
+    return { ops, dropped: 0, trimmedSentences: 0, mechanical: 0, titleDrops: 0 };
   const sentences = checked.map((op) => splitSentences(op.content));
   const prompt = buildCheckPrompt(checked, sentences, batch, options);
   const schema = options.quotes ? quoteJsonSchema : checkJsonSchema;
@@ -215,6 +218,7 @@ export async function checkOps(
   let dropped = 0;
   let trimmedSentences = 0;
   let mechanical = 0;
+  let titleDrops = 0;
   checked.forEach((op, i) => {
     const verdict = verdicts.get(i + 1);
     const all = sentences[i]!;
@@ -237,6 +241,7 @@ export async function checkOps(
         (!options.specifics || missingSpecifics(op.title, source).length === 0));
     if (!verdict || !titleOk || keep.size === 0) {
       dropped += 1;
+      if (verdict && keep.size > 0) titleDrops += 1;
       replaced.set(op.idx, null);
       return;
     }
@@ -250,5 +255,5 @@ export async function checkOps(
     const next = replaced.has(op.idx) ? replaced.get(op.idx) : op;
     if (next) out.push(next);
   }
-  return { ops: out, dropped, trimmedSentences, mechanical };
+  return { ops: out, dropped, trimmedSentences, mechanical, titleDrops };
 }

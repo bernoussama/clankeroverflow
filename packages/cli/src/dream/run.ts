@@ -52,7 +52,7 @@ export type BatchReport = {
   counts: ApplyCounts;
   errors: string[];
   /** Grounding check: ops dropped whole, and sentences trimmed from kept notes. */
-  check: { dropped: number; trimmedSentences: number } | null;
+  check: { dropped: number; trimmedSentences: number; titleDrops: number } | null;
   /** False when the batch must be retried: ops failed and nothing applied. */
   advanced: boolean;
 };
@@ -169,7 +169,11 @@ export async function runDream(options: DreamOptions): Promise<DreamReport> {
               options.checkOptions,
             );
             output = { ...output, ops: checked.ops };
-            check = { dropped: checked.dropped, trimmedSentences: checked.trimmedSentences };
+            check = {
+              dropped: checked.dropped,
+              trimmedSentences: checked.trimmedSentences,
+              titleDrops: checked.titleDrops,
+            };
           }
         } catch (error) {
           report.error = error instanceof Error ? error.message : String(error);
@@ -218,6 +222,7 @@ export async function runDream(options: DreamOptions): Promise<DreamReport> {
           indexRefs: output.index.length,
           checkDropped: check?.dropped ?? null,
           checkTrimmed: check?.trimmedSentences ?? null,
+          checkTitleDrops: check?.titleDrops ?? null,
           ...counts,
           advanced,
         });

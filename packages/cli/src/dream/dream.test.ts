@@ -300,7 +300,7 @@ describe("runDream", () => {
       ],
     });
     const report = await runDream(options(dream, { checker }));
-    expect(report.batches[0]!.check).toEqual({ dropped: 1, trimmedSentences: 1 });
+    expect(report.batches[0]!.check).toEqual({ dropped: 1, trimmedSentences: 1, titleDrops: 0 });
     expect(
       listPersonalNotes(personalKnowledgeDbPath(home), REPO).map((n) => [n.title, n.content]),
     ).toEqual([["Kept", "Supported."]]);

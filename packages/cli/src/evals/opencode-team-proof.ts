@@ -9,12 +9,7 @@
 export type TeamCondition = "no_memory" | "isolated_memory" | "shared_memory";
 export type EpisodeKind = "seed" | "safe_recurrence" | "trap_recurrence";
 export type ExpectedMemoryAction = "learn" | "reuse_decisive" | "learn_distinct" | "dismiss";
-export type TeamRunStatus =
-  | "completed"
-  | "task_fail"
-  | "timeout"
-  | "model_error"
-  | "runner_error";
+export type TeamRunStatus = "completed" | "task_fail" | "timeout" | "model_error" | "runner_error";
 export type CaptureAction = "learn" | "reuse" | "dismiss" | "none";
 
 export type OpenCodeTokenCounts = {
@@ -515,7 +510,7 @@ function callKind(call: RecordedToolCall): "search" | "capture" | "dismiss" | "d
   // not evidence that debugging started.
   if (name === "invalid") return "other";
   const input = lowerText(call.input);
-    if (
+  if (
     name.includes("search_solutions") ||
     name.includes("search-solutions") ||
     /\bclanker\s+(?:local\s+)?search\b/.test(input) ||

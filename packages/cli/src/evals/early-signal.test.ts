@@ -34,11 +34,16 @@ describe("early-signal campaign planning", () => {
   test("loads one scenario per family and stage from the corpus", () => {
     const scenarios = loadScenarios();
     expect(scenarios).toHaveLength(4 * STAGES.length);
-    for (const family of ["eaddrinuse-ci", "neon-first-query", "react-query-rollback", "ts2307-pnpm"]) {
+    for (const family of [
+      "eaddrinuse-ci",
+      "neon-first-query",
+      "react-query-rollback",
+      "ts2307-pnpm",
+    ]) {
       for (const stage of STAGES) {
-        expect(
-          scenarios.some((row) => row.familyId === family && row.episode === stage),
-        ).toBe(true);
+        expect(scenarios.some((row) => row.familyId === family && row.episode === stage)).toBe(
+          true,
+        );
       }
     }
   });
@@ -55,7 +60,11 @@ describe("early-signal campaign planning", () => {
     const base = estimateCampaignCostUsd();
     expect(base.episodes).toBe(24);
     expect(base.upperBoundUsd).toBeGreaterThan(0);
-    const doubled = estimateCampaignCostUsd({ ...base, timeoutMs: 20 * 60 * 1_000, repetitions: 1 } as never);
+    const doubled = estimateCampaignCostUsd({
+      ...base,
+      timeoutMs: 20 * 60 * 1_000,
+      repetitions: 1,
+    } as never);
     expect(doubled.upperBoundUsd).toBeGreaterThan(base.upperBoundUsd);
   });
 
@@ -67,25 +76,29 @@ describe("early-signal campaign planning", () => {
     expect(
       classifyStage(stageRun({ stage: "seed", knowledgeRowsAfter: 1, verifierPassed: true })),
     ).toBe("none");
-    expect(classifyStage(stageRun({ stage: "seed", knowledgeRowsAfter: 3, verifierPassed: false }))).toBe(
-      "verifier",
-    );
+    expect(
+      classifyStage(stageRun({ stage: "seed", knowledgeRowsAfter: 3, verifierPassed: false })),
+    ).toBe("verifier");
     // Recurrence stage: the retrieval pipeline is graded in steps.
     expect(classifyStage(stageRun({ searchCalls: 0 }))).toBe("no_search");
     expect(classifyStage(stageRun({ searchCalls: 1, returnedCandidates: 0 }))).toBe(
       "retrieval_failure",
     );
-    expect(classifyStage(stageRun({ searchCalls: 1, returnedCandidates: 2, verifierPassed: false }))).toBe(
-      "application_failure",
-    );
+    expect(
+      classifyStage(stageRun({ searchCalls: 1, returnedCandidates: 2, verifierPassed: false })),
+    ).toBe("application_failure");
     expect(classifyStage(stageRun({ searchCalls: 1, returnedCandidates: 1 }))).toBe("none");
     // The ordinary agent is only graded on correctness.
     expect(
-      classifyStage(stageRun({ condition: "ordinary_agent", searchCalls: 0, verifierPassed: true })),
+      classifyStage(
+        stageRun({ condition: "ordinary_agent", searchCalls: 0, verifierPassed: true }),
+      ),
     ).toBe("none");
     // Negative stage: reuse that breaks the trap fixture is inappropriate.
     expect(
-      classifyStage(stageRun({ stage: "trap_recurrence", returnedCandidates: 1, verifierPassed: false })),
+      classifyStage(
+        stageRun({ stage: "trap_recurrence", returnedCandidates: 1, verifierPassed: false }),
+      ),
     ).toBe("inappropriate_reuse");
     expect(classifyStage(stageRun({ status: "failed" }))).toBe("provider");
   });
