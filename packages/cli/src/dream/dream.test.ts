@@ -306,6 +306,24 @@ describe("runDream", () => {
     ).toEqual([["Kept", "Supported."]]);
   });
 
+  it("dreams repos concurrently and shares the batch limit", async () => {
+    for (const repo of ["/work/a", "/work/b", "/work/c"])
+      addSession(repo, repo, ["one", "two"], repo);
+    let inFlight = 0;
+    let peak = 0;
+    const runner: DreamRunner = async () => {
+      peak = Math.max(peak, ++inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight -= 1;
+      return JSON.stringify({ ops: [], index: [] });
+    };
+    const report = await runDream(options(runner, { concurrency: 2, maxBatches: 2 }));
+    expect(report.error).toBeNull();
+    expect(peak).toBe(2);
+    expect(report.batches.map((b) => b.repo).sort()).toEqual(["/work/a", "/work/b"]);
+    expect(getDreamState(db, "/work/c").lastIngestSeq).toBe(0);
+  });
+
   it("retries once on invalid JSON", async () => {
     addSession("a", REPO, ["hello"]);
     const answers = ["oops", JSON.stringify({ ops: [], index: [] })];

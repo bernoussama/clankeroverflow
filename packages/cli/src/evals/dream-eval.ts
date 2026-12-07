@@ -99,6 +99,8 @@ type Ctx = {
   dreamCmd?: string;
   checkCmd?: string;
   checkOptions: CheckOptions;
+  /** Repos dreamed at the same time in the dream phase. */
+  parallel: number;
 };
 
 const readJson = <T>(path: string) => JSON.parse(readFileSync(path, "utf8")) as T;
@@ -320,7 +322,8 @@ async function phaseDream(ctx: Ctx, budget: number) {
     : undefined;
   const started = Date.now();
   const rows: unknown[] = [];
-  for (const { repo, messages } of repos) {
+  let failed = false;
+  const dreamOne = async ({ repo, messages }: (typeof repos)[number]) => {
     const t0 = Date.now();
     const report = await runDream({
       home: paths.home,
@@ -365,12 +368,19 @@ async function phaseDream(ctx: Ctx, budget: number) {
       // Loud: a failed batch must not look like a finished run to whoever waits on it.
       console.error(`dream failed on ${base(repo)}: ${report.error}`);
       process.exitCode = 1;
-      break;
+      failed = true;
     }
-  }
+  };
+  // Workers take repos in order; after a failure no new repo starts.
+  const queue = [...repos];
+  const worker = async () => {
+    for (let next = queue.shift(); next && !failed; next = queue.shift()) await dreamOne(next);
+  };
+  await Promise.all(Array.from({ length: Math.min(ctx.parallel, repos.length) }, worker));
   db.close();
   writeReport(join(paths.eval, "dream-report.json"), {
     wallSeconds: Math.round((Date.now() - started) / 1000),
+    parallel: ctx.parallel,
     calls: readJson(paths.callsPath),
     repos: rows,
   });
@@ -986,6 +996,7 @@ function main() {
       "dream-cmd": { type: "string" },
       "check-cmd": { type: "string" },
       "check-options": { type: "string", default: "" },
+      parallel: { type: "string", default: "1" },
       source: { type: "string" },
       budget: { type: "string", default: "40" },
       "max-calls": { type: "string", default: "100" },
@@ -1015,6 +1026,7 @@ function main() {
       quotes: values["check-options"].split(",").includes("quotes"),
       specifics: values["check-options"].split(",").includes("specifics"),
     },
+    parallel: Math.max(1, Number(values.parallel) || 1),
     paths: {
       bench: resolve(values.bench),
       eval: evalDir,

@@ -38,6 +38,8 @@ export type DreamOptions = {
   dryRun?: boolean;
   maxBatches?: number;
   budgetChars?: number;
+  /** Repos dreamed at the same time; batches within a repo stay in order. Default 1. */
+  concurrency?: number;
   provenance: { agent: string; model: string };
   now?: () => Date;
   /** Called between batches (e.g. to refresh the lock). */
@@ -144,103 +146,108 @@ export async function runDream(options: DreamOptions): Promise<DreamReport> {
     .filter((repo) => !wanted || wanted.has(repo));
 
   const report: DreamReport = { batches: [], error: null };
-  let done = 0;
+  // Batches started, across all repos; reserved before each model call so workers share maxBatches.
+  let started = 0;
   let backend: LocalKnowledgeBackend | undefined;
-  try {
-    for (const repo of repos) {
-      let after = getDreamState(options.db, repo).lastIngestSeq;
-      while (done < maxBatches) {
-        const batch = nextBatch(options.db, repo, after, excluded, budget);
-        if (!batch) break;
-        const notes = listPersonalNotes(options.personalDbPath, repo);
-        const prompt = buildPrompt({ repoName: basename(repo), notes, batch });
-        options.onProgress?.(`${repo}: ${batch.messages.length} messages`);
-        if (options.lockPath) refreshLock(options.lockPath);
 
-        let output: DreamOutput;
-        let check: BatchReport["check"] = null;
-        try {
-          output = await askModel(options.runner, prompt, batch, notes);
-          if (options.checker) {
-            const checked = await checkOps(
-              options.checker,
-              output.ops,
-              batch,
-              options.checkOptions,
-            );
-            output = { ...output, ops: checked.ops };
-            check = {
-              dropped: checked.dropped,
-              trimmedSentences: checked.trimmedSentences,
-              titleDrops: checked.titleDrops,
-            };
-          }
-        } catch (error) {
-          report.error = error instanceof Error ? error.message : String(error);
-          logBatch(options.home, {
-            at: now().toISOString(),
-            repo: repoHash(repo),
-            messages: batch.messages.length,
-            modelError: true,
-            advanced: false,
-          });
-          return report;
-        }
+  const dreamRepo = async (repo: string) => {
+    let after = getDreamState(options.db, repo).lastIngestSeq;
+    while (started < maxBatches && !report.error) {
+      const batch = nextBatch(options.db, repo, after, excluded, budget);
+      if (!batch) break;
+      started += 1;
+      const notes = listPersonalNotes(options.personalDbPath, repo);
+      const prompt = buildPrompt({ repoName: basename(repo), notes, batch });
+      options.onProgress?.(`${repo}: ${batch.messages.length} messages`);
+      if (options.lockPath) refreshLock(options.lockPath);
 
-        let counts = emptyCounts();
-        let errors: string[] = [];
-        let advanced = true;
-        if (!options.dryRun) {
-          backend ??= options.openBackend();
-          const applied = await applyOps(
-            { backend, repo, batch, notes, provenance: options.provenance },
-            output.ops,
-          );
-          counts = applied.counts;
-          errors = applied.errors;
-          const { content } = renderIndex(
-            indexLines(output, notes, applied.createdByIdx, applied.live),
-          );
-          const indexPath = memoryIndexPath(options.home, repo, "personal");
-          if (content) writeIndexFile(indexPath, content);
-          // No index and no live notes left: a stale file would keep injecting dead notes.
-          else if (listPersonalNotes(options.personalDbPath, repo, 1).length === 0) {
-            rmSync(indexPath, { force: true });
-          }
-          // Otherwise keep the previous file rather than erasing a good one.
-          const changed = counts.remembered + counts.revised + counts.retracted;
-          advanced = !(counts.failed > 0 && changed === 0);
-          if (advanced) advanceWatermark(options.db, repo, batch.toSeq, now());
+      let output: DreamOutput;
+      let check: BatchReport["check"] = null;
+      try {
+        output = await askModel(options.runner, prompt, batch, notes);
+        if (options.checker) {
+          const checked = await checkOps(options.checker, output.ops, batch, options.checkOptions);
+          output = { ...output, ops: checked.ops };
+          check = {
+            dropped: checked.dropped,
+            trimmedSentences: checked.trimmedSentences,
+            titleDrops: checked.titleDrops,
+          };
         }
+      } catch (error) {
+        report.error ??= error instanceof Error ? error.message : String(error);
         logBatch(options.home, {
           at: now().toISOString(),
           repo: repoHash(repo),
-          dryRun: Boolean(options.dryRun),
           messages: batch.messages.length,
-          ops: output.ops.length,
-          rejected: output.rejected.length,
-          indexRefs: output.index.length,
-          checkDropped: check?.dropped ?? null,
-          checkTrimmed: check?.trimmedSentences ?? null,
-          checkTitleDrops: check?.titleDrops ?? null,
-          ...counts,
-          advanced,
+          modelError: true,
+          advanced: false,
         });
-        done += 1;
-        report.batches.push({
-          repo,
-          messages: batch.messages.length,
-          output,
-          counts,
-          errors,
-          check,
-          advanced,
-        });
-        // Retrying the same batch now would fail the same way; leave it for the next run.
-        if (!advanced) break;
-        after = batch.toSeq;
+        return;
       }
+
+      let counts = emptyCounts();
+      let errors: string[] = [];
+      let advanced = true;
+      if (!options.dryRun) {
+        backend ??= options.openBackend();
+        const applied = await applyOps(
+          { backend, repo, batch, notes, provenance: options.provenance },
+          output.ops,
+        );
+        counts = applied.counts;
+        errors = applied.errors;
+        const { content } = renderIndex(
+          indexLines(output, notes, applied.createdByIdx, applied.live),
+        );
+        const indexPath = memoryIndexPath(options.home, repo, "personal");
+        if (content) writeIndexFile(indexPath, content);
+        // No index and no live notes left: a stale file would keep injecting dead notes.
+        else if (listPersonalNotes(options.personalDbPath, repo, 1).length === 0) {
+          rmSync(indexPath, { force: true });
+        }
+        // Otherwise keep the previous file rather than erasing a good one.
+        const changed = counts.remembered + counts.revised + counts.retracted;
+        advanced = !(counts.failed > 0 && changed === 0);
+        if (advanced) advanceWatermark(options.db, repo, batch.toSeq, now());
+      }
+      logBatch(options.home, {
+        at: now().toISOString(),
+        repo: repoHash(repo),
+        dryRun: Boolean(options.dryRun),
+        messages: batch.messages.length,
+        ops: output.ops.length,
+        rejected: output.rejected.length,
+        indexRefs: output.index.length,
+        checkDropped: check?.dropped ?? null,
+        checkTrimmed: check?.trimmedSentences ?? null,
+        checkTitleDrops: check?.titleDrops ?? null,
+        ...counts,
+        advanced,
+      });
+      report.batches.push({
+        repo,
+        messages: batch.messages.length,
+        output,
+        counts,
+        errors,
+        check,
+        advanced,
+      });
+      // Retrying the same batch now would fail the same way; leave it for the next run.
+      if (!advanced) break;
+      after = batch.toSeq;
     }
+  };
+
+  const queue = [...repos];
+  const worker = async () => {
+    for (let repo = queue.shift(); repo !== undefined && !report.error; repo = queue.shift())
+      await dreamRepo(repo);
+  };
+  try {
+    const workers = Math.max(1, Math.min(options.concurrency ?? 1, repos.length));
+    await Promise.all(Array.from({ length: workers }, worker));
   } finally {
     backend?.close();
   }
