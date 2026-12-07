@@ -65,6 +65,21 @@ describe("checkOps", () => {
     expect(result).toMatchObject({ dropped: 2, trimmedSentences: 1 });
   });
 
+  it("drops only the note whose verdict is malformed", async () => {
+    const result = await checkOps(
+      answer({
+        notes: [
+          { note: 1, titleSupported: true, keep: [1] },
+          { note: 3, titleSupported: "yes", keep: [1] },
+        ],
+      }),
+      [ops[0]!, ops[2]!, ops[3]!],
+      batch,
+    );
+    expect(result.ops.map((op) => op.idx)).toEqual([0]);
+    expect(result.dropped).toBe(2);
+  });
+
   it("throws after two unusable responses", async () => {
     await expect(checkOps(async () => "nope", ops, batch)).rejects.toThrow(
       "invalid check response",

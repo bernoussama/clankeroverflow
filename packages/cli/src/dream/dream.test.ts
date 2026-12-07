@@ -163,6 +163,34 @@ describe("parseDreamOutput", () => {
     ]);
   });
 
+  it("drops a malformed op and keeps the rest of the response", () => {
+    const out = parseDreamOutput(
+      JSON.stringify({
+        ops: [
+          remember("ok", "body"),
+          // The e4 failure: a kind outside the enum and no title.
+          { op: "remember", kind: "trap", content: "body", evidence: ["m1"] },
+          "not an op",
+          // Omitted nullable fields read as null.
+          { op: "remember", kind: "fact", title: "short", content: "body", evidence: ["m1"] },
+        ],
+        index: ["op0", 7, "op3"],
+      }),
+      known,
+    );
+    expect(out.ops.map((o) => o.idx)).toEqual([0, 3]);
+    expect(out.index).toEqual(["op0", "op3"]);
+    expect(out.rejected).toHaveLength(3);
+    expect(out.rejected[0]).toMatch(/^op 1: malformed \(kind: Invalid option/);
+  });
+
+  it("treats a missing index as empty and says so", () => {
+    const out = parseDreamOutput(JSON.stringify({ ops: [remember("ok", "body")] }), known);
+    expect(out.ops).toHaveLength(1);
+    expect(out.index).toEqual([]);
+    expect(out.rejected).toEqual(["no index in response"]);
+  });
+
   it("accepts fenced JSON and throws on garbage", () => {
     expect(parseDreamOutput("```json\n" + raw([]) + "\n```", known).ops).toEqual([]);
     expect(() => parseDreamOutput("not json", known)).toThrow();

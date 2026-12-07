@@ -156,26 +156,37 @@ export type CheckResult = {
 
 const MAX_ATTEMPTS = 2;
 
-/** Parse one checker reply into per-note verdicts; quotes are null in plain mode. */
+const plainVerdict = plainWire.shape.notes.element;
+const quoteVerdict = quoteWire.shape.notes.element;
+
+/**
+ * Parse one checker reply into per-note verdicts; quotes are null in plain mode.
+ * Throws only when the reply has no `notes` array. A malformed entry is skipped,
+ * so its note gets no verdict and is dropped (fail closed); the others stand.
+ */
 function parseVerdicts(raw: string, quotes: boolean): Map<number, Verdict> {
   const trimmed = raw.trim();
   const json = trimmed.startsWith("{")
     ? trimmed
     : trimmed.slice(trimmed.indexOf("{"), trimmed.lastIndexOf("}") + 1);
-  const value = JSON.parse(json) as unknown;
+  const entries = z.object({ notes: z.array(z.unknown()) }).parse(JSON.parse(json)).notes;
   const out = new Map<number, Verdict>();
-  if (quotes) {
-    for (const v of quoteWire.parse(value).notes)
-      out.set(v.note, {
-        titleSupported: v.titleSupported,
-        keep: new Map(v.keep.map((k) => [k.sentence, k.quotes])),
-      });
-  } else {
-    for (const v of plainWire.parse(value).notes)
-      out.set(v.note, {
-        titleSupported: v.titleSupported,
-        keep: new Map(v.keep.map((k) => [k, null])),
-      });
+  for (const entry of entries) {
+    if (quotes) {
+      const v = quoteVerdict.safeParse(entry);
+      if (v.success)
+        out.set(v.data.note, {
+          titleSupported: v.data.titleSupported,
+          keep: new Map(v.data.keep.map((k) => [k.sentence, k.quotes])),
+        });
+    } else {
+      const v = plainVerdict.safeParse(entry);
+      if (v.success)
+        out.set(v.data.note, {
+          titleSupported: v.data.titleSupported,
+          keep: new Map(v.data.keep.map((k) => [k, null])),
+        });
+    }
   }
   return out;
 }

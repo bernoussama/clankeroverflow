@@ -83,9 +83,39 @@ function extractJson(raw: string): unknown {
   }
 }
 
+/**
+ * The response envelope as parsed: only `ops` must be an array. Each op and
+ * index entry is checked on its own below, so one malformed op costs that op,
+ * not the batch's other, valid ops.
+ */
+const envelope = z.object({
+  ops: z.array(z.unknown()),
+  index: z.array(z.unknown()).optional(),
+});
+
+/** Parsing an op tolerates omitted fields (read as null); the wire schema still asks for all of them. */
+const parsedOp = wireOp.extend({
+  id: wireOp.shape.id.optional().transform((v) => v ?? null),
+  kind: wireOp.shape.kind.optional().transform((v) => v ?? null),
+  title: wireOp.shape.title.optional().transform((v) => v ?? null),
+  content: wireOp.shape.content.optional().transform((v) => v ?? null),
+  reason: wireOp.shape.reason.optional().transform((v) => v ?? null),
+});
+
+/** One line per zod issue, e.g. `kind: Invalid option...`; capped so a reject reason stays short. */
+const issues = (error: z.ZodError) =>
+  error.issues
+    .slice(0, 3)
+    .map((i) => `${i.path.join(".") || "op"}: ${i.message}`)
+    .join("; ");
+
 const text = (value: string | null) => value?.trim() ?? "";
 
-function validateOp(wire: z.infer<typeof wireOp>, idx: number, known: KnownIds): DreamOp | string {
+function validateOp(
+  wire: z.output<typeof parsedOp>,
+  idx: number,
+  known: KnownIds,
+): DreamOp | string {
   const evidence = [...new Set(wire.evidence)];
   const unknownMessage = evidence.find((id) => !known.messages.has(id));
   if (evidence.length === 0) return `op ${idx} (${wire.op}): no evidence`;
@@ -113,33 +143,43 @@ function validateOp(wire: z.infer<typeof wireOp>, idx: number, known: KnownIds):
 }
 
 /**
- * Parse and validate one response. Throws when the response is not JSON of the
- * right shape (the batch is then retried or abandoned). Individual ops or index
- * entries that cite unknown ids are dropped and listed in `rejected`.
+ * Parse and validate one response. Throws only when the reply is not a JSON
+ * object with an `ops` array (the batch is then retried or abandoned). Each
+ * malformed op or index entry, or one citing unknown ids, is dropped and listed
+ * in `rejected`; the rest of the response still applies.
  */
 export function parseDreamOutput(raw: string, known: KnownIds): DreamOutput {
-  const wire = dreamWireSchema.parse(extractJson(raw));
+  const wire = envelope.parse(extractJson(raw));
   const rejected: string[] = [];
   if (wire.ops.length > MAX_OPS)
     rejected.push(`dropped ${wire.ops.length - MAX_OPS} ops over the limit of ${MAX_OPS}`);
   const ops: DreamOp[] = [];
-  wire.ops.slice(0, MAX_OPS).forEach((op, idx) => {
-    const result = validateOp(op, idx, known);
+  wire.ops.slice(0, MAX_OPS).forEach((value, idx) => {
+    const parsed = parsedOp.safeParse(value);
+    const result = parsed.success
+      ? validateOp(parsed.data, idx, known)
+      : `op ${idx}: malformed (${issues(parsed.error)})`;
     if (typeof result === "string") rejected.push(result);
     else ops.push(result);
   });
 
   const rememberIdx = new Set(ops.filter((op) => op.op === "remember").map((op) => op.idx));
   const index: string[] = [];
-  for (const entry of wire.index.slice(0, INDEX_MAX_ENTRIES)) {
+  if (!wire.index) rejected.push("no index in response");
+  const entries = wire.index ?? [];
+  for (const entry of entries.slice(0, INDEX_MAX_ENTRIES)) {
+    if (typeof entry !== "string") {
+      rejected.push("index entry that is not a string");
+      continue;
+    }
     const noteRef = entry.trim();
     const created = /^op(\d+)$/.exec(noteRef);
     const valid = created ? rememberIdx.has(Number(created[1])) : known.notes.has(noteRef);
     if (!valid) rejected.push(`index entry with bad noteRef ${noteRef}`);
     else if (!index.includes(noteRef)) index.push(noteRef);
   }
-  if (wire.index.length > INDEX_MAX_ENTRIES) {
-    rejected.push(`dropped ${wire.index.length - INDEX_MAX_ENTRIES} index entries over the limit`);
+  if (entries.length > INDEX_MAX_ENTRIES) {
+    rejected.push(`dropped ${entries.length - INDEX_MAX_ENTRIES} index entries over the limit`);
   }
   return { ops, index, rejected };
 }
