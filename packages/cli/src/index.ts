@@ -78,17 +78,19 @@ function parseIntegerOption(flag: string, value: string | undefined) {
 
 const SEARCH_LIMIT_MIN = 1;
 const SEARCH_LIMIT_MAX = 20;
+/** Sessions are cheap to list; callers that read many (benchmarks, RAG) may ask for more. */
+const SESSIONS_SEARCH_LIMIT_MAX = 50;
 
-function parseSearchLimit(value: string) {
+function parseSearchLimit(value: string, max = SEARCH_LIMIT_MAX) {
   const limit = Number(value);
   if (!Number.isInteger(limit)) {
     console.error(pc.red(pc.bold("✖ Error: ")) + pc.red("--limit must be an integer"));
     process.exit(1);
   }
-  if (limit < SEARCH_LIMIT_MIN || limit > SEARCH_LIMIT_MAX) {
+  if (limit < SEARCH_LIMIT_MIN || limit > max) {
     console.error(
       pc.red(pc.bold("✖ Error: ")) +
-        pc.red(`--limit must be between ${SEARCH_LIMIT_MIN} and ${SEARCH_LIMIT_MAX}`),
+        pc.red(`--limit must be between ${SEARCH_LIMIT_MIN} and ${max}`),
     );
     process.exit(1);
   }
@@ -773,7 +775,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
     .action((query, options) => {
       try {
         parseSearchQuery(query);
-        const limit = parseSearchLimit(options.limit);
+        const limit = parseSearchLimit(options.limit, SESSIONS_SEARCH_LIMIT_MAX);
         const repo = currentRepo();
         if (!options.allRepos && !repo) {
           throw new Error("not inside a git repository; use --all-repos");
