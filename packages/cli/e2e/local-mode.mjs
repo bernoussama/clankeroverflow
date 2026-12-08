@@ -89,19 +89,28 @@ try {
   assert.equal(JSON.parse(await readFile(configPath, "utf8")).version, 2);
   await assert.rejects(readFile(modelPath), { code: "ENOENT" });
 
-  const logOutput = await runCli(
+  const learnOutput = await runCli(
     [
-      "log",
+      "learn",
       "--problem",
       "Vite dev server exits with EADDRINUSE when port 5173 is already bound",
+      "--root-cause",
+      "Another process owns the configured Vite port",
       "--solution",
       "Stop the owning process or select a free port.",
+      "--verification",
+      "The Vite dev server starts and accepts a request on the selected port.",
+      "--fingerprints",
+      "EADDRINUSE,Vite,5173",
       "--tags",
       "vite,ports",
+      "--source",
+      "local",
+      "--no-markdown",
     ],
     env,
   );
-  assert.match(logOutput, /Solution logged locally: [0-9a-f-]{36}/);
+  assert.match(learnOutput, /Solution learned locally: [0-9a-f-]{36}/);
 
   const exact = await runCli(["search", "EADDRINUSE", "--limit", "1"], env);
   assert.match(exact, /Vite dev server exits with EADDRINUSE/);

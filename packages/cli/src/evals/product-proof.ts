@@ -569,8 +569,8 @@ export function gradePairs(input: BenchmarkInput, runGrades: RunGrade[]): PairGr
 export function seedFixtureDb(db: LocalDb, fixtures: FixtureSolution[]) {
   const timestamp = "2026-01-01T00:00:00.000Z";
   const insertSolution = db.prepare(
-    `INSERT INTO solution (id, problem, solution, tags, score, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 0, ?, ?)`,
+    `INSERT INTO solution (id, problem, solution, tags, score, created_at, updated_at, status)
+     VALUES (?, ?, ?, ?, 0, ?, ?, 'verified')`,
   );
   const insertFts = db.prepare(
     `INSERT INTO solution_fts (rowid, problem, solution, tags)

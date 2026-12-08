@@ -1,5 +1,7 @@
 import { protectedProcedure, publicProcedure, router } from "../index";
+import { bindApiKeyToWorkspace, resolveUserWorkspaceId } from "../workspace";
 import { solutionsRouter } from "./solutions";
+import { knowledgeRouter } from "./knowledge";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
@@ -25,6 +27,18 @@ const cliAuthRouter = router({
         });
       }
 
+      // Installation credentials are bound to a workspace server-side, from
+      // the authorizing user's own workspace. Client input cannot influence
+      // the binding, and an installation without a workspace must fail now
+      // rather than silently join a well-known workspace later.
+      const workspaceId = await resolveUserWorkspaceId(ctx.db, session.user.id);
+      if (!workspaceId) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "No workspace available for this installation",
+        });
+      }
+
       const name = input.clientName?.trim() || "CLI setup";
       const created = await ctx.auth.api.createApiKey({
         body: {
@@ -32,6 +46,7 @@ const cliAuthRouter = router({
           userId: session.user.id,
         },
       });
+      await bindApiKeyToWorkspace(ctx.db, created.id, workspaceId);
 
       return {
         key: created.key,
@@ -58,5 +73,6 @@ export const appRouter = router({
   }),
   cliAuth: cliAuthRouter,
   solutions: solutionsRouter,
+  knowledge: knowledgeRouter,
 });
 export type AppRouter = typeof appRouter;

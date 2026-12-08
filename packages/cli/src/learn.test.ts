@@ -92,8 +92,9 @@ describe("learn workflow", () => {
       expect(note).toContain("API_KEY=<redacted>");
       expect(note).toContain("ACCESS_TOKEN=<redacted>");
       expect(note).not.toContain("sk_test_12345678901234567890");
-      expect(note).not.toContain("/home/oussama/private/app");
-      expect(note).not.toContain("service.internal");
+      // Observed paths and internal endpoints are workspace context and stay.
+      expect(note).toContain("/home/oussama/private/app");
+      expect(note).toContain("service.internal");
 
       const parsed = parseLearnMarkdown(note);
       expect(parsed.rootCause).toContain("Metro kept the old native module graph");

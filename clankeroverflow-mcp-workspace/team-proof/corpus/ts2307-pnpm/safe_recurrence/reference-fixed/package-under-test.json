@@ -1,0 +1,1 @@
+{ "name": "reporting-consumer", "dependencies": { "@northstar/format": "workspace:*" } }

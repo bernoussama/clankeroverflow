@@ -1,0 +1,7 @@
+{
+  "name": "single-listener-startup",
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}

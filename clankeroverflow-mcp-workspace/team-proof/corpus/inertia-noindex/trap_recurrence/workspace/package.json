@@ -1,0 +1,7 @@
+{
+  "name": "tenant-cached-shell",
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}

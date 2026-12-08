@@ -1,0 +1,7 @@
+{
+  "name": "redacted-map-upload",
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}

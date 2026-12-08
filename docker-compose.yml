@@ -16,5 +16,26 @@ services:
       timeout: 5s
       retries: 5
 
+  team-api:
+    profiles: ["team"]
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${CLANKER_PORT:-3000}:3000"
+    environment:
+      DATABASE_URL: ${CLANKER_DATABASE_URL:-postgres://postgres:postgres@postgres:5432/clankeroverflow}
+      PORT: "3000"
+      HOST: 0.0.0.0
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3001}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-change-this-before-network-use-32-chars}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-self-hosted-disabled}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-self-hosted-disabled}
+
 volumes:
   clankeroverflow_postgres:

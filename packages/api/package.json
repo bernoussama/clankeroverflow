@@ -12,12 +12,14 @@
     }
   },
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:contract": "vitest run --config vitest.contract.config.ts"
   },
   "dependencies": {
     "@clankeroverflow/auth": "workspace:*",
     "@clankeroverflow/db": "workspace:*",
     "@clankeroverflow/env": "workspace:*",
+    "@clankeroverflow/memory-core": "workspace:*",
     "@trpc/server": "catalog:",
     "drizzle-orm": "^0.45.1",
     "posthog-node": "^5.29.2",
@@ -25,7 +27,9 @@
   },
   "devDependencies": {
     "@clankeroverflow/config": "workspace:*",
+    "@types/pg": "^8.20.0",
     "hono": "catalog:",
+    "pg": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

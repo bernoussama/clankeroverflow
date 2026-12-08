@@ -14,6 +14,7 @@
     "@clankeroverflow/auth": "workspace:*",
     "@clankeroverflow/db": "workspace:*",
     "@clankeroverflow/env": "workspace:*",
+    "@hono/node-server": "^2.1.0",
     "@hono/trpc-server": "^0.4.0",
     "@sentry/cloudflare": "^10.53.1",
     "@trpc/server": "catalog:",

@@ -3,6 +3,7 @@
 import { Command } from "commander";
 import fs from "fs/promises";
 import path from "path";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import packageJson from "../package.json";
 import { searchWithAutoFallback } from "./mcp/auto-search.js";
@@ -20,19 +21,33 @@ import { createSolutionBackend } from "./mcp/create-backend.js";
 import { startMcpServer } from "./mcp/server.js";
 import { formatSearchResults } from "./mcp/format.js";
 import { FtsQuerySyntaxError, LocalBackend } from "./mcp/local-backend.js";
-import { exportLocalSolutions, gitRepoRoot, learnSolution, syncRepoSolutions } from "./learn.js";
+import {
+  exportLocalSolutions,
+  gitRepoRoot,
+  learnSolution,
+  syncPendingSolutions,
+  syncRepoSolutions,
+} from "./learn.js";
+import { safeErrorMessage, sanitizeText } from "./mcp/sanitize.js";
+import { formatKnowledgeDoctor, gatherKnowledgeDoctor } from "./mcp/doctor.js";
+import { migrateSolutionsToKnowledge } from "./mcp/solutions-migration.js";
+import { EvidenceLedger, recentEvidenceIdsForSession } from "./mcp/evidence-ledger.js";
+import { openLocalDb } from "./mcp/local-db.js";
 import { hasSetupFailures, setupAgents, type Agent, type SkillSelection } from "./setup.js";
+import { runHookEvent, type HookAdapter, type HookEventName } from "./hooks/controller.js";
+import { registerDreamCommand, runDreamCommand } from "./dream/command.js";
+import { HOOKS_DISABLED_ENV } from "./dream/paths.js";
+import { readMemoryContext } from "./memory/inject.js";
+import { refreshTeamIndexSafely } from "./memory/team-index.js";
+import { currentRepo, runCapture, spawnCapture } from "./sessions/run.js";
+import { readSession, searchSessions } from "./sessions/search.js";
+import { openSessionsDb } from "./sessions/store.js";
+import { registerMemoryCommands } from "./memory/commands.js";
 import pc from "picocolors";
 
 type CreateProgramOptions = {
   startMcpServer?: () => Promise<void>;
 };
-
-/** Strip C0/C1 control characters except newline/tab/cr from untrusted text */
-function sanitizeForTerminal(text: string): string {
-  // eslint-disable-next-line no-control-regex
-  return text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\x80-\x9F]/g, "");
-}
 
 function formatLocalStatus(dbPath: string, status: Awaited<ReturnType<LocalBackend["status"]>>) {
   return [
@@ -54,19 +69,28 @@ function formatDoctor(checks: Array<{ name: string; ok: boolean; detail: string 
   ].join("\n");
 }
 
+/** Parse an optional integer flag; throws a clear error for anything else. */
+function parseIntegerOption(flag: string, value: string | undefined) {
+  if (value === undefined) return undefined;
+  if (!/^-?\d+$/.test(value.trim())) throw new Error(`${flag} must be an integer`);
+  return Number(value);
+}
+
 const SEARCH_LIMIT_MIN = 1;
 const SEARCH_LIMIT_MAX = 20;
+/** Sessions are cheap to list; callers that read many (benchmarks, RAG) may ask for more. */
+const SESSIONS_SEARCH_LIMIT_MAX = 50;
 
-function parseSearchLimit(value: string) {
+function parseSearchLimit(value: string, max = SEARCH_LIMIT_MAX) {
   const limit = Number(value);
   if (!Number.isInteger(limit)) {
     console.error(pc.red(pc.bold("✖ Error: ")) + pc.red("--limit must be an integer"));
     process.exit(1);
   }
-  if (limit < SEARCH_LIMIT_MIN || limit > SEARCH_LIMIT_MAX) {
+  if (limit < SEARCH_LIMIT_MIN || limit > max) {
     console.error(
       pc.red(pc.bold("✖ Error: ")) +
-        pc.red(`--limit must be between ${SEARCH_LIMIT_MIN} and ${SEARCH_LIMIT_MAX}`),
+        pc.red(`--limit must be between ${SEARCH_LIMIT_MIN} and ${max}`),
     );
     process.exit(1);
   }
@@ -120,6 +144,15 @@ function parseBackendSource(value: string): BackendSource {
   return value as BackendSource;
 }
 
+async function readHookStdin() {
+  if (process.stdin.isTTY) return "";
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 function resolveCliConfig(...args: Parameters<typeof resolveConfig>) {
   const config = resolveConfig(...args);
   for (const warning of config.migrationWarnings) console.error(pc.yellow(warning));
@@ -143,9 +176,63 @@ async function setConfigValue(key: string, value: string) {
     case "remote.webUrl":
       persisted.remote.webUrl = value;
       break;
+    case "remote.workspaceUrl":
+      persisted.remote.workspaceUrl = value;
+      break;
+    case "remote.workspaceId":
+      persisted.remote.workspaceId = value;
+      break;
+    case "remote.installationId":
+      persisted.remote.installationId = value;
+      break;
+    case "repositoryId":
+      persisted.repositoryId = value;
+      break;
+    case "sessions.capture":
+      if (value !== "true" && value !== "false") {
+        throw new Error("sessions.capture must be true or false");
+      }
+      persisted.sessions.capture = value === "true";
+      break;
+    case "sessions.ignoreCwds":
+      persisted.sessions.ignoreCwds = value
+        .split(",")
+        .map((dir) => dir.trim())
+        .filter(Boolean);
+      break;
+    case "dream.enabled":
+      if (value !== "true" && value !== "false") {
+        throw new Error("dream.enabled must be true or false");
+      }
+      persisted.dream.enabled = value === "true";
+      break;
+    case "dream.agent":
+      if (value !== "auto" && value !== "claude" && value !== "codex" && value !== "opencode") {
+        throw new Error("dream.agent must be auto, claude, codex, or opencode");
+      }
+      persisted.dream.agent = value;
+      break;
+    case "dream.model":
+      persisted.dream.model = value;
+      break;
+    case "dream.minNewMessages": {
+      const n = Number(value);
+      if (!Number.isInteger(n) || n <= 0)
+        throw new Error("dream.minNewMessages must be a positive integer");
+      persisted.dream.minNewMessages = n;
+      break;
+    }
+    case "dream.minIntervalHours": {
+      const n = Number(value);
+      if (value.trim() === "" || !Number.isFinite(n) || n < 0) {
+        throw new Error("dream.minIntervalHours must be a number of hours, 0 or more");
+      }
+      persisted.dream.minIntervalHours = n;
+      break;
+    }
     default:
       throw new Error(
-        "unknown setting; use mode, local.databasePath, remote.serverUrl, or remote.webUrl",
+        "unknown setting; use mode, local.databasePath, remote.serverUrl, remote.webUrl, remote.workspaceUrl, remote.workspaceId, remote.installationId, repositoryId, sessions.capture, sessions.ignoreCwds, dream.enabled, dream.agent, dream.model, dream.minNewMessages, or dream.minIntervalHours",
       );
   }
   return writePersistedConfig(persisted);
@@ -163,14 +250,20 @@ async function searchAndPrint(
   const searchResult = await searchWithAutoFallback(backend, input);
   const sanitized = searchResult.results.map((result) => ({
     id: result.id,
-    problem: sanitizeForTerminal(result.problem),
-    solution: sanitizeForTerminal(result.solution),
+    problem: sanitizeText(result.problem, "problem").value,
+    solution: sanitizeText(result.solution, "solution").value,
     score: result.score,
-    tags: result.tags ? sanitizeForTerminal(result.tags) : null,
+    tags: result.tags ? sanitizeText(result.tags, "tags").value : null,
+    status: result.status,
+    confidence: result.confidence,
+    scope: result.scope,
+    whyMatched: result.whyMatched
+      ? sanitizeText(result.whyMatched, "why_matched").value
+      : undefined,
   }));
   const sanitizedAttempts = searchResult.attempts.map((attempt) => ({
     ...attempt,
-    error: attempt.error ? sanitizeForTerminal(attempt.error) : undefined,
+    error: attempt.error ? sanitizeText(attempt.error, "search_error").value : undefined,
   }));
 
   const formatted = formatSearchResults(sanitized, sanitizedAttempts);
@@ -221,7 +314,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
             solutionText = await fs.readFile(filePath, "utf-8");
           } catch {
             console.error(
-              pc.red(pc.bold("✖ Error: ")) + pc.red(`Could not read file at ${filePath}`),
+              pc.red(pc.bold("✖ Error: ")) + pc.red("Could not read the requested solution file."),
             );
             process.exit(1);
           }
@@ -235,27 +328,24 @@ export function createProgram(options: CreateProgramOptions = {}) {
         }
 
         const config = resolveCliConfig();
-        const backend = createSolutionBackend(config);
-        const result = await backend.log({
-          problem: options.problem,
-          solution: solutionText,
-          tags: options.tags,
-        });
-
-        if (config.mode === "local") {
-          console.log(
-            pc.green(pc.bold("✔ Success!")) + ` Solution logged locally: ${pc.cyan(result.id)}`,
-          );
-          if (result.warning) console.log(pc.yellow(result.warning));
-        } else {
+        const backend = new LocalBackend(config.localDbPath);
+        try {
+          const result = await backend.log({
+            problem: options.problem,
+            solution: solutionText,
+            tags: options.tags,
+          });
           console.log(
             pc.green(pc.bold("✔ Success!")) +
-              ` Solution logged: ${pc.cyan(pc.underline(`${config.webUrl}/solution/${result.id}`))}`,
+              ` Compatibility solution stored locally as legacy_unverified: ${pc.cyan(result.id)}`,
           );
+          if (result.warning) console.log(pc.yellow(result.warning));
+        } finally {
+          backend.close();
         }
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error logging solution:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -274,7 +364,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
     .option("--runtime <text>", "Runtime/deployment context")
     .option("--repo-note <text>", "Optional repo-specific note after sanitization")
     .option("--repo <path>", "Repository root for the Markdown mirror")
-    .option("--source <source>", "local, remote, or configured", "local")
+    .option("--source <source>", "local, remote, or configured", "configured")
     .option("--no-markdown", "Do not write .clankeroverflow/solutions Markdown mirror")
     .option("--no-dedupe", "Skip the pre-log duplicate search")
     .option("--no-upvote-existing", "Do not upvote a matching existing solution")
@@ -309,6 +399,11 @@ export function createProgram(options: CreateProgramOptions = {}) {
             pc.yellow(pc.bold("↻ Existing solution matched")) +
               ` ${pc.cyan(result.id)} (${result.source}); no duplicate logged.`,
           );
+        } else if (result.status === "queued") {
+          console.log(
+            pc.yellow(pc.bold("⏳ Captured locally")) +
+              ` and queued for remote publication: ${pc.cyan(result.id)}`,
+          );
         } else {
           console.log(
             pc.green(pc.bold("✔ Learned")) +
@@ -323,7 +418,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         }
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error learning solution:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -356,7 +451,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         );
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error syncing learned solutions:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -379,7 +474,26 @@ export function createProgram(options: CreateProgramOptions = {}) {
         );
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error exporting learned solutions:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
+  program
+    .command("sync")
+    .description("Retry pending local solution publications and evidence operations")
+    .action(async () => {
+      try {
+        const config = resolveCliConfig();
+        const result = await syncPendingSolutions({ config });
+        console.log(
+          pc.green(pc.bold("✔ Synced")) +
+            ` ${result.synced}/${result.attempted} pending operation(s); ${result.remaining} remaining.`,
+        );
+        for (const warning of result.warnings) console.log(pc.yellow(warning));
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error syncing pending operations:")));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -416,7 +530,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         } else {
           console.error(pc.red(pc.bold("✖ Error searching solutions:")));
         }
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -437,7 +551,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.log(pc.green(pc.bold("▲ Upvoted")) + ` solution ${pc.cyan(id)}`);
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error upvoting solution:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -458,7 +572,143 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.log(pc.red(pc.bold("▼ Downvoted")) + ` solution ${pc.cyan(id)}`);
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error downvoting solution:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
+  program
+    .command("get-solution")
+    .description("Get the full structured solution for a search result ID")
+    .argument("<id>", "The solution ID")
+    .option("--source <source>", "configured, local, or remote", "configured")
+    .action(async (id, options) => {
+      try {
+        const config = resolveCliConfig();
+        const backend = createSolutionBackend(
+          config,
+          modeForSource(config, parseBackendSource(options.source)),
+        );
+        try {
+          console.log(JSON.stringify(await backend.getSolution(id), null, 2));
+        } finally {
+          await backend.close();
+        }
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error getting solution:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
+  program
+    .command("dismiss")
+    .description("Close out a solution for a local episode")
+    .requiredOption("--solution-id <id>", "The solution ID")
+    .requiredOption("--episode-id <id>", "The episode ID")
+    .option("--reason <text>", "Optional sanitized reason")
+    .option("--source <source>", "configured, local, or remote", "configured")
+    .action(async (options) => {
+      try {
+        const config = resolveCliConfig();
+        const backend = createSolutionBackend(
+          config,
+          modeForSource(config, parseBackendSource(options.source)),
+        );
+        try {
+          await backend.dismissSolution({
+            solutionId: options.solutionId,
+            episodeId: options.episodeId,
+            reason: options.reason,
+          });
+        } finally {
+          await backend.close();
+        }
+        console.log(pc.green(pc.bold("✔ Dismissed")) + ` solution ${pc.cyan(options.solutionId)}`);
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error dismissing solution:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
+  program
+    .command("record-use")
+    .description("Record explicit applied-use evidence for a solution")
+    .requiredOption("--solution-id <id>", "The solution ID")
+    .requiredOption("--episode-id <id>", "The episode ID")
+    .requiredOption("--outcome <outcome>", "decisive, partial, or ineffective")
+    .requiredOption("--applied-summary <text>", "What was applied")
+    .requiredOption("--verification-evidence <text>", "Verification evidence")
+    .option("--verification-level <level>", "high or medium", "medium")
+    .option("--source <source>", "configured, local, or remote", "configured")
+    .action(async (options) => {
+      try {
+        if (!["decisive", "partial", "ineffective"].includes(options.outcome)) {
+          throw new Error("--outcome must be decisive, partial, or ineffective");
+        }
+        if (!["high", "medium"].includes(options.verificationLevel)) {
+          throw new Error("--verification-level must be high or medium");
+        }
+        const config = resolveCliConfig();
+        const backend = createSolutionBackend(
+          config,
+          modeForSource(config, parseBackendSource(options.source)),
+        );
+        try {
+          await backend.recordSolutionUse({
+            solutionId: options.solutionId,
+            episodeId: options.episodeId,
+            outcome: options.outcome,
+            appliedSummary: options.appliedSummary,
+            verificationEvidence: options.verificationEvidence,
+            verificationLevel: options.verificationLevel,
+          });
+        } finally {
+          await backend.close();
+        }
+        console.log(
+          pc.green(pc.bold("✔ Recorded")) +
+            ` ${options.outcome} use of solution ${pc.cyan(options.solutionId)}`,
+        );
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error recording solution use:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
+  program
+    .command("report-conflict")
+    .description("Report a conflict between a solution and the current environment")
+    .requiredOption("--solution-id <id>", "The solution ID")
+    .option("--episode-id <id>", "The episode ID")
+    .requiredOption("--conflict-summary <text>", "Conflict summary")
+    .requiredOption("--evidence <text>", "Conflict evidence")
+    .option("--source <source>", "configured, local, or remote", "configured")
+    .action(async (options) => {
+      try {
+        const config = resolveCliConfig();
+        const backend = createSolutionBackend(
+          config,
+          modeForSource(config, parseBackendSource(options.source)),
+        );
+        try {
+          await backend.reportSolutionConflict({
+            solutionId: options.solutionId,
+            episodeId: options.episodeId,
+            conflictSummary: options.conflictSummary,
+            evidence: options.evidence,
+          });
+        } finally {
+          await backend.close();
+        }
+        console.log(
+          pc.green(pc.bold("✔ Reported")) + ` conflict for solution ${pc.cyan(options.solutionId)}`,
+        );
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error reporting solution conflict:")));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -468,6 +718,144 @@ export function createProgram(options: CreateProgramOptions = {}) {
     .description("Start the ClankerOverflow MCP server over stdio")
     .action(async () => {
       await runMcpServer();
+    });
+
+  program
+    .command("capture")
+    .description(
+      "Record new Claude Code and Codex session messages into the local sessions database",
+    )
+    .option("--db <path>", "Sessions database path")
+    .option("--dream-if-due", "After capturing, dream when due (used by session-end hooks)")
+    .action(async (options) => {
+      try {
+        const config = resolveCliConfig();
+        if (!config.sessionsCapture) {
+          console.log(
+            "Session capture is off. Enable it with `clanker setup --session-capture` or `clanker config set sessions.capture true`.",
+          );
+          return;
+        }
+        const result = runCapture(config, options.db);
+        if (result.locked) {
+          console.log("Another capture is already running.");
+          return;
+        }
+        console.log(
+          `Scanned ${result.files} transcript file(s), stored ${result.newMessages} new message(s) in ${result.ms}ms.`,
+        );
+        // Already a detached background process, so dream in-process; the dream
+        // lock, interval, battery and message-count checks decide.
+        if (options.dreamIfDue) {
+          try {
+            await runDreamCommand(config, { ifDue: true });
+          } catch (error) {
+            console.error(safeErrorMessage(error));
+          }
+        }
+        refreshTeamIndexSafely(config);
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error capturing sessions:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
+  registerDreamCommand(program);
+
+  const sessions = program.command("sessions").description("Search captured agent sessions");
+
+  sessions
+    .command("search")
+    .description("Search captured sessions in the current repo (or all repos)")
+    .argument("<query>", "Words to find")
+    .option("--all-repos", "Search every captured repository")
+    .option("-l, --limit <number>", "Number of sessions to return", "10")
+    .option("--db <path>", "Sessions database path")
+    .action((query, options) => {
+      try {
+        parseSearchQuery(query);
+        const limit = parseSearchLimit(options.limit, SESSIONS_SEARCH_LIMIT_MAX);
+        const repo = currentRepo();
+        if (!options.allRepos && !repo) {
+          throw new Error("not inside a git repository; use --all-repos");
+        }
+        const config = resolveCliConfig();
+        const db = openSessionsDb(options.db ?? config.sessionsDbPath);
+        try {
+          const hits = searchSessions(db, { query, repo, allRepos: options.allRepos, limit });
+          if (!hits.length) console.log("No matching sessions.");
+          for (const hit of hits) {
+            console.log(
+              `${pc.cyan(hit.sessionId)}  ${hit.title ?? "(untitled)"}  ${pc.dim(`${hit.date ?? "?"} ${hit.repo ?? ""}`)}`,
+            );
+            console.log(`  ${pc.dim(hit.messageId)}  ${hit.snippet.replaceAll("\n", " ")}`);
+          }
+        } finally {
+          db.close();
+        }
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error searching sessions:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
+    });
+
+  sessions
+    .command("read")
+    .description("Read messages of one captured session")
+    .argument("<id>", "Session id from `clanker sessions search`")
+    .option("--query <text>", "Show the best-matching messages in this session, with neighbours")
+    .option("--around <messageId>", "Open the page centered on this message")
+    .option("--start <n>", "Zero-based message index; negative counts from the end")
+    .option("-l, --limit <n>", "Messages per page")
+    .option("--all-repos", "Read sessions from any repository")
+    .option("--db <path>", "Sessions database path")
+    .action((id, options) => {
+      try {
+        const start = parseIntegerOption("--start", options.start);
+        const pageLimit = parseIntegerOption("--limit", options.limit);
+        const repo = currentRepo();
+        if (!options.allRepos && !repo) {
+          throw new Error("not inside a git repository; use --all-repos");
+        }
+        const config = resolveCliConfig();
+        const db = openSessionsDb(options.db ?? config.sessionsDbPath);
+        try {
+          const page = readSession(db, {
+            id,
+            repo,
+            allRepos: options.allRepos,
+            query: options.query?.trim() || undefined,
+            around: options.around,
+            start: start,
+            limit: pageLimit,
+          });
+          if (!page) {
+            console.log("Session not found in this scope (try --all-repos).");
+            return;
+          }
+          console.log(
+            pc.bold(`${page.session.title ?? "(untitled)"}`) +
+              pc.dim(
+                options.query
+                  ? ` ${page.session.id} ${page.messages.length ? "best matches, best first" : "no matches"} of ${page.total} messages`
+                  : ` ${page.session.id} messages ${page.start + 1}-${page.start + page.messages.length} of ${page.total}`,
+              ),
+          );
+          for (const m of page.messages) {
+            console.log(
+              `\n${pc.dim(`[${m.id}]`)}${options.query ? pc.dim(` #${m.index + 1}`) : ""} ${pc.bold(m.role)}${m.toolName ? ` (${m.toolName})` : ""}\n${m.text}`,
+            );
+          }
+        } finally {
+          db.close();
+        }
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error reading session:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exit(1);
+      }
     });
 
   const configCommand = program
@@ -488,7 +876,15 @@ export function createProgram(options: CreateProgramOptions = {}) {
           local: {
             databasePath: config.localDbPath,
           },
-          remote: { serverUrl: config.serverUrl, webUrl: config.webUrl },
+          remote: {
+            serverUrl: config.serverUrl,
+            webUrl: config.webUrl,
+            workspaceUrl: config.workspaceUrl,
+            workspaceId: config.workspaceId,
+            installationId: config.installationId,
+          },
+          repositoryId: config.repositoryId,
+          sessions: { capture: config.sessionsCapture, ignoreCwds: config.sessionsIgnoreCwds },
           migrationWarnings: config.migrationWarnings,
         };
         if (options.json) console.log(JSON.stringify(output, null, 2));
@@ -500,10 +896,15 @@ export function createProgram(options: CreateProgramOptions = {}) {
           console.log(`Local database: ${output.local.databasePath}`);
           console.log(`Remote API: ${output.remote.serverUrl}`);
           console.log(`Remote web: ${output.remote.webUrl}`);
+          console.log(`Workspace URL: ${output.remote.workspaceUrl}`);
+          console.log(`Workspace ID: ${output.remote.workspaceId || "(default)"}`);
+          console.log(`Installation ID: ${output.remote.installationId || "(default)"}`);
+          console.log(`Repository ID: ${output.repositoryId || "(workspace default)"}`);
+          console.log(`Session capture: ${output.sessions.capture ? "on" : "off"}`);
         }
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error reading configuration:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -524,7 +925,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.log(pc.green(pc.bold("✔ Configuration updated")) + ` - ${pc.cyan(configPath)}`);
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error updating configuration:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -554,7 +955,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.log(formatLocalStatus(config.localDbPath, status));
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error reading local status:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -591,8 +992,66 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.log(formatDoctor(checks));
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error running local doctor:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
+      }
+    });
+
+  program
+    .command("migrate-solutions")
+    .description(
+      "Copy local solutions into knowledge as fix entries (repeatable; backs up the database first)",
+    )
+    .option("--db <path>", "Local SQLite database path")
+    .action(async (options) => {
+      try {
+        const config = resolveCliConfig({
+          ...process.env,
+          ...(options.db ? { CLANKER_LOCAL_DB: options.db } : {}),
+        });
+        const result = await migrateSolutionsToKnowledge(config.localDbPath, {
+          workspaceId: config.workspaceId || "local",
+        });
+        if (result.migrated === 0 && !result.backupPath) {
+          console.log("Nothing to migrate: every solution already has a knowledge alias.");
+          return;
+        }
+        console.log(
+          [
+            `Migrated ${result.migrated} solution(s) into knowledge as fix entries.`,
+            result.backupPath
+              ? `Backup written to ${result.backupPath}.`
+              : "Backup already existed.",
+          ].join(" "),
+        );
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error migrating solutions:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exitCode = 1;
+      }
+    });
+
+  program
+    .command("doctor")
+    .description(
+      "Diagnose the memory system: backend, workspace, hooks, evidence, queue, migration",
+    )
+    .option("--db <path>", "Local SQLite database path")
+    .option("--json", "Print machine-readable JSON")
+    .action(async (options) => {
+      try {
+        const report = await gatherKnowledgeDoctor({
+          ...(options.db ? { localDbPath: options.db } : {}),
+        });
+        if (options.json) {
+          console.log(JSON.stringify(report, null, 2));
+          return;
+        }
+        console.log(formatKnowledgeDoctor(report));
+      } catch (error: any) {
+        console.error(pc.red(pc.bold("✖ Error running doctor:")));
+        console.error(pc.red(safeErrorMessage(error)));
+        process.exitCode = 1;
       }
     });
 
@@ -630,7 +1089,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
         } else {
           console.error(pc.red(pc.bold("✖ Error searching local solutions:")));
         }
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -651,6 +1110,13 @@ export function createProgram(options: CreateProgramOptions = {}) {
     .option("--target <dirs>", "Comma-separated additional target directories for the skill")
     .option("--skill <skill>", "Skill for --target: mcp, cli, or both", "mcp")
     .option("--claude-plugin <identifier>", "Claude marketplace plugin identifier")
+    .option("--session-capture", "Record Claude Code and Codex sessions locally")
+    .option("--no-session-capture", "Do not record sessions")
+    .option(
+      "--dream",
+      "Distill captured sessions into notes with your agent CLI (needs session capture)",
+    )
+    .option("--no-dream", "Do not dream")
     .option("--dry-run", "Show planned changes without modifying configuration")
     .option("--uninstall", "Remove ClankerOverflow integrations")
     .action(async (options) => {
@@ -669,6 +1135,8 @@ export function createProgram(options: CreateProgramOptions = {}) {
           targets: options.target?.split(",").map((target: string) => target.trim()),
           skill: options.skill as SkillSelection,
           claudePlugin: options.claudePlugin,
+          sessionCapture: options.sessionCapture,
+          dream: options.dream,
           dryRun: options.dryRun,
           uninstall: options.uninstall,
         });
@@ -694,7 +1162,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
       } catch (error: any) {
         console.error("");
         console.error(pc.red(pc.bold("✖ Error installing ClankerOverflow:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
@@ -768,10 +1236,122 @@ export function createProgram(options: CreateProgramOptions = {}) {
         console.log(JSON.stringify(config, null, 2));
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error:")));
-        console.error(pc.red(error.message || error));
+        console.error(pc.red(safeErrorMessage(error)));
         process.exit(1);
       }
     });
+
+  program
+    .command("hook-event")
+    .description("Process one normalized agent hook event through the local sidecar.")
+    .requiredOption("--adapter <adapter>", "Hook adapter: codex, claude, pi, or cursor")
+    .requiredOption(
+      "--event <event>",
+      "Hook event: UserPromptSubmit, PreToolUse, PostToolUse, Stop, or SessionEnd",
+    )
+    .action(async (options) => {
+      // Dream runs set this so their own agent sessions never trigger hooks.
+      if (process.env[HOOKS_DISABLED_ENV]) return;
+      let payload = "";
+      try {
+        payload = await readHookStdin();
+      } catch {
+        // Some harnesses invoke an observe-only hook with an empty stdin.
+      }
+
+      // Keep the transcript store current. Detached, so the hook still returns at once.
+      if (
+        (options.event === "Stop" || options.event === "SessionEnd") &&
+        (options.adapter === "claude" || options.adapter === "codex")
+      ) {
+        try {
+          const hookConfig = resolveConfig();
+          spawnCapture(hookConfig, { dream: hookConfig.dream.enabled });
+        } catch {
+          // A broken config must not trap the session.
+        }
+      }
+
+      let backend: ReturnType<typeof createSolutionBackend> | undefined;
+      try {
+        backend = createSolutionBackend(resolveConfig());
+      } catch {
+        // A malformed or absent config must not trap the agent session. The
+        // controller still records the episode and reports fail-open status.
+      }
+
+      try {
+        const search = backend
+          ? async (query: string, searchOptions: { limit: number; signal: AbortSignal }) => {
+              if (searchOptions.signal.aborted) throw new Error("search aborted");
+              const result = await searchWithAutoFallback(backend!, {
+                query,
+                limit: Math.min(3, searchOptions.limit),
+                mode: "auto",
+              });
+              if (searchOptions.signal.aborted) throw new Error("search aborted");
+              return result.results.slice(0, 3).map((item) => ({
+                id: item.id,
+                problem: item.problem,
+                title: item.problem,
+                tags: item.tags,
+                score: item.score,
+              }));
+            }
+          : undefined;
+        const config = resolveCliConfig(process.env);
+        const result = await runHookEvent({
+          adapter: options.adapter as HookAdapter,
+          event: options.event as HookEventName,
+          payload,
+          search,
+          evidenceRefsForSession: (sessionId) =>
+            recentEvidenceIdsForSession(config.localDbPath, sessionId),
+          memoryContext: (cwd) => readMemoryContext(process.env.HOME ?? homedir(), cwd),
+        });
+        // Feed the evidence ledger from tool completions so the checkpoint
+        // can cite evidence refs. Best-effort: never trap the session.
+        try {
+          const toolPayload = payload as {
+            session_id?: string;
+            tool_name?: string;
+            tool_input?: unknown;
+            tool_response?: unknown;
+          };
+          if (options.event === "PostToolUse" && toolPayload.session_id) {
+            const db = openLocalDb(config.localDbPath);
+            try {
+              new EvidenceLedger(db).record({
+                adapter: String(options.adapter),
+                sessionId: toolPayload.session_id,
+                eventType: `tool:${toolPayload.tool_name ?? "unknown"}`,
+                repositoryId: config.repositoryId || null,
+                sourceRef: `tool:${toolPayload.tool_name ?? "unknown"}`,
+                excerpt: JSON.stringify({
+                  input: toolPayload.tool_input ?? null,
+                  output: toolPayload.tool_response ?? null,
+                }),
+              });
+            } finally {
+              db.close();
+            }
+          }
+        } catch {
+          // Ledger feeding is advisory.
+        }
+        if (result.output) process.stdout.write(`${result.output}\n`);
+      } catch {
+        // Hooks are advisory. Never turn sidecar errors into a trapped session.
+      } finally {
+        try {
+          await backend?.close();
+        } catch {
+          // Best-effort cleanup only.
+        }
+      }
+    });
+
+  registerMemoryCommands(program, { resolveConfig: () => resolveCliConfig() });
 
   return program;
 }

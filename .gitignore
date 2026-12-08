@@ -53,6 +53,9 @@ clankeroverflow-mcp-workspace/product-proof/runs/traces
 clankeroverflow-mcp-workspace/product-proof/reports/summary*.json
 clankeroverflow-mcp-workspace/product-proof/runs/*.json
 !clankeroverflow-mcp-workspace/product-proof/runs/sample-runs.json
+clankeroverflow-mcp-workspace/team-proof/runs
+clankeroverflow-mcp-workspace/team-proof/reports
+clankeroverflow-mcp-workspace/team-proof/.state
 
 # Misc
 *.tgz

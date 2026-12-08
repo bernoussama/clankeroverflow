@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Spike: local session capture and search</title>
+    <style>
+      :root {
+        color-scheme: dark light;
+        --bg: var(--background, #0f1115);
+        --panel: var(--card, #171a21);
+        --panel-2: var(--secondary, #1e222b);
+        --line: var(--border, #2b303b);
+        --text: var(--foreground, #e6e8ee);
+        --muted: var(--muted-foreground, #9aa1b1);
+        --accent: var(--chart-1, #7aa2f7);
+        --green: var(--success, #8bd49c);
+        --amber: var(--warning, #e5c07b);
+        --red: var(--destructive, #ef7b7b);
+        --violet: var(--chart-4, #c099ff);
+        --mono: var(--font-mono, ui-monospace, "JetBrains Mono", Menlo, monospace);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--text);
+        font: 15px/1.55 var(--font-sans, system-ui, sans-serif);
+      }
+      main {
+        max-width: 1040px;
+        margin: 0 auto;
+        padding: 8px 0 24px;
+      }
+      h1 {
+        font-size: 28px;
+        margin: 0 0 6px;
+      }
+      h2 {
+        font-size: 18px;
+        margin: 48px 0 14px;
+        padding-bottom: 8px;
+        border-bottom: 1px solid var(--line);
+      }
+      p {
+        margin: 0 0 12px;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      code,
+      .mono {
+        font-family: var(--mono);
+        font-size: 13px;
+      }
+      code {
+        background: var(--panel-2);
+        padding: 1px 5px;
+        border-radius: 4px;
+      }
+
+      /* roadmap */
+      .roadmap {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        margin-top: 20px;
+      }
+      .step {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 14px 16px;
+      }
+      .step.now {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 1px var(--accent) inset;
+      }
+      .step .n {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .step.now .n {
+        color: var(--accent);
+      }
+      .step h3 {
+        margin: 4px 0 6px;
+        font-size: 15px;
+      }
+      .step p {
+        font-size: 13px;
+        color: var(--muted);
+        margin: 0;
+      }
+      .tag {
+        display: inline-block;
+        font-size: 11px;
+        padding: 1px 7px;
+        border-radius: 99px;
+        margin-left: 6px;
+        background: rgba(122, 162, 247, 0.15);
+        color: var(--accent);
+        vertical-align: 1px;
+      }
+
+      /* flow diagram */
+      .flow {
+        display: grid;
+        grid-template-columns: 1fr 24px 1.1fr 24px 1fr 24px 1fr;
+        align-items: center;
+      }
+      .col {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .box {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 12px 14px;
+      }
+      .box h4 {
+        margin: 0 0 4px;
+        font-size: 14px;
+      }
+      .box .mono {
+        color: var(--muted);
+        font-size: 12px;
+        word-break: break-all;
+      }
+      .box.src {
+        border-left: 3px solid var(--violet);
+      }
+      .box.proc {
+        border-left: 3px solid var(--amber);
+      }
+      .box.db {
+        border-left: 3px solid var(--green);
+      }
+      .box.out {
+        border-left: 3px solid var(--accent);
+      }
+      .arrow {
+        text-align: center;
+        color: var(--muted);
+        font-size: 20px;
+      }
+      .ghost {
+        opacity: 0.45;
+        border-style: dashed;
+      }
+      .legend {
+        display: flex;
+        gap: 18px;
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 12px;
+      }
+      .legend span::before {
+        content: "";
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        margin-right: 6px;
+        vertical-align: -1px;
+        background: var(--c);
+      }
+
+      /* triggers timeline */
+      .triggers {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+      }
+      .trigger {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 14px 16px;
+      }
+      .trigger h4 {
+        margin: 0 0 6px;
+        font-size: 14px;
+      }
+      .trigger p {
+        margin: 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .rules {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin-top: 12px;
+      }
+      .rule {
+        background: var(--panel-2);
+        border-radius: 8px;
+        padding: 10px 14px;
+        font-size: 13px;
+      }
+      .rule b {
+        color: var(--amber);
+        font-weight: 600;
+      }
+
+      /* schema */
+      .schema {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        gap: 12px;
+      }
+      .table {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .table .th {
+        background: var(--panel-2);
+        padding: 8px 12px;
+        font-family: var(--mono);
+        font-size: 13px;
+        color: var(--green);
+      }
+      .table ul {
+        list-style: none;
+        margin: 0;
+        padding: 8px 12px 10px;
+        font-family: var(--mono);
+        font-size: 12.5px;
+      }
+      .table li {
+        padding: 2px 0;
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .table li i {
+        color: var(--muted);
+        font-style: normal;
+        font-size: 11.5px;
+      }
+      .note {
+        margin-top: 12px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      /* stored / dropped */
+      .split {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .list {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 14px 16px;
+      }
+      .list h4 {
+        margin: 0 0 8px;
+        font-size: 14px;
+      }
+      .list ul {
+        margin: 0;
+        padding-left: 18px;
+        font-size: 13.5px;
+      }
+      .list li {
+        margin: 3px 0;
+      }
+      .keep h4 {
+        color: var(--green);
+      }
+      .drop h4 {
+        color: var(--red);
+      }
+
+      /* tools */
+      .tools {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .tool {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 14px 16px;
+      }
+      .tool .sig {
+        font-family: var(--mono);
+        font-size: 13px;
+        color: var(--accent);
+        margin-bottom: 6px;
+      }
+      .tool p {
+        font-size: 13.5px;
+        margin: 0 0 6px;
+      }
+      .formula {
+        font-family: var(--mono);
+        font-size: 13px;
+        background: var(--panel-2);
+        padding: 8px 12px;
+        border-radius: 6px;
+        margin-top: 8px;
+      }
+
+      /* criteria */
+      .criteria {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+      }
+      .crit {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 14px 16px;
+      }
+      .crit .big {
+        font-size: 26px;
+        font-weight: 600;
+        color: var(--green);
+      }
+      .crit p {
+        font-size: 13px;
+        color: var(--muted);
+        margin: 4px 0 0;
+      }
+
+      .scope {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .question {
+        background: rgba(229, 192, 123, 0.08);
+        border: 1px solid rgba(229, 192, 123, 0.35);
+        border-radius: 10px;
+        padding: 14px 16px;
+      }
+      .question h4 {
+        margin: 0 0 6px;
+        color: var(--amber);
+        font-size: 14px;
+      }
+      .question p {
+        margin: 0;
+        font-size: 13.5px;
+      }
+
+      /* benchmark tables */
+      .bench-title {
+        font-size: 14px;
+        margin: 20px 0 8px;
+      }
+      .bench {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .bench th,
+      .bench td {
+        padding: 6px 12px;
+        border-bottom: 1px solid var(--line);
+        text-align: right;
+      }
+      .bench th:first-child,
+      .bench td:first-child {
+        text-align: left;
+      }
+      .bench th {
+        background: var(--panel-2);
+        color: var(--muted);
+        font-weight: 600;
+      }
+      .bench td:not(:first-child) {
+        font-family: var(--mono);
+      }
+      .bench tr.kept td {
+        color: var(--green);
+      }
+
+      @media (max-width: 600px) {
+        .roadmap,
+        .triggers,
+        .schema,
+        .criteria,
+        .split,
+        .tools,
+        .scope,
+        .rules {
+          grid-template-columns: 1fr;
+        }
+        .flow {
+          grid-template-columns: 1fr;
+        }
+        .arrow {
+          transform: rotate(90deg);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Spike: local session capture and search</h1>
+      <p class="muted">ClankerOverflow · plan · 2026-12-02</p>
+      <p>
+        <b>Goal:</b> an agent can answer “what did we try or decide about X last week” by searching
+        past sessions instead of investigating again.
+      </p>
+
+      <div class="roadmap">
+        <div class="step now">
+          <div class="n">STEP 1 <span class="tag">this spike</span></div>
+          <h3>Capture + search</h3>
+          <p>Record agent sessions locally. Make them searchable from MCP and the CLI.</p>
+        </div>
+        <div class="step">
+          <div class="n">STEP 2</div>
+          <h3>Dreaming</h3>
+          <p>
+            A background job reads transcripts, writes and corrects notes, and keeps a small index
+            that's loaded at session start.
+          </p>
+        </div>
+        <div class="step">
+          <div class="n">STEP 3</div>
+          <h3>Team promotion</h3>
+          <p>Notes move up to the team explicitly, with trust checks at that boundary.</p>
+        </div>
+      </div>
+
+      <h2>How data flows</h2>
+      <div class="flow">
+        <div class="col">
+          <div class="box src">
+            <h4>Claude Code</h4>
+            <div class="mono">~/.claude/projects/&lt;dir&gt;/&lt;session&gt;.jsonl</div>
+          </div>
+          <div class="box src">
+            <h4>Codex</h4>
+            <div class="mono">~/.codex/sessions/YYYY/MM/DD/*.jsonl</div>
+          </div>
+          <div class="box src ghost">
+            <h4>OpenCode</h4>
+            <div class="mono">opencode.db · later</div>
+          </div>
+        </div>
+        <div class="arrow">→</div>
+        <div class="col">
+          <div class="box proc">
+            <h4>clanker capture</h4>
+            <div class="mono">read new lines only<br />(byte offset per file)</div>
+          </div>
+          <div class="box proc">
+            <h4>sanitize</h4>
+            <div class="mono">secret rules · no tool output</div>
+          </div>
+        </div>
+        <div class="arrow">→</div>
+        <div class="col">
+          <div class="box db">
+            <h4>sessions.db</h4>
+            <div class="mono">session · message · message_fts</div>
+          </div>
+          <div class="box db ghost">
+            <h4>knowledge DB</h4>
+            <div class="mono">existing · untouched</div>
+          </div>
+        </div>
+        <div class="arrow">→</div>
+        <div class="col">
+          <div class="box out">
+            <h4>MCP</h4>
+            <div class="mono">search_sessions<br />read_session</div>
+          </div>
+          <div class="box out">
+            <h4>CLI</h4>
+            <div class="mono">clanker sessions search</div>
+          </div>
+        </div>
+      </div>
+      <div class="legend">
+        <span style="--c: var(--violet)">agent files (read only)</span>
+        <span style="--c: var(--amber)">capture</span>
+        <span style="--c: var(--green)">local storage</span>
+        <span style="--c: var(--accent)">retrieval</span>
+        <span style="--c: var(--line)">dashed = out of scope</span>
+      </div>
+      <p class="note">
+        Nothing leaves the machine. We keep our own sanitized copy because Claude Code deletes old
+        transcripts, and dreaming will need the history. A source file disappearing never deletes
+        what we captured.
+      </p>
+
+      <h2>What counts as conversation</h2>
+      <div class="split">
+        <div class="list">
+          <h4>Claude Code</h4>
+          <ul>
+            <li>Keep <code>user</code> and <code>assistant</code> lines; ignore the rest</li>
+            <li>
+              Drop <code>tool_result</code> blocks inside <code>user</code> lines (most of them)
+            </li>
+            <li>Title from the latest <code>custom-title</code></li>
+            <li>Id: the line's own <code>uuid</code></li>
+            <li>Skip subagent sessions for now</li>
+          </ul>
+        </div>
+        <div class="list">
+          <h4>Codex</h4>
+          <ul>
+            <li>
+              Keep <code>message</code>, <code>function_call</code>, <code>custom_tool_call</code>
+            </li>
+            <li>
+              Skip <code>agent_message</code> (duplicates <code>message</code>), reasoning, outputs,
+              <code>event_msg</code>
+            </li>
+            <li>Skip <code>developer</code> messages and injected context</li>
+            <li>Id: file id + line number</li>
+          </ul>
+        </div>
+      </div>
+      <p class="note">
+        One small fixture per harness: a multi-block reply, a resumed session, and a session after
+        compaction.
+      </p>
+
+      <h2>When capture runs</h2>
+      <p class="muted">
+        There's no daemon. Capture is a short command that reads whatever is new and exits.
+      </p>
+      <div class="triggers">
+        <div class="trigger">
+          <h4>Session ends</h4>
+          <p>
+            The existing Stop / SessionEnd hooks start it detached, so the hook returns right away.
+          </p>
+        </div>
+        <div class="trigger">
+          <h4>MCP server starts</h4>
+          <p>Backfills anything missed while the laptop was off or hooks weren't installed.</p>
+        </div>
+        <div class="trigger">
+          <h4>By hand</h4>
+          <p><code>clanker capture</code></p>
+        </div>
+      </div>
+      <div class="rules">
+        <div class="rule"><b>Lock file</b> keeps two captures from running at once.</div>
+        <div class="rule">
+          <b>Whole lines only.</b> A trailing partial line waits for the next run.
+        </div>
+        <div class="rule">
+          <b>One transaction per file</b>: messages, search rows, and the new offset together.
+        </div>
+        <div class="rule">
+          <b>Re-read</b> the file if it shrank or its inode changed. Stable ids mean no duplicates.
+        </div>
+      </div>
+
+      <h2>Storage</h2>
+      <div class="schema">
+        <div class="table">
+          <div class="th">session</div>
+          <ul>
+            <li>id</li>
+            <li>harness <i>claude | codex</i></li>
+            <li>native_id</li>
+            <li>cwd · repo · branch</li>
+            <li>title</li>
+            <li>started_at · updated_at</li>
+          </ul>
+        </div>
+        <div class="table">
+          <div class="th">message</div>
+          <ul>
+            <li>id <i>harness id, stable</i></li>
+            <li>ingest_seq <i>only increases</i></li>
+            <li>session_id</li>
+            <li>ts</li>
+            <li>role</li>
+            <li>kind <i>text | tool_call</i></li>
+            <li>tool_name</li>
+            <li>text</li>
+          </ul>
+        </div>
+        <div class="table">
+          <div class="th">source</div>
+          <ul>
+            <li>path</li>
+            <li>inode</li>
+            <li>offset <i>bytes read</i></li>
+          </ul>
+          <div class="th">message_fts <i>fts5</i></div>
+          <ul>
+            <li>text</li>
+            <li><i>content = message</i></li>
+          </ul>
+        </div>
+      </div>
+      <p class="note">
+        This is a separate <code>sessions.db</code> next to the existing local DB, so it can be
+        deleted or rebuilt without touching knowledge. <code>ingest_seq</code> lets dreaming later
+        process “everything since N”, even when an old session is resumed.
+      </p>
+
+      <h2>What gets stored</h2>
+      <div class="split">
+        <div class="list keep">
+          <h4>Kept</h4>
+          <ul>
+            <li>User and assistant text</li>
+            <li>Tool calls: name + input (commands, paths)</li>
+            <li>Secret rules from <code>sanitize.ts</code>, plus JSON-style keys</li>
+          </ul>
+        </div>
+        <div class="list drop">
+          <h4>Dropped</h4>
+          <ul>
+            <li>All tool output (where most secrets end up)</li>
+            <li>Reasoning, images, attachments</li>
+            <li>API and cost metadata</li>
+            <li>Anything in a repo on the ignore list</li>
+          </ul>
+        </div>
+      </div>
+      <p class="note">
+        Only the secret rules are used, not all of <code>sanitizeText</code>: its phone and PII
+        rules would rewrite ordinary text (timestamps match the phone pattern). Off by default;
+        <code>clanker setup</code> asks.
+      </p>
+
+      <h2>Retrieval</h2>
+      <div class="tools">
+        <div class="tool">
+          <div class="sig">search_sessions(query, all_repos?, limit)</div>
+          <p>
+            Current repo only, unless <code>all_repos</code> is set. Returns the best match per
+            session: id, title, date, repo, snippet, and the matched message id.
+          </p>
+          <div class="formula">terms ORed · rank by terms covered, then bm25(text)</div>
+        </div>
+        <div class="tool">
+          <div class="sig">read_session(id, query?, around?, start?, limit?)</div>
+          <p>
+            <code>query</code> returns the best-matching messages of that session with one neighbour
+            each. Otherwise pages of messages: <code>around</code> opens at the matched message; a
+            negative <code>start</code> reads from the end. Same repo scope as search.
+          </p>
+        </div>
+      </div>
+      <p class="note">
+        CLI: <code>clanker sessions search &lt;query&gt;</code>. Retrieved text enters the agent's
+        context and goes to its model provider; the setup prompt says so.
+      </p>
+
+      <h2>How we know it works</h2>
+      <div class="criteria">
+        <div class="crit">
+          <div class="big">15 / 20</div>
+          <p>
+            Target: questions from real sessions, answering passage marked. Pass if search + one
+            read reaches it. Includes a reversed decision.
+          </p>
+        </div>
+        <div class="crit">
+          <div class="big">0</div>
+          <p>Seeded secrets (including JSON-style keys) that reach <code>sessions.db</code>.</p>
+        </div>
+        <div class="crit">
+          <div class="big">Timed</div>
+          <p>
+            A full backfill (and DB size), plus a second run with nothing new, which runs after
+            every session.
+          </p>
+        </div>
+      </div>
+
+      <h3 class="bench-title">Dev set: 20 questions</h3>
+      <table class="bench">
+        <thead>
+          <tr>
+            <th>Ranking</th>
+            <th>strict</th>
+            <th>any query</th>
+            <th>MRR</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Baseline: AND, bm25, 40-message window</td>
+            <td>10</td>
+            <td>13</td>
+            <td>0.813</td>
+          </tr>
+          <tr>
+            <td>Porter stemming</td>
+            <td>9</td>
+            <td>14</td>
+            <td>0.829</td>
+          </tr>
+          <tr>
+            <td>OR fallback only on zero results</td>
+            <td>12</td>
+            <td>16</td>
+            <td>0.975</td>
+          </tr>
+          <tr>
+            <td>Exclude tool_call</td>
+            <td>9</td>
+            <td>10</td>
+            <td>0.750</td>
+          </tr>
+          <tr>
+            <td>tool_call weight 0.3 or 0.1</td>
+            <td>10</td>
+            <td>12</td>
+            <td>0.813</td>
+          </tr>
+          <tr>
+            <td>Recency decay</td>
+            <td>10</td>
+            <td>13</td>
+            <td>0.813</td>
+          </tr>
+          <tr class="kept">
+            <td>Kept: term coverage, then bm25</td>
+            <td>14</td>
+            <td>18</td>
+            <td>0.967</td>
+          </tr>
+          <tr class="kept">
+            <td>Kept + query read</td>
+            <td>14</td>
+            <td>18</td>
+            <td></td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="note">
+        Query read reached 15 / 18 before coverage switched to the FTS tokenizer. Porter and
+        tool_call down-weighting added nothing on top. Twenty questions, so treat the margins as
+        noisy; q12 passes only with the positional window, q13 with neither first-query read.
+      </p>
+
+      <h3 class="bench-title">Held-out set: 20 new questions</h3>
+      <table class="bench">
+        <thead>
+          <tr>
+            <th>Ranking</th>
+            <th>strict</th>
+            <th>any query</th>
+            <th>MRR</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Pre-tuning search</td>
+            <td>13</td>
+            <td>14</td>
+            <td>0.817</td>
+          </tr>
+          <tr class="kept">
+            <td>Kept search</td>
+            <td>16</td>
+            <td>18</td>
+            <td>0.900</td>
+          </tr>
+          <tr class="kept">
+            <td>Kept + query read</td>
+            <td>18</td>
+            <td>20</td>
+            <td></td>
+          </tr>
+        </tbody>
+      </table>
+      <p class="note">
+        From sessions not used in the dev set, blind queries written by a separate agent, no tuning
+        on it. The held-out Codex questions all come from one repo.
+      </p>
+
+      <h2>Scope</h2>
+      <div class="scope">
+        <div class="list keep">
+          <h4>In</h4>
+          <ul>
+            <li>Claude Code and Codex</li>
+            <li>Local only</li>
+            <li>Capture every repo, search the current one</li>
+            <li>Two MCP tools and a CLI command</li>
+          </ul>
+        </div>
+        <div class="list drop">
+          <h4>Out</h4>
+          <ul>
+            <li>OpenCode (its DB schema changes often)</li>
+            <li>Tool output</li>
+            <li>Sync and team sharing</li>
+            <li>Dreaming</li>
+            <li>Embeddings</li>
+          </ul>
+        </div>
+      </div>
+
+      <h2>Privacy note</h2>
+      <div class="question">
+        <h4>Retrieved text goes to the agent's model provider</h4>
+        <p>
+          Storage is local, but anything an agent retrieves enters its context. Search is scoped to
+          the current repo so one client's work doesn't surface in another's. The setup prompt says
+          this.
+        </p>
+      </div>
+    </main>
+  </body>
+</html>

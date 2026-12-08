@@ -1,0 +1,1 @@
+{ "name": "consumer", "dependencies": { "@northstar/core": "workspace:*" } }

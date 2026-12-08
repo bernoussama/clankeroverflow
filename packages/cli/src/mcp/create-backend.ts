@@ -14,5 +14,9 @@ export function createSolutionBackend(
   return new RemoteBackend({
     serverUrl: config.serverUrl,
     apiKey: config.apiKey,
+    workspaceId: config.workspaceId,
+    installationId: config.installationId,
+    installationCredential: config.installationCredential,
+    repositoryId: config.repositoryId,
   });
 }

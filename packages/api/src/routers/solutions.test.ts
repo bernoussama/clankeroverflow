@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL as NodeURL } from "node:url";
+
 import { getDb } from "@clankeroverflow/db";
+
 import { t } from "../index";
 import { resetRateLimits } from "../rate-limit";
 import { appRouter } from "./index";
@@ -9,781 +11,319 @@ import { appRouter } from "./index";
 const createCaller = t.createCallerFactory(appRouter);
 const db = getDb();
 const solutionsSource = readFileSync(
-  fileURLToPath(new URL("./solutions.ts", import.meta.url)),
+  fileURLToPath(new NodeURL("./solutions.ts", import.meta.url)),
   "utf8",
 );
 
-function createSelectChain(result: unknown[]) {
+function selectChain(result: unknown[]) {
   const chain: any = {};
   chain.from = vi.fn(() => chain);
   chain.where = vi.fn(() => chain);
   chain.orderBy = vi.fn(() => chain);
   chain.limit = vi.fn(() => result);
-  chain.then = (resolve: (v: unknown) => unknown) => resolve(result);
-  chain[Symbol.iterator] = () => result[Symbol.iterator]();
+  chain.then = (resolve: (value: unknown) => unknown) => resolve(result);
   return chain;
 }
 
-describe("solutionsRouter", () => {
-  const mockSession = {
-    session: {
-      id: "sess_1",
-      userId: "user_1",
-      token: "token_1",
-      expiresAt: new Date(),
-      ipAddress: "127.0.0.1",
-      userAgent: "Mozilla",
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    },
-    user: {
-      id: "user_1",
-      email: "test@example.com",
-      name: "Test User",
-      emailVerified: true,
-      image: null,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    },
-  };
+const apiKey = { id: "installation-a", referenceId: "user-a" };
 
+function caller(overrides: Record<string, unknown> = {}) {
+  return createCaller({
+    auth: null as any,
+    db,
+    session: null,
+    apiKey,
+    installationId: apiKey.id,
+    workspaceId: "workspace-a",
+    ...overrides,
+  } as any);
+}
+
+function anonymousCaller() {
+  return createCaller({
+    auth: null as any,
+    db,
+    session: null,
+    apiKey: null,
+    installationId: null,
+    workspaceId: "workspace-a",
+  } as any);
+}
+
+describe("solutionsRouter", () => {
   beforeEach(() => {
     resetRateLimits();
-    (db.execute as any).mockClear?.();
-    (db.select as any).mockClear?.();
-    (db.insert as any).mockClear?.();
-    (db.update as any).mockClear?.();
-    (db.delete as any).mockClear?.();
+    vi.mocked(db.execute).mockReset();
+    vi.mocked(db.select).mockReset();
+    vi.mocked(db.insert).mockReset();
+    vi.mocked(db.update).mockReset();
+    vi.mocked(db.delete).mockReset();
+    vi.mocked(db.insert).mockImplementation(
+      () =>
+        ({
+          values: vi.fn(() => Promise.resolve(undefined)),
+        }) as any,
+    );
+    vi.mocked(db.update).mockImplementation(
+      () =>
+        ({
+          set: vi.fn(() => ({ where: vi.fn(() => Promise.resolve(undefined)) })),
+        }) as any,
+    );
   });
 
-  test("uses the verified Better Auth api key reference instead of hashing and querying the key table", () => {
-    expect(solutionsSource).toContain("ctx.apiKey?.referenceId");
-    expect(solutionsSource).toContain("getAuthenticatedUserId(ctx)");
-    expect(solutionsSource).not.toContain("hashApiKey");
-    expect(solutionsSource).not.toContain("schema.apiKey");
-  });
-
-  test("search should return empty array if query is empty after trim", async () => {
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: null,
-      apiKey: null,
-    } as any);
-
-    const result = await caller.solutions.search({ query: "   " });
-    expect(result).toEqual([]);
-    expect(db.execute as any).not.toHaveBeenCalled();
-  });
-
-  test("search should execute ranked search and return results", async () => {
-    (db.execute as any).mockResolvedValueOnce({
-      rows: [
-        {
-          id: "sol_1",
-          problem: "Test problem",
-          solution: "Test solution",
-          score: 0,
-        },
-      ],
+  test("does not leave team search or writes anonymous", async () => {
+    await expect(anonymousCaller().solutions.search({ query: "sqlite" })).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
     });
-
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: null,
-      apiKey: null,
-    } as any);
-
-    const result = await caller.solutions.search({
-      query: "Test",
-      mode: "keyword",
-    });
-    expect(result).toHaveLength(1);
-    expect(result[0]?.problem).toBe("Test problem");
-  });
-
-  test("search should capture analytics through the request context", async () => {
-    (db.execute as any).mockResolvedValueOnce({
-      rows: [
-        {
-          id: "sol_1",
-          problem: "Test problem",
-          solution: "Test solution",
-          score: 0,
-        },
-      ],
-    });
-    const capture = vi.fn();
-
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: null,
-      apiKey: null,
-      posthog: { capture },
-    } as any);
-
-    await caller.solutions.search({ query: "Test", mode: "keyword" });
-
-    expect(capture).toHaveBeenCalledWith({
-      distinctId: "anonymous",
-      event: "solution searched",
-      properties: {
-        search_mode: "keyword",
-        keyword_strategy: "exact",
-        query_length: 4,
-        result_count: 1,
-      },
-    });
-  });
-
-  test("search should enrich the request wide event with business context", async () => {
-    (db.execute as any).mockResolvedValueOnce({
-      rows: [
-        {
-          id: "sol_1",
-          problem: "Test problem",
-          solution: "Test solution",
-          score: 0,
-        },
-      ],
-    });
-    const requestLog: Record<string, unknown> = {};
-
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: null,
-      apiKey: null,
-      requestLog,
-    } as any);
-
-    await caller.solutions.search({
-      query: " Test ",
-      mode: "keyword",
-      limit: 5,
-    });
-
-    expect(requestLog).toMatchObject({
-      trpc_procedure: "solutions.search",
-      search_mode: "keyword",
-      query_length: 4,
-      result_count: 1,
-      user_type: "anonymous",
-    });
-    expect(JSON.stringify(requestLog)).not.toContain("Test problem");
-    expect(JSON.stringify(requestLog)).not.toContain("Test solution");
-  });
-
-  test("search should rate limit anonymous keyword requests by request identity", async () => {
-    (db.execute as any).mockResolvedValue({ rows: [] });
-
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: null,
-      apiKey: null,
-      requestIdentity: "ip:203.0.113.10",
-    } as any);
-
-    for (let i = 0; i < 60; i++) {
-      await caller.solutions.search({ query: `Test ${i}`, mode: "keyword" });
-    }
-
     await expect(
-      caller.solutions.search({ query: "Test overflow", mode: "keyword" }),
+      anonymousCaller().solutions.learn({
+        problem: "A reusable problem",
+        rootCause: "A reusable cause",
+        solution: "Apply the fix",
+        verification: "The focused check passes",
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  test("keeps low-level log_solution local-only", async () => {
+    await expect(
+      caller().solutions.log({ problem: "A problem", solution: "A fix" }),
     ).rejects.toMatchObject({
-      code: "TOO_MANY_REQUESTS",
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("local-only"),
     });
+    expect(db.insert).not.toHaveBeenCalled();
   });
 
-  test("removed semantic and hybrid modes return a v2 migration error", async () => {
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: null,
-      apiKey: null,
+  test("searches only the authenticated workspace and returns whyMatched", async () => {
+    vi.mocked(db.execute).mockResolvedValueOnce({
+      rows: [
+        {
+          id: "solution-1",
+          workspaceId: "workspace-a",
+          scope: "workspace",
+          status: "verified",
+          incompatible: false,
+          problem: "SQLite WAL grows",
+          solution: "Checkpoint the WAL",
+          score: 0,
+          whyMatched: "keyword exact match",
+        },
+      ],
     } as any);
 
-    for (const mode of ["semantic", "hybrid"] as const) {
-      await expect(caller.solutions.search({ query: "x", mode } as any)).rejects.toMatchObject({
-        code: "BAD_REQUEST",
-        message: expect.stringContaining("removed in v2"),
-      });
-    }
+    const result = await caller().solutions.search({ query: "sqlite WAL", limit: 1 });
+
+    expect(result).toHaveLength(1);
+    expect(result[0]?.whyMatched).toBe("keyword exact match");
+    expect(solutionsSource).toContain("workspaceId: ctx.workspaceId");
   });
 
-  test("getById should return solution with vote counts", async () => {
-    (db.select as any)
-      .mockReturnValueOnce(
-        createSelectChain([
-          {
-            id: "sol_1",
-            problem: "Test problem",
-            solution: "Test solution",
-            score: 0,
-          },
-        ]),
-      )
-      .mockReturnValueOnce(createSelectChain([{ upvotes: 3, downvotes: 1 }]));
-
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: null,
-      apiKey: null,
-    } as any);
-
-    const result = await caller.solutions.getById({ id: "sol_1" });
-    expect(result.problem).toBe("Test problem");
-    expect(result.upvotes).toBe(3);
-    expect(result.downvotes).toBe(1);
-    expect(result.userVote).toBeNull();
-    expect(db.select as any).toHaveBeenNthCalledWith(1, {
-      id: "id",
-      problem: "problem",
-      solution: "solution",
-      tags: "tags",
-      userId: "userId",
-      score: "score",
-      createdAt: "createdAt",
+  test("learn stores provisional content and an append-only revision", async () => {
+    const result = await caller().solutions.learn({
+      problem: "A reusable problem",
+      rootCause: "The cache key is stale",
+      solution: "Invalidate the exact cache key",
+      verification: "The focused test passes",
+      tags: ["cache", "typescript"],
+      confidence: "high",
+      repositoryId: "owner/repo",
+      scope: "repository",
+      episodeEvidenceIds: ["episode-1"],
     });
-  });
 
-  test("getById should return userVote when session is present", async () => {
-    (db.select as any)
-      .mockReturnValueOnce(
-        createSelectChain([
-          {
-            id: "sol_1",
-            problem: "Test problem",
-            solution: "Test solution",
-            score: 0,
-          },
-        ]),
-      )
-      .mockReturnValueOnce(createSelectChain([{ upvotes: 5, downvotes: 2 }]))
-      .mockReturnValueOnce(createSelectChain([{ isUpvote: true }]));
-
-    const caller = createCaller({
-      db,
-      session: mockSession,
-      apiKey: null,
-    } as any);
-
-    const result = await caller.solutions.getById({ id: "sol_1" });
-    expect(result.upvotes).toBe(5);
-    expect(result.downvotes).toBe(2);
-    expect(result.userVote).toBe(true);
-  });
-
-  test("getById should return userVote when api key authentication is present", async () => {
-    (db.select as any)
-      .mockReturnValueOnce(
-        createSelectChain([
-          {
-            id: "sol_1",
-            problem: "Test problem",
-            solution: "Test solution",
-            score: 0,
-          },
-        ]),
-      )
-      .mockReturnValueOnce(createSelectChain([{ upvotes: 5, downvotes: 2 }]))
-      .mockReturnValueOnce(createSelectChain([{ isUpvote: true }]));
-
-    const caller = createCaller({
-      db,
-      session: null,
-      apiKey: { referenceId: "user_1" },
-    } as any);
-
-    const result = await caller.solutions.getById({ id: "sol_1" });
-    expect(result.userVote).toBe(true);
-  });
-
-  test("getById should throw NOT_FOUND if not found", async () => {
-    (db.select as any).mockReturnValueOnce(createSelectChain([]));
-
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: null,
-      apiKey: null,
-    } as any);
-
-    await expect(caller.solutions.getById({ id: "sol_1" })).rejects.toThrow("Solution not found");
-  });
-
-  test("vote should reject unauthenticated users", async () => {
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: null,
-      apiKey: null,
-    } as any);
-
-    await expect(caller.solutions.vote({ id: "sol_1", isUpvote: true })).rejects.toThrow(
-      "You must be logged in or provide a valid API key to vote",
+    expect(result.status).toBe("provisional");
+    expect(result.workspaceId).toBe("workspace-a");
+    expect(db.insert).toHaveBeenCalledTimes(2);
+    expect((db.insert as any).mock.results[0]?.value.values).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceId: "workspace-a",
+        scope: "repository",
+        repositoryId: "owner/repo",
+        status: "provisional",
+        installationId: "installation-a",
+        confidence: "high",
+      }),
+    );
+    expect((db.insert as any).mock.results[1]?.value.values).toHaveBeenCalledWith(
+      expect.objectContaining({ revision: 1, solutionId: result.id }),
     );
   });
 
-  test("vote should reject if solution not found", async () => {
-    (db.select as any).mockReturnValueOnce(createSelectChain([]));
+  test("a decisive use cannot self-promote and needs linked evidence", async () => {
+    vi.mocked(db.select)
+      .mockImplementationOnce(
+        () =>
+          selectChain([
+            {
+              id: "solution-1",
+              workspaceId: "workspace-a",
+              status: "provisional",
+              installationId: "installation-a",
+            },
+          ]) as any,
+      )
+      .mockImplementationOnce(() => selectChain([]) as any);
 
-    const caller = createCaller({
-      db,
-      session: mockSession,
-      apiKey: null,
-    } as any);
+    const result = await caller().solutions.recordUse({
+      solutionId: "solution-1",
+      episodeId: "episode-1",
+      outcome: "decisive",
+      verificationEvidence: "The check passes",
+      verificationLevel: "high",
+    });
 
-    await expect(caller.solutions.vote({ id: "sol_nonexistent", isUpvote: true })).rejects.toThrow(
-      "Solution not found",
+    expect(result.promoted).toBe(false);
+    expect(db.update).not.toHaveBeenCalled();
+  });
+
+  test("a decisive verified use from another installation promotes provisional", async () => {
+    vi.mocked(db.select)
+      .mockImplementationOnce(
+        () =>
+          selectChain([
+            {
+              id: "solution-1",
+              workspaceId: "workspace-a",
+              status: "provisional",
+              installationId: "installation-a",
+            },
+          ]) as any,
+      )
+      .mockImplementationOnce(
+        () => selectChain([{ installationId: "installation-b", outcome: "decisive" }]) as any,
+      );
+
+    const result = await caller({
+      apiKey: { id: "installation-b", referenceId: "user-b" },
+      installationId: "installation-b",
+    }).solutions.recordUse({
+      solutionId: "solution-1",
+      episodeId: "episode-2",
+      outcome: "decisive",
+      verificationEvidence: { ids: ["check-1"] },
+      verificationLevel: "medium",
+    });
+
+    expect(result.promoted).toBe(true);
+    expect(result.status).toBe("verified");
+    expect(result.reuseRecommendation).toMatchObject({
+      decision: "reuse",
+      context: { outcome: "decisive", episodeId: "episode-2" },
+    });
+    expect(db.update).toHaveBeenCalled();
+  });
+
+  test("two ineffective uses from distinct installations require revalidation", async () => {
+    vi.mocked(db.select)
+      .mockImplementationOnce(
+        () =>
+          selectChain([
+            {
+              id: "solution-1",
+              workspaceId: "workspace-a",
+              status: "provisional",
+              installationId: "installation-a",
+            },
+          ]) as any,
+      )
+      .mockImplementationOnce(
+        () =>
+          selectChain([
+            { installationId: "installation-a", outcome: "ineffective" },
+            { installationId: "installation-b", outcome: "ineffective" },
+          ]) as any,
+      );
+
+    const result = await caller().solutions.recordUse({
+      solutionId: "solution-1",
+      episodeId: "episode-3",
+      outcome: "ineffective",
+      verificationEvidence: "The reproduction still fails",
+      verificationLevel: "medium",
+    });
+
+    expect(result.needsRevalidation).toBe(true);
+    expect(result.status).toBe("needs_revalidation");
+  });
+
+  test("conflicts append evidence and hide the disputed solution", async () => {
+    vi.mocked(db.select).mockImplementationOnce(() => selectChain([{ id: "solution-1" }]) as any);
+
+    const result = await caller().solutions.reportConflict({
+      solutionId: "solution-1",
+      episodeId: "episode-4",
+      conflictSummary: "The fix is incompatible with this runtime",
+      evidence: { ids: ["check-2"] },
+      incompatible: false,
+    });
+
+    expect(result.status).toBe("disputed");
+    expect(result.quarantined).toBe(true);
+    expect(result.incompatible).toBe(true);
+    expect(db.insert).toHaveBeenCalledTimes(1);
+    expect(db.update).toHaveBeenCalled();
+    expect((db.update as any).mock.results[0]?.value.set).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "disputed", incompatible: true }),
     );
   });
 
-  test("vote should insert new upvote for authenticated user", async () => {
-    (db.select as any)
-      .mockReturnValueOnce(
-        createSelectChain([{ id: "sol_1", problem: "Test", solution: "Test", score: 0 }]),
-      )
-      .mockReturnValueOnce(createSelectChain([]))
-      .mockReturnValueOnce(createSelectChain([{ score: 1 }]))
-      .mockReturnValueOnce(createSelectChain([{ upvotes: 1, downvotes: 0 }]));
+  test("dismisses only the current episode without reverting team status", async () => {
+    vi.mocked(db.select).mockImplementationOnce(
+      () => selectChain([{ id: "solution-1", status: "verified" }]) as any,
+    );
 
-    const caller = createCaller({
-      db,
-      session: mockSession,
-      apiKey: null,
-    } as any);
-
-    const result = await caller.solutions.vote({ id: "sol_1", isUpvote: true });
-    expect(result.success).toBe(true);
-    expect(result.upvotes).toBe(1);
-    expect(result.downvotes).toBe(0);
-
-    expect(db.insert as any).toHaveBeenCalled();
-    expect(db.select as any).toHaveBeenNthCalledWith(1, { id: "id" });
-    expect(db.select as any).toHaveBeenNthCalledWith(2, {
-      isUpvote: "isUpvote",
+    const result = await caller().solutions.dismiss({
+      solutionId: "solution-1",
+      episodeId: "episode-dismissed",
+      reason: "Not applicable to this episode",
     });
-  });
-
-  test("vote should still succeed if analytics capture fails after the write", async () => {
-    (db.select as any)
-      .mockReturnValueOnce(
-        createSelectChain([{ id: "sol_1", problem: "Test", solution: "Test", score: 0 }]),
-      )
-      .mockReturnValueOnce(createSelectChain([]))
-      .mockReturnValueOnce(createSelectChain([{ score: 1 }]))
-      .mockReturnValueOnce(createSelectChain([{ upvotes: 1, downvotes: 0 }]));
-    const requestLog: Record<string, unknown> = {};
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-
-    const caller = createCaller({
-      db,
-      session: mockSession,
-      apiKey: null,
-      requestLog,
-      posthog: {
-        capture: vi.fn(() => {
-          throw new Error("analytics unavailable");
-        }),
-      },
-    } as any);
-
-    const result = await caller.solutions.vote({ id: "sol_1", isUpvote: true });
-
-    expect(result.success).toBe(true);
-    expect(result.upvotes).toBe(1);
-    expect(result.downvotes).toBe(0);
-    expect(requestLog).toMatchObject({
-      analytics_capture_failed: true,
-      analytics_event: "solution voted",
-      error_type: "Error",
-      error_message: "analytics unavailable",
-    });
-    expect(consoleError).not.toHaveBeenCalled();
-    consoleError.mockRestore();
-  });
-
-  test("vote should recover when insert reports failure after the vote was committed", async () => {
-    (db.select as any)
-      .mockReturnValueOnce(
-        createSelectChain([{ id: "sol_1", problem: "Test", solution: "Test", score: 0 }]),
-      )
-      .mockReturnValueOnce(createSelectChain([]))
-      .mockReturnValueOnce(createSelectChain([{ isUpvote: true }]))
-      .mockReturnValueOnce(createSelectChain([{ score: 1 }]))
-      .mockReturnValueOnce(createSelectChain([{ upvotes: 1, downvotes: 0 }]))
-      .mockReturnValueOnce(createSelectChain([{ isUpvote: true }]));
-    (db.insert as any).mockReturnValueOnce({
-      values: vi.fn(() => Promise.reject(new Error("connection closed after commit"))),
-    });
-    const requestLog: Record<string, unknown> = {};
-
-    const caller = createCaller({
-      db,
-      session: mockSession,
-      apiKey: null,
-      requestLog,
-    } as any);
-
-    const result = await caller.solutions.vote({ id: "sol_1", isUpvote: true });
 
     expect(result).toMatchObject({
-      success: true,
-      upvotes: 1,
-      downvotes: 0,
-      userVote: true,
+      solutionId: "solution-1",
+      episodeId: "episode-dismissed",
+      status: "verified",
+      dismissed: true,
     });
-    expect(db.update as any).toHaveBeenCalled();
-    expect(requestLog).toMatchObject({
-      vote_insert_recovered: true,
-      error_type: "Error",
-      error_message: "connection closed after commit",
-    });
+    expect(db.update).not.toHaveBeenCalled();
   });
 
-  test("vote should toggle off existing same-direction vote", async () => {
-    (db.select as any)
-      .mockReturnValueOnce(
-        createSelectChain([{ id: "sol_1", problem: "Test", solution: "Test", score: 1 }]),
-      )
-      .mockReturnValueOnce(
-        createSelectChain([{ userId: "user_1", solutionId: "sol_1", isUpvote: true }]),
-      )
-      .mockReturnValueOnce(createSelectChain([{ score: 0 }]))
-      .mockReturnValueOnce(createSelectChain([{ upvotes: 0, downvotes: 0 }]))
-      .mockReturnValueOnce(createSelectChain([]));
-
-    const requestLog: Record<string, unknown> = {};
-    const caller = createCaller({
-      db,
-      session: mockSession,
-      apiKey: null,
-      requestLog,
-    } as any);
-
-    const result = await caller.solutions.vote({ id: "sol_1", isUpvote: true });
-    expect(result.success).toBe(true);
-    expect(result.userVote).toBeNull();
-    expect(db.delete as any).toHaveBeenCalled();
-    const deleteChain = (db.delete as any).mock.results.at(-1)?.value;
-    expect(deleteChain.returning).toHaveBeenCalledWith({ userId: "userId" });
-  });
-
-  test("vote should flip existing opposite-direction vote", async () => {
-    (db.select as any)
-      .mockReturnValueOnce(
-        createSelectChain([{ id: "sol_1", problem: "Test", solution: "Test", score: -1 }]),
-      )
-      .mockReturnValueOnce(
-        createSelectChain([{ userId: "user_1", solutionId: "sol_1", isUpvote: false }]),
-      )
-      .mockReturnValueOnce(createSelectChain([{ score: 1 }]))
-      .mockReturnValueOnce(createSelectChain([{ upvotes: 1, downvotes: 0 }]));
-
-    const caller = createCaller({
-      db,
-      session: mockSession,
-      apiKey: null,
-    } as any);
-
-    const result = await caller.solutions.vote({ id: "sol_1", isUpvote: true });
-    expect(result.success).toBe(true);
-    expect(db.update as any).toHaveBeenCalled();
-    const voteUpdateChain = (db.update as any).mock.results[0]?.value;
-    expect(voteUpdateChain.returning).toHaveBeenCalledWith({
-      userId: "userId",
-    });
-  });
-
-  test("vote should wrap DB errors as INTERNAL_SERVER_ERROR", async () => {
-    const errorChain: any = {};
-    errorChain.from = vi.fn(() => errorChain);
-    errorChain.where = vi.fn(() => errorChain);
-    errorChain.orderBy = vi.fn(() => errorChain);
-    errorChain.limit = vi.fn(() => {
-      throw new Error("connection refused");
-    });
-
-    (db.select as any)
-      .mockReturnValueOnce(
-        createSelectChain([{ id: "sol_1", problem: "Test", solution: "Test", score: 0 }]),
-      )
-      .mockReturnValueOnce(errorChain);
-
-    const requestLog: Record<string, unknown> = {};
-    const caller = createCaller({
-      db,
-      session: mockSession,
-      apiKey: null,
-      requestLog,
-    } as any);
-
-    try {
-      await caller.solutions.vote({ id: "sol_1", isUpvote: true });
-      expect(false).toBe(true);
-    } catch (e: any) {
-      expect(e.code).toBe("INTERNAL_SERVER_ERROR");
-      expect(e.message).toBe("Failed to record vote (existing-vote-lookup)");
-      expect(requestLog).toMatchObject({
-        failure_step: "existing-vote-lookup",
-        error_type: "Error",
-        error_message: "connection refused",
-      });
+  test("central validation rejects secrets, absolute paths, endpoints, PII, and controls", async () => {
+    const invalidValues = [
+      "-----BEGIN PRIVATE KEY-----",
+      "/home/user/private.txt",
+      "https://api.production.example.com/fix",
+      "customer email: person@example.com",
+      "bad\u0001text",
+    ];
+    for (const value of invalidValues) {
+      await expect(
+        caller().solutions.learn({
+          problem: "A reusable problem",
+          rootCause: "A reusable cause",
+          solution: value,
+          verification: "The focused check passes",
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     }
   });
 
-  test("log should reject oversized payloads", async () => {
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: mockSession,
-      apiKey: null,
-    });
-
+  test("central validation allows environment names and repository-relative paths", async () => {
     await expect(
-      caller.solutions.log({
-        problem: "p".repeat(301),
-        solution: "s",
+      caller().solutions.learn({
+        problem: "The cache under $CACHE_DIR is stale",
+        rootCause: "packages/cli uses an old cache key",
+        solution: "Invalidate the key in packages/cli/src/cache.ts",
+        verification: "The focused cache test passes",
       }),
-    ).rejects.toThrow();
-
-    await expect(
-      caller.solutions.log({
-        problem: "p",
-        solution: "s".repeat(30_001),
-      }),
-    ).rejects.toThrow();
+    ).resolves.toMatchObject({ status: "provisional" });
   });
 
-  test("log should reject solutions containing monorepo-style source paths", async () => {
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: mockSession,
-      apiKey: null,
-    });
-
-    await expect(
-      caller.solutions.log({
-        problem: "Auth middleware not applied to all routes",
-        solution:
-          "Added the middleware in packages/api/src/routers/index.ts and services/auth/src/middleware.ts",
-      }),
-    ).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-    });
-
-    expect(db.insert as any).not.toHaveBeenCalled();
-  });
-
-  test("log should reject solutions containing shell env var references", async () => {
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: mockSession,
-      apiKey: null,
-    });
-
-    await expect(
-      caller.solutions.log({
-        problem: "Service crashes on startup when secret is missing",
-        solution:
-          "Make sure $DATABASE_URL and $APP_SECRET_KEY are set in your environment before starting.",
-      }),
-    ).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-    });
-
-    expect(db.insert as any).not.toHaveBeenCalled();
-  });
-
-  test("log should reject release-note style multi-finding summaries", async () => {
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: mockSession,
-      apiKey: null,
-    });
-
-    await expect(
-      caller.solutions.log({
-        problem: "Security audit found 7 findings in the service",
-        solution:
-          "Fixed all 7 issues. BUG FIXES: pagination, voting, cache leaks. SECURITY FIXES: auth and prompt injection hardening.",
-      }),
-    ).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-    });
-
-    expect(db.insert as any).not.toHaveBeenCalled();
-  });
-
-  test("log should rate limit anonymous submissions without background indexing", async () => {
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: null,
-      apiKey: null,
-      requestIdentity: "ip:203.0.113.12",
-    } as any);
-
-    for (let i = 0; i < 10; i++) {
-      await caller.solutions.log({
-        problem: `Problem ${i}`,
-        solution: "Solution",
-      });
-    }
-
-    await expect(
-      caller.solutions.log({
-        problem: "Problem overflow",
-        solution: "Solution",
-      }),
-    ).rejects.toMatchObject({
-      code: "TOO_MANY_REQUESTS",
-    });
-  });
-
-  test("list should return items and no nextCursor when fewer than limit", async () => {
-    const items = [
-      {
-        id: "sol_1",
-        problem: "P1",
-        solution: "S1",
-        score: 5,
-        createdAt: new Date(),
-      },
-      {
-        id: "sol_2",
-        problem: "P2",
-        solution: "S2",
-        score: 3,
-        createdAt: new Date(),
-      },
-    ];
-    (db.select as any).mockReturnValueOnce(createSelectChain(items));
-
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: null,
-      apiKey: null,
-    } as any);
-
-    const result = await caller.solutions.list({ limit: 20, sort: "recent" });
-    expect(result.items).toHaveLength(2);
-    expect(result.nextCursor).toBeNull();
-    expect(Object.keys((db.select as any).mock.calls[0]?.[0])).toEqual([
-      "id",
-      "problem",
-      "solution",
-      "tags",
-      "userId",
-      "score",
-      "createdAt",
-    ]);
-  });
-
-  test("list should capture analytics with the returned item count", async () => {
-    const items = [
-      {
-        id: "sol_1",
-        problem: "P1",
-        solution: "S1",
-        score: 5,
-        createdAt: new Date(),
-      },
-      {
-        id: "sol_2",
-        problem: "P2",
-        solution: "S2",
-        score: 3,
-        createdAt: new Date(),
-      },
-    ];
-    (db.select as any).mockReturnValueOnce(createSelectChain(items));
-    const capture = vi.fn();
-
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: null,
-      apiKey: null,
-      posthog: { capture },
-    } as any);
-
-    await caller.solutions.list({ limit: 20, sort: "recent" });
-
-    expect(capture).toHaveBeenCalledWith({
-      distinctId: "anonymous",
-      event: "solution list viewed",
-      properties: {
-        sort: "recent",
-        result_count: 2,
-        is_paginated: false,
-      },
-    });
-  });
-
-  test("list should return nextCursor when more items exist for top sorting", async () => {
-    const items = Array.from({ length: 6 }, (_, i) => ({
-      id: `sol_${i}`,
-      problem: `P${i}`,
-      solution: `S${i}`,
-      score: i,
-      createdAt: new Date(Date.now() - i * 60_000),
-    }));
-    (db.select as any).mockReturnValueOnce(createSelectChain(items));
-
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: null,
-      apiKey: null,
-    } as any);
-
-    const result = await caller.solutions.list({ limit: 5, sort: "top" });
-    expect(result.items).toHaveLength(5);
-    // Cursor now comes from the last *returned* row (index 4), not the extra row (index 5)
-    expect(result.nextCursor).toEqual({
-      createdAt: items[4]?.createdAt.toISOString(),
-      id: items[4]?.id,
-      score: items[4]?.score,
-    });
-  });
-
-  test("list cursor should not skip solutions between pages", async () => {
-    // Verify cursor points to last returned row so no item is skipped
-    const allItems = Array.from({ length: 7 }, (_, i) => ({
-      id: `sol_${i}`,
-      problem: `P${i}`,
-      solution: `S${i}`,
-      score: 7 - i,
-      createdAt: new Date(Date.now() - i * 60_000),
-    }));
-
-    // Page 1 mock: 4 rows = limit(3) + 1 extra
-    (db.select as any).mockReturnValueOnce(createSelectChain(allItems.slice(0, 4)));
-
-    const caller = createCaller({
-      auth: null as any,
-      db,
-      session: null,
-      apiKey: null,
-    } as any);
-
-    const page1 = await caller.solutions.list({ limit: 3, sort: "top" });
-    expect(page1.items).toHaveLength(3);
-    expect(page1.items.map((item) => item.id)).toEqual(["sol_0", "sol_1", "sol_2"]);
-
-    // Cursor should point to last returned item (sol_2), not the extra item (sol_3)
-    // This ensures sol_3 is included on the next page, not skipped
-    expect(page1.nextCursor).toBeTruthy();
-    expect(page1.nextCursor!.id).toBe("sol_2");
+  test("the router uses protected workspace procedures and never blind-promotes from retrieval", () => {
+    expect(solutionsSource).toContain("workspaceProcedure");
+    expect(solutionsSource).toContain("agentProcedure");
+    expect(solutionsSource).toContain('status: "provisional"');
+    expect(solutionsSource).not.toContain('status: "verified" as const');
   });
 });

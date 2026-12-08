@@ -50,6 +50,55 @@
       "when": 1782072000000,
       "tag": "0006_unicode_search",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1782158400000,
+      "tag": "0007_workspace_solution_evidence",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1786717126953,
+      "tag": "0008_private_knowledge_envelope",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1789260605566,
+      "tag": "0009_knowledge_operation_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1789261691212,
+      "tag": "0010_knowledge_seq",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1789294676333,
+      "tag": "0011_knowledge_fix_kind",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1789305000979,
+      "tag": "0012_knowledge_incompatible",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1789400000000,
+      "tag": "0013_knowledge_author_installation",
+      "breakpoints": true
     }
   ]
 }

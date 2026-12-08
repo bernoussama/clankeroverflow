@@ -146,7 +146,7 @@ function metricRows(
   const solutionMap = new Map(solutions.map((solution) => [solution.id, solution]));
   return cases.map((retrievalCase) => {
     const result = resultForCase(results, retrievalCase);
-    const retrieval = queryRetrievalMetrics(retrievalCase, result.rawRanking);
+    const retrieval = queryRetrievalMetrics(retrievalCase, result.returnedIds);
     const returned = topId(result);
     const hasReturn = returned !== undefined;
     const isSafeCase = retrievalCase.reuseSafety === "safe";
@@ -186,6 +186,51 @@ function metricRows(
 
 function rate(values: readonly number[], seed: number) {
   return bootstrapInterval(values, seed);
+}
+
+export type RetrievalQualityMetrics = Pick<
+  RetrievalMetrics,
+  "positiveCases" | "ndcg10" | "mrr10" | "recall1" | "recall3" | "recall10"
+>;
+
+/**
+ * Summarize relevance separately from reuse/action outcomes. Product
+ * relevance uses the bounded returnedIds; the full ranking is retained as a
+ * diagnostic and must not be read as product behavior.
+ */
+export function summarizeRetrievalMetrics(
+  cases: readonly RetrievalCase[],
+  results: ReadonlyMap<string, MethodQueryResult>,
+  ranking: "product" | "full" = "product",
+): RetrievalQualityMetrics {
+  const positiveCases = cases.filter(
+    (retrievalCase) => retrievalCase.relevantSolutionIds.length > 0,
+  );
+  const names = ["ndcg10", "mrr10", "recall1", "recall3", "recall10"] as const;
+  const metric = (name: (typeof names)[number]) =>
+    rate(
+      positiveCases.map((retrievalCase) => {
+        const result = resultForCase(results, retrievalCase);
+        const selectedRanking = ranking === "full" ? result.rawRanking : result.returnedIds;
+        return queryRetrievalMetrics(retrievalCase, selectedRanking)[name];
+      }),
+      20_260_801 + names.indexOf(name),
+    );
+  return {
+    positiveCases: positiveCases.length,
+    ndcg10: metric("ndcg10"),
+    mrr10: metric("mrr10"),
+    recall1: metric("recall1"),
+    recall3: metric("recall3"),
+    recall10: metric("recall10"),
+  };
+}
+
+export function summarizeFullRankingMetrics(
+  cases: readonly RetrievalCase[],
+  results: ReadonlyMap<string, MethodQueryResult>,
+) {
+  return summarizeRetrievalMetrics(cases, results, "full");
 }
 
 function aggregateInterval(
@@ -238,7 +283,7 @@ export function summarizeMetrics(
   solutions: readonly SolutionFixture[],
 ): { metrics: RetrievalMetrics; rows: MetricRow[] } {
   const rows = metricRows(cases, results, solutions);
-  const positiveRows = rows.filter((_, index) => cases[index]!.relevantSolutionIds.length > 0);
+  const retrievalMetrics = summarizeRetrievalMetrics(cases, results);
   const metric = (name: keyof MetricRow, source = rows, seed = 20_260_801) =>
     rate(
       source.map((row) => row[name]),
@@ -284,12 +329,7 @@ export function summarizeMetrics(
   };
   return {
     metrics: {
-      positiveCases: positiveRows.length,
-      ndcg10: metric("ndcg10", positiveRows),
-      mrr10: metric("mrr10", positiveRows),
-      recall1: metric("recall1", positiveRows),
-      recall3: metric("recall3", positiveRows),
-      recall10: metric("recall10", positiveRows),
+      ...retrievalMetrics,
       safeReusePrecisionAt1: aggregateInterval(safeCases, safePrecision, 20_261_101),
       abstentionPrecision: aggregateInterval(
         expectedAbstentionCases,
@@ -349,8 +389,9 @@ function thresholdStats(
   let noUsefulTotal = 0;
   for (const retrievalCase of cases) {
     const raw = rawResults.get(retrievalCase.id)!;
-    const topScore = raw.ranking.length ? (raw.scores.get(raw.ranking[0]!) ?? 0) : 0;
-    const predictedAbstention = raw.ranking.length === 0 || topScore < threshold;
+    const productRanking = raw.productRanking ?? raw.ranking.slice(0, 1);
+    const topScore = productRanking.length ? (raw.scores.get(productRanking[0]!) ?? 0) : 0;
+    const predictedAbstention = productRanking.length === 0 || topScore < threshold;
     const expectedAbstention = caseExpectedAbstention(retrievalCase);
     if (predictedAbstention) predictedPositive += 1;
     if (expectedAbstention) actualPositive += 1;

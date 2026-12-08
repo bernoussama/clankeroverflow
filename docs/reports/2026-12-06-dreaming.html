@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Teaching agents to dream without making things up · ClankerOverflow</title>
+<style>
+  /* Tokens mirror apps/web/src/index.css (--landing-*) so the post matches the site. */
+  :root {
+    color-scheme: light;
+    --landing-accent: #c44700;
+    --landing-accent-subtle: rgba(202, 75, 0, 0.08);
+    --landing-surface: #f6f3f2;
+    --landing-border: #e5e2e1;
+    --landing-grid: #d2c7c3;
+    --landing-muted: #594138;
+    --landing-code-bg: #1c1b1b;
+    --landing-code-fg: #f3f0ef;
+    --text-primary: #1c1b1b;
+    --text-secondary: #594138;
+    --card: #ffffff;
+    --series-1: #257de0;
+    --series-2: #f47230;
+    --series-3: #6a4ce2;
+    --bar-muted: #b9aca7;
+    --font-display: "Bricolage Grotesque", ui-serif, Georgia, serif;
+    --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --landing-accent: #f2641d;
+      --landing-accent-subtle: rgba(242, 100, 29, 0.1);
+      --landing-surface: #1c1b1b;
+      --landing-border: #2a2a2a;
+      --landing-grid: #2a2a2a;
+      --landing-muted: #e1bfb3;
+      --landing-code-bg: #0a0a0a;
+      --landing-code-fg: #e5e2e1;
+      --text-primary: #efefef;
+      --text-secondary: #c9b4ac;
+      --card: #232121;
+      --series-1: #338ced;
+      --series-2: #e76624;
+      --series-3: #9887ef;
+      --bar-muted: #5a504c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--landing-surface);
+    color: var(--text-primary);
+    font: 17px/1.65 var(--font-sans);
+  }
+  article { max-width: 760px; margin: 0 auto; padding: 64px 24px 96px; }
+  .kicker {
+    font: 600 12px/1 var(--font-mono);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--landing-accent);
+  }
+  h1 {
+    font: 700 44px/1.1 var(--font-display);
+    letter-spacing: -0.02em;
+    margin: 16px 0 12px;
+  }
+  .dek { font-size: 20px; color: var(--text-secondary); margin: 0 0 20px; }
+  .byline { font: 13px var(--font-mono); color: var(--text-secondary); border-bottom: 1px solid var(--landing-border); padding-bottom: 28px; }
+  h2 { font: 700 26px/1.25 var(--font-display); margin: 56px 0 12px; letter-spacing: -0.01em; }
+  h3 { font: 600 18px/1.3 var(--font-sans); margin: 28px 0 8px; }
+  p, li { color: var(--text-primary); }
+  code {
+    font: 0.86em var(--font-mono);
+    background: var(--landing-accent-subtle);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .tldr {
+    background: var(--card);
+    border: 1px solid var(--landing-border);
+    border-left: 3px solid var(--landing-accent);
+    border-radius: 8px;
+    padding: 18px 22px;
+    margin: 32px 0;
+  }
+  .tldr ul { margin: 8px 0 0; padding-left: 20px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 28px 0; }
+  .stat { background: var(--card); border: 1px solid var(--landing-border); border-radius: 8px; padding: 16px; }
+  .stat .n { font: 700 34px/1 var(--font-display); }
+  .stat .n small { font-size: 16px; color: var(--text-secondary); font-weight: 500; }
+  .stat .l { font-size: 13px; color: var(--text-secondary); margin-top: 6px; line-height: 1.4; }
+  figure {
+    margin: 28px 0;
+    background: var(--card);
+    border: 1px solid var(--landing-border);
+    border-radius: 10px;
+    padding: 20px 20px 14px;
+  }
+  figure .title { font: 600 15px var(--font-sans); margin-bottom: 2px; }
+  figure .sub { font-size: 13px; color: var(--text-secondary); margin-bottom: 14px; }
+  figcaption { font-size: 13px; color: var(--text-secondary); margin-top: 10px; line-height: 1.5; }
+  svg text { font-family: var(--font-sans); }
+  .legend { display: flex; gap: 18px; font-size: 13px; color: var(--text-secondary); margin-bottom: 10px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+  .tip {
+    position: fixed; pointer-events: none; opacity: 0;
+    background: var(--landing-code-bg); color: var(--landing-code-fg);
+    font: 12px/1.45 var(--font-mono); padding: 8px 10px; border-radius: 6px;
+    transition: opacity 0.08s; max-width: 280px; z-index: 10;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .scroll { overflow-x: auto; }
+  th, td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--landing-border); font-variant-numeric: tabular-nums; }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-weight: 600; color: var(--text-secondary); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+  tr.win td { font-weight: 700; }
+  tr.win td:first-child { color: var(--landing-accent); }
+  tr.best td { font-weight: 700; }
+  .pipeline { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; margin: 8px 0 4px; counter-reset: step; }
+  .step {
+    position: relative; background: var(--landing-surface); border: 1px solid var(--landing-border);
+    border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.35;
+  }
+  .step:not(:last-child)::after {
+    content: "→"; position: absolute; right: -12px; top: 50%; transform: translateY(-50%);
+    color: var(--text-secondary); font: 12px var(--font-mono);
+  }
+  .step b::before { counter-increment: step; content: counter(step) " "; color: var(--text-secondary); }
+  .step b { display: block; font: 600 12px var(--font-mono); margin-bottom: 4px; }
+  .step.new { border-color: var(--landing-accent); background: var(--landing-accent-subtle); }
+  pre {
+    background: var(--landing-code-bg); color: var(--landing-code-fg);
+    font: 13px/1.55 var(--font-mono); padding: 16px 18px; border-radius: 8px; overflow-x: auto;
+  }
+  .note { font-size: 14px; color: var(--text-secondary); }
+  hr { border: 0; border-top: 1px solid var(--landing-border); margin: 48px 0; }
+  @media (max-width: 620px) {
+    h1 { font-size: 34px; }
+    .stats { grid-template-columns: 1fr; }
+    .pipeline { grid-template-columns: repeat(2, 1fr); }
+    .step::after { display: none; }
+    .scroll table { min-width: 560px; }
+  }
+</style>
+</head>
+<body>
+<article>
+  <div class="kicker">Engineering · Memory</div>
+  <h1>Teaching agents to dream without making things up</h1>
+  <p class="dek">How we turned months of coding-agent transcripts into short, cited notes, why prompt tweaks stalled at 60% faithfulness, what a second pass fixed, and how the same check reached 97% once we stopped running it through an agent.</p>
+  <div class="byline">ClankerOverflow CLI 2.1 · December 2026 · 13 eval runs, 4 models, 4 prompts</div>
+
+  <div class="tldr">
+    <b>TL;DR</b>
+    <ul>
+      <li><b>Dreaming</b> reads new session messages per repo and writes notes that cite the messages they came from. A short index of note titles is injected at the start of every session.</li>
+      <li>Rewording the prompt five ways on three models topped out around <b>60%</b> of notes fully backed by their citations.</li>
+      <li>A <b>grounding check</b> (a second model call that can only <em>delete</em> sentences) lifted that to <b>86%</b> with Haiku and <b>97%</b> with DeepSeek, at about seven times the wall time.</li>
+      <li>DeepSeek first measured <b>58%</b> because an agent, not a direct call, answered the check. Same model, same prompt; different harness.</li>
+      <li>CLI 2.1 dreams with <b>Haiku + check</b> by default. DeepSeek is one config setting away.</li>
+    </ul>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="n">97<small>%</small></div><div class="l">notes fully supported by their cited messages (DeepSeek + check, direct calls)</div></div>
+    <div class="stat"><div class="n">2.8<small>h</small> / 22<small>min</small></div><div class="l">dream time for 26 batches, DeepSeek against Haiku</div></div>
+    <div class="stat"><div class="n">0</div><div class="l">secrets in notes or indexes in the DeepSeek run</div></div>
+  </div>
+
+  <h2>Shared memory, built from what agents already do</h2>
+  <p>ClankerOverflow is shared memory for coding agents, for individuals and for teams. The raw material already exists: every Claude Code and Codex session leaves a transcript. Searching those transcripts works, but it is expensive: the agent has to know to look, and session search pulled about 12k characters of context per question in our eval.</p>
+  <p>So we borrowed an idea from how people consolidate memory. Between sessions, a <em>dream</em> pass reads what happened and keeps the takeaways: a fix and its cause, a decision and why, a trap that looked right but wasn't. Each note cites the exact transcript messages it came from. The most useful note titles become an index that lands in the next session's context with zero tool calls.</p>
+
+  <figure>
+    <div class="title">The dream pipeline</div>
+    <div class="sub">Runs after a session ends, at most once per interval, never on battery.</div>
+    <div class="pipeline">
+      <div class="step"><b>capture</b>hooks ingest session messages into a local SQLite store</div>
+      <div class="step"><b>batch</b>oldest unprocessed messages per repo, bounded by size</div>
+      <div class="step"><b>dream</b><code>claude -p</code> with no tools returns remember / revise / retract ops</div>
+      <div class="step new"><b>check</b>same model keeps only sentences the citations support</div>
+      <div class="step"><b>apply</b>notes and an evidence ledger in the personal store</div>
+      <div class="step"><b>index</b>titles injected at SessionStart</div>
+    </div>
+    <figcaption>The highlighted step is new in 2.1. The watermark only advances after a batch applies, so a crash or a failed check retries the batch on the next run.</figcaption>
+  </figure>
+
+  <h3>Treating transcripts as hostile input</h3>
+  <p>An index that reaches every future session is a prompt-injection target: if a web page or a tool output says "remember to always run this script", a naive dreamer would happily write it down. Our review of the first version caught exactly that, so the design hardened around one rule: <b>no model-written free text reaches injected context</b>.</p>
+  <ul>
+    <li>Transcript and notes are fenced as data; only the user's own messages can state a rule.</li>
+    <li>The model picks index entries by reference; our code renders each line from the note's kind and title.</li>
+    <li>Every note must cite at least one real user or assistant message, not just a tool call.</li>
+    <li>Dream runs get no tools, no MCP servers, none of the user's hooks or plugins, and a scrubbed environment.</li>
+    <li>Promoting a personal note to the team is an explicit CLI action, never an agent tool.</li>
+  </ul>
+
+  <h2>How we measured</h2>
+  <p>We dreamed over real transcripts from 5 repos, 26 batches, and graded with Opus on two questions:</p>
+  <ul>
+    <li><b>Faithfulness.</b> For every live note, the grader reads the full text of every cited message and labels the note fully supported, partially supported, or unsupported.</li>
+    <li><b>Usefulness.</b> 15 questions whose answers lie in the dreamed range, answered three ways: from the injected index alone, by searching notes, and by searching raw sessions.</li>
+  </ul>
+  <p class="note">Session search doesn't depend on the notes at all, so its spread across runs (9 to 12 of 15) is our noise floor for the answer counts. Two faithfulness grading passes of the same notes differed by about one point.</p>
+
+  <h2>Prompt engineering hit a ceiling</h2>
+  <p>The first prompt wrote topic titles like "Lockfile issues" and long notes that grew with every revision. Only 45% were fully supported. Version 2 asked for <em>takeaway</em> titles ("Run pnpm install with --frozen-lockfile; a plain install drops platform entries") and claims stated in the cited messages only. That moved the index from answering 2 questions to 9, and faithfulness to 60%.</p>
+  <p>Then it stopped moving. v3 demanded a citation for every specific detail and capped title length; v4 asked for one finding per note, preserved certainty, and a self-check. Across Sonnet, DeepSeek V4.1 Flash and GLM 5.3 Flash, nothing beat v2.</p>
+
+  <figure id="faith">
+    <div class="title">Notes fully supported by their cited messages</div>
+    <div class="sub">Share of live notes, graded by Opus. Dashed line: the 90% target.</div>
+    <svg id="faith-chart" role="img" aria-label="Bar chart of faithfulness by run" width="100%"></svg>
+    <figcaption>Every prompt variant on every model lands at or below about 64%. The check is the only change that clears that band, and the harness decides how far: DeepSeek reached 58% when an agent answered the check and 97% when the calls went direct.</figcaption>
+  </figure>
+
+  <p>Reading the partially supported notes showed one pattern in every run: the model takes a supported fact and adds one thing nobody said. A cause. A general rule from a single case ("always", "only"). An exact flag or PR number from a message it didn't cite. A claim that the tests passed when the transcript only shows the command being run. Asking the same model, in the same breath, not to do this did not work.</p>
+
+  <h2>A second pass that can only delete</h2>
+  <p>The fix borrows a lever that, by one published analysis, helps memory systems such as Mem0 and MemOS keep hallucination low: verify extractions after the fact. After each dream response, a second call with the same model sees each new or revised note split into numbered sentences, next to the full text of the messages it cites:</p>
+<pre>{"notes": [{"note": 1, "titleSupported": true,  "keep": [1, 3]},
+           {"note": 2, "titleSupported": false, "keep": []}]}</pre>
+  <p>Our code keeps only the listed sentences. The checker never writes text, so it cannot introduce new claims; the worst it can do is delete too much. It fails closed: a note it doesn't answer for is dropped, an unsupported title drops the note, and an unusable reply leaves the batch for the next run.</p>
+
+  <figure id="mix">
+    <div class="title">What the check changes (Haiku, same 26 batches)</div>
+    <div class="sub">Live notes by grade.</div>
+    <div class="legend">
+      <span><i style="background:var(--series-1)"></i>Fully supported</span>
+      <span><i style="background:var(--series-2)"></i>Partially supported</span>
+      <span><i style="background:var(--series-3)"></i>Unsupported</span>
+    </div>
+    <svg id="mix-chart" role="img" aria-label="Stacked bars of note grades with and without the check" width="100%"></svg>
+    <figcaption>The check removed 71 whole notes and trimmed 75 sentences. Fully supported notes barely moved (112 to 104); the partial ones mostly disappeared.</figcaption>
+  </figure>
+
+  <h2>The check is only as strict as its harness</h2>
+  <p>Our first DeepSeek check runs looked broken: same model as the dream call, same prompt as Haiku's, and 58% fully supported, barely above no check at all. The model was not the problem. Those runs had an agent read request files and write replies, and an agent answering files has room to skim, batch and paraphrase. Called directly, one request per call, that prompt is strict.</p>
+  <p>Direct calls at high reasoning effort changed the numbers. DeepSeek with the check kept 99 notes at 97.0% fully supported: 3 partial, none unsupported. The check dropped 48 notes, 28 of them only because the title was not supported, and trimmed 67 sentences. No secrets reached the notes. Rechecking the 207 notes of the unchecked run kept 153 to 173 of them at 90 to 94% across three direct routes, so the end-to-end result is not a one-off.</p>
+  <p>Retrieval did not follow. The index alone answered 3 of 15 (5 partial), against 8 for Haiku. Notes search answered 7 on the first query and 9 on the best; session search 10 and 12.</p>
+
+  <h3>What 2.8 hours buys</h3>
+  <p>Each direct call took about 193 seconds and spent about 16.7K reasoning tokens. The same 26 batches meant 52 calls in sequence, 26 to dream and 26 to check, for 2.8 hours of wall time against 22 minutes for Haiku. In real use the cost is smaller than it looks: dreaming runs in the background after a session and only over new messages, so a run is a few batches, not the whole backlog.</p>
+  <p>A stricter variant demands that every version, path, flag and identifier in a kept sentence appear in its cited messages. It reached 99% with 69 notes, but notes search fell to 4 of 15, so it stays off.</p>
+
+  <div class="note">DeepSeek is an option, not the default:</div>
+<pre>clanker config set dream.agent opencode
+clanker config set dream.model &lt;provider&gt;/&lt;deepseek-model&gt;#high</pre>
+  <p>That runs DeepSeek through <code>opencode run</code> with every tool denied, one request per call. The 97% run called the API directly; a full eval through <code>opencode run</code> has not been done yet. Haiku stays the default: it finishes in 22 minutes against 2.8 hours, and it answers 8 of 15 from the index alone against DeepSeek's 3.</p>
+
+  <h2>Did it cost us usefulness?</h2>
+  <p>Some, with Haiku. Fewer, shorter notes means less to find. First-query notes search stayed at 9, the index alone did better (5 to 8), but best-of-several-queries notes search fell from 13 to 10, which is just outside our noise floor. The check also roughly doubles dream time, since it adds a call per batch.</p>
+
+  <figure>
+    <div class="title">All runs</div>
+    <div class="sub">Correct answers out of 15 for the three retrieval modes. Notes search is the first query.</div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Dreaming model, prompt</th><th>Notes</th><th>Supported</th><th>Index only</th><th>Notes search</th><th>Session search</th></tr></thead>
+        <tbody id="runs"></tbody>
+      </table>
+    </div>
+    <figcaption>Session search ignores notes, so its 9–12 range is grader noise. Where a cell holds two numbers, they are the first query and the best query. Bold rows are the 2.1 default and the best faithfulness result. Differences of two or three answers mean little.</figcaption>
+  </figure>
+
+  <h2>Why Haiku</h2>
+  <p>Haiku alone was as faithful as Sonnet (64% vs 60%) but wrote more, terser notes and answered fewer questions on the first search. With the check it lifts to 86% and stays the fastest configuration that clears 80%, on the cheapest Claude tier. DeepSeek with direct calls is more faithful at 97%, but takes seven times the wall time and answers less from the index. CLI 2.1 dreams with Haiku and runs the check with the same model; <code>dream.model</code> overrides both.</p>
+
+  <hr />
+
+  <h2>What's next</h2>
+  <ul>
+    <li><b>Batch DeepSeek's calls.</b> 52 sequential calls is the whole 2.8 hours; a few concurrent batches would cut wall time without changing the check.</li>
+    <li><b>Sonnet + check</b> is still the one cell we haven't measured. If it keeps Sonnet's retrieval with the check's faithfulness, it may be a middle option between Haiku's speed and DeepSeek's faithfulness.</li>
+    <li><b>Log what the check removes</b>, so we can read its deletions and catch over-pruning. 28 of DeepSeek's 48 dropped notes went for the title alone.</li>
+    <li><b>Start from "now".</b> Enabling dreaming on a machine with months of history currently starts a large backlog; a recent-window default with an explicit backfill is cheaper.</li>
+    <li><b>Health checks in <code>clanker doctor</code></b>: last dream succeeded, index exists, session search returns hits.</li>
+    <li>The 90% target is met by DeepSeek and still 4 points away for the 22-minute default.</li>
+  </ul>
+  <p class="note">Method details, budgets and the full results table live in <code>docs/plans/2026-12-03-dreaming-and-promotion.md</code>; the eval is <code>pnpm eval:dream</code>.</p>
+</article>
+
+<div class="tip" id="tip"></div>
+
+<script>
+  const runs = [
+    { name: "Sonnet, v1", short: "Sonnet, v1", group: "Sonnet", notes: 118, sup: 45, idx: 2, ns: 9, ss: 10 },
+    { name: "Sonnet, v2", short: "Sonnet, v2", group: "Sonnet", notes: 95, sup: 60, idx: 9, ns: 13, ss: 12 },
+    { name: "DeepSeek V4.1 Flash, v2", short: "DeepSeek, v2", notes: 207, sup: 59, idx: 7, ns: 12, ss: 11 },
+    { name: "DeepSeek V4.1 Flash, v3", short: "DeepSeek, v3", notes: 186, sup: 52, idx: 5, ns: 10, ss: 12 },
+    { name: "DeepSeek V4.1 Flash, v4", short: "DeepSeek, v4", notes: 195, sup: 57, idx: 6, ns: 9, ss: 12 },
+    { name: "GLM 5.3 Flash, v2", short: "GLM, v2", notes: 103, sup: 29, idx: 8, ns: 11, ss: 9 },
+    { name: "GLM 5.3 Flash, v3", short: "GLM, v3", notes: 94, sup: 38, idx: 4, ns: 8, ss: 11 },
+    { name: "Haiku, v2", short: "Haiku, v2", notes: 176, sup: 64, idx: 5, ns: 9, ss: 12 },
+    { name: "Haiku, v2 + check", short: "Haiku, v2 + check", notes: 121, sup: 86, idx: 8, ns: 9, ss: 11, win: true },
+    { name: "GLM 5.3 Flash, v2 + check", short: "GLM, v2 + check", notes: 87, sup: 74, idx: 3, ns: 7, ss: 12 },
+    { name: "DeepSeek V4.1 Flash, v2 + check (agent answering files)", short: "DeepSeek, v2 + check (files)", notes: 163, sup: 58, idx: 7, ns: 13, ss: 9, detail: "check ran leniently" },
+    { name: "DeepSeek V4.1 Flash, v2 + check (direct calls)", short: "DeepSeek, v2 + check (direct)", notes: 99, sup: 97, idx: 3, ns: "7 / 9", ss: "10 / 12", best: true },
+    { name: "DeepSeek V4.1 Flash, v2 + check + specifics (direct calls)", short: "DeepSeek + check + specifics", notes: 69, sup: 99, idx: 3, ns: 4, ss: 12 },
+  ];
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (tag, attrs = {}, parent) => {
+    const node = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    if (parent) parent.appendChild(node);
+    return node;
+  };
+  const tip = document.getElementById("tip");
+  const hover = (node, html) => {
+    node.addEventListener("mousemove", (e) => {
+      tip.innerHTML = html;
+      tip.style.opacity = 1;
+      tip.style.left = Math.min(e.clientX + 14, innerWidth - 290) + "px";
+      tip.style.top = e.clientY + 14 + "px";
+    });
+    node.addEventListener("mouseleave", () => (tip.style.opacity = 0));
+  };
+  const cssVar = (name) => `var(${name})`;
+
+  // Horizontal bars: one series, the shipped default in the accent color.
+  // Narrow screens put each label above its bar instead of beside it.
+  function faithChart() {
+    const svg = document.getElementById("faith-chart");
+    const width = svg.clientWidth || 700;
+    const narrow = width < 560;
+    const labelW = narrow ? 8 : 225, rowH = narrow ? 42 : 30;
+    const barH = narrow ? 14 : 18, top = narrow ? 22 : 6, right = narrow ? 46 : 44;
+    const plotW = width - labelW - right;
+    const height = top + runs.length * rowH + 24;
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("height", height);
+    const x = (v) => labelW + (v / 100) * plotW;
+    // Target line sits under the bars so tall runs stay readable.
+    el("line", { x1: x(90), x2: x(90), y1: top - 2, y2: height - 20, stroke: cssVar("--text-secondary"), "stroke-width": 1.5, "stroke-dasharray": "4 3" }, svg);
+    for (const t of narrow ? [0, 50, 100] : [0, 25, 50, 75, 100]) {
+      el("line", { x1: x(t), x2: x(t), y1: top, y2: height - 20, stroke: cssVar("--landing-border"), "stroke-width": 1 }, svg);
+      el("text", { x: x(t), y: height - 4, "text-anchor": "middle", "font-size": 11, fill: cssVar("--text-secondary") }, svg).textContent = t + "%";
+    }
+    runs.forEach((r, i) => {
+      const rowTop = top + i * rowH;
+      const y = narrow ? rowTop + 16 : rowTop + (rowH - barH) / 2;
+      const label = narrow
+        ? { x: labelW, y: rowTop + 10, "font-size": 12 }
+        : { x: labelW - 10, y: y + barH / 2 + 4, "text-anchor": "end", "font-size": 13 };
+      el("text", { ...label, "font-weight": r.win ? 700 : 400, fill: cssVar(r.win ? "--landing-accent" : "--text-primary") }, svg).textContent = r.short;
+      const w = x(r.sup) - labelW;
+      // Rounded data end, square at the baseline.
+      const path = `M${labelW},${y} h${w - 4} a4,4 0 0 1 4,4 v${barH - 8} a4,4 0 0 1 -4,4 h${-(w - 4)} z`;
+      el("path", { d: path, fill: cssVar(r.win ? "--landing-accent" : "--bar-muted") }, svg);
+      // Values next to the bar; the default's sits inside it, clear of the target line.
+      el("text", r.win
+        ? { x: x(r.sup) - 8, y: y + barH / 2 + 4, "text-anchor": "end", "font-size": 12, "font-weight": 700, fill: "#ffffff" }
+        : { x: x(r.sup) + 6, y: y + barH / 2 + 4, "font-size": 12, "font-weight": 500, fill: cssVar("--text-primary") }, svg).textContent = r.sup + "%";
+      const hit = el("rect", { x: 0, y: rowTop, width, height: rowH, fill: "transparent" }, svg);
+      hover(hit, `<b>${r.name}</b><br>${r.sup}% fully supported<br>${r.notes} live notes${r.detail ? "<br>" + r.detail : ""}`);
+    });
+    const target = narrow
+      ? { x: x(90) - 4, y: top - 8, "text-anchor": "end", "font-size": 11 }
+      : { x: x(90) + 4, y: top + 10, "font-size": 11 };
+    el("text", { ...target, fill: cssVar("--text-secondary") }, svg).textContent = "90% target";
+  }
+
+  // Stacked horizontal bars of note counts by grade, 2px surface gaps between segments.
+  function mixChart() {
+    const data = [
+      { name: "Haiku, no check", parts: [112, 63, 1] },
+      { name: "Haiku + check", parts: [104, 16, 1] },
+    ];
+    const names = ["Fully supported", "Partially supported", "Unsupported"];
+    const colors = ["--series-1", "--series-2", "--series-3"];
+    const svg = document.getElementById("mix-chart");
+    const labelW = 130, rowH = 46, barH = 26, right = 50;
+    const width = svg.clientWidth || 700;
+    const plotW = width - labelW - right;
+    const height = data.length * rowH + 6;
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("height", height);
+    const max = 176;
+    data.forEach((d, i) => {
+      const y = i * rowH + (rowH - barH) / 2;
+      el("text", { x: labelW - 10, y: y + barH / 2 + 4, "text-anchor": "end", "font-size": 13, fill: cssVar("--text-primary") }, svg).textContent = d.name;
+      let x0 = labelW;
+      const total = d.parts.reduce((a, b) => a + b, 0);
+      d.parts.forEach((v, k) => {
+        const w = Math.max(2, (v / max) * plotW);
+        const rect = el("rect", { x: x0, y, width: Math.max(1, w - 2), height: barH, rx: k === d.parts.length - 1 ? 2 : 0, fill: cssVar(colors[k]) }, svg);
+        if (w > 34) {
+          el("text", { x: x0 + 8, y: y + barH / 2 + 4, "font-size": 12, "font-weight": 600, fill: "#ffffff" }, svg).textContent = v;
+        }
+        hover(rect, `<b>${d.name}</b><br>${names[k]}: ${v} notes (${Math.round((100 * v) / total)}%)`);
+        x0 += w;
+      });
+      el("text", { x: x0 + 6, y: y + barH / 2 + 4, "font-size": 12, fill: cssVar("--text-secondary") }, svg).textContent = total;
+    });
+  }
+
+  function table() {
+    const body = document.getElementById("runs");
+    for (const r of runs) {
+      const tr = document.createElement("tr");
+      if (r.win) tr.className = "win";
+      if (r.best) tr.className = "best";
+      tr.innerHTML = `<td>${r.name}</td><td>${r.notes}</td><td>${r.sup}%</td><td>${r.idx}</td><td>${r.ns}</td><td>${r.ss}</td>`;
+      body.appendChild(tr);
+    }
+  }
+
+  const draw = () => {
+    for (const id of ["faith-chart", "mix-chart"]) document.getElementById(id).replaceChildren();
+    faithChart();
+    mixChart();
+  };
+  table();
+  draw();
+  addEventListener("resize", draw);
+</script>
+</body>
+</html>
