@@ -784,6 +784,8 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
       revision,
       status: "provisional" as const,
       reuseRecommendation: "candidate" as const,
+      // Authoritative anchors after this revision, so a client mirror can apply them as-is.
+      codeAnchors: input.codeAnchors ?? current.codeAnchors ?? [],
     };
 }
 

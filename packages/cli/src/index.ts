@@ -38,7 +38,7 @@ import { runHookEvent, type HookAdapter, type HookEventName } from "./hooks/cont
 import { registerDreamCommand, runDreamCommand } from "./dream/command.js";
 import { HOOKS_DISABLED_ENV } from "./dream/paths.js";
 import { readMemoryContext } from "./memory/inject.js";
-import { refreshTeamIndexSafely } from "./memory/team-index.js";
+import { refreshTeamIndexSafely, syncKnowledgeMirror } from "./memory/team-index.js";
 import { currentRepo, runCapture, spawnCapture } from "./sessions/run.js";
 import { readSession, searchSessions } from "./sessions/search.js";
 import { openSessionsDb } from "./sessions/store.js";
@@ -481,7 +481,9 @@ export function createProgram(options: CreateProgramOptions = {}) {
 
   program
     .command("sync")
-    .description("Retry pending local solution publications and evidence operations")
+    .description(
+      "Retry pending local solution publications and evidence operations, and sync team memory",
+    )
     .action(async () => {
       try {
         const config = resolveCliConfig();
@@ -491,6 +493,14 @@ export function createProgram(options: CreateProgramOptions = {}) {
             ` ${result.synced}/${result.attempted} pending operation(s); ${result.remaining} remaining.`,
         );
         for (const warning of result.warnings) console.log(pc.yellow(warning));
+        const memory = await syncKnowledgeMirror(config);
+        if (memory) {
+          console.log(
+            pc.green(pc.bold("✔ Memory")) +
+              ` pushed ${memory.pushed} queued write(s) (${memory.remaining} remaining), pulled ${memory.pulled} note(s).`,
+          );
+          refreshTeamIndexSafely(config);
+        }
       } catch (error: any) {
         console.error(pc.red(pc.bold("✖ Error syncing pending operations:")));
         console.error(pc.red(safeErrorMessage(error)));
@@ -752,6 +762,12 @@ export function createProgram(options: CreateProgramOptions = {}) {
           } catch (error) {
             console.error(safeErrorMessage(error));
           }
+        }
+        // Pull what other machines and teammates saved before indexing; best-effort.
+        try {
+          await syncKnowledgeMirror(config);
+        } catch (error) {
+          console.error(safeErrorMessage(error));
         }
         refreshTeamIndexSafely(config);
       } catch (error: any) {

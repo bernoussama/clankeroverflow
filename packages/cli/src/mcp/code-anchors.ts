@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { MAX_CODE_ANCHORS, parseCodeAnchors, type CodeAnchor } from "@clankeroverflow/memory-core";
@@ -27,31 +28,56 @@ function git(dir: string, args: string[]): string | null {
   }
 }
 
+/** Hosts whose repository paths are case-insensitive, so case is folded there. */
+const CASE_INSENSITIVE_HOSTS = new Set(["github.com", "gitlab.com", "bitbucket.org"]);
+const DEFAULT_PORTS = new Set(["", "22", "80", "443"]);
+
+function identity(host: string, port: string, path: string): string | null {
+  const h = host.toLowerCase();
+  const p = path.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "");
+  if (!h || !p) return null;
+  const id = `${h}${DEFAULT_PORTS.has(port) ? "" : `:${port}`}/${CASE_INSENSITIVE_HOSTS.has(h) ? p.toLowerCase() : p}`;
+  return /^[a-z0-9.-]+(?::\d{1,5})?(?:\/[A-Za-z0-9._~+-]+)+$/.test(id) ? id : null;
+}
+
 /**
- * Machine-independent identity of a git remote URL: `host/owner/repo`,
- * lowercased, without protocol, credentials, port or `.git`. Clones of the
- * same repository on any machine agree on it. Null for local-path remotes.
+ * Machine-independent identity of a git remote URL: `host[:port]/owner/repo`
+ * without scheme, credentials, default port or `.git`, case-folded on hosts
+ * known to be case-insensitive. Clones of the same repository on any machine
+ * agree on it. Null for local paths (POSIX, Windows, file://).
  */
 export function remoteIdentity(url: string): string | null {
-  const trimmed = url.trim().replace(/\/+$/, "").replace(/\.git$/, "");
-  const scp = /^[^@/\s]+@([^:/\s]+):(.+)$/.exec(trimmed);
-  if (scp) return `${scp[1]}/${scp[2]!.replace(/^\/+/, "")}`.toLowerCase();
+  const trimmed = url.trim().replace(/\/+$/, "");
+  if (/^[A-Za-z]:[\\/]/.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("\\")) return null;
+  // scp-like `[user@]host:path` (a one-letter "host" would be a Windows drive).
+  const scp = /^(?:[^@/\s]+@)?([^:/\s]{2,}):(?!\/\/)(.+)$/.exec(trimmed);
+  if (scp) return identity(scp[1]!, "", scp[2]!);
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === "file:" || !parsed.hostname) return null;
-    const path = parsed.pathname.replace(/^\/+/, "").replace(/\.git$/, "");
-    return path ? `${parsed.hostname}/${path}`.toLowerCase() : null;
+    if (parsed.protocol === "file:") return null;
+    return identity(parsed.hostname, parsed.port, decodeURIComponent(parsed.pathname));
   } catch {
     return null;
   }
+}
+
+/**
+ * Identity of a repository without a usable remote: a hash of this machine's
+ * hostname and the repo key, so it matches every worktree here and no other
+ * machine (two machines with the same path never collide).
+ */
+function localIdentity(root: string): string | null {
+  const key = repoKey(root);
+  if (!key) return null;
+  return `local:${createHash("sha256").update(`${hostname()}\0${key}`).digest("hex").slice(0, 16)}`;
 }
 
 const checkouts = new Map<string, { root: string | null; repo: string | null }>();
 
 /**
  * Git toplevel (realpath) of `dir` and its repository identity: the origin
- * remote's identity, else `local:<hash of the repo key>` (only this machine
- * can match it). Nulls outside git. Memoized per directory.
+ * remote's identity, else a machine-local one. Nulls outside git. Memoized
+ * per directory for the life of the process.
  */
 export function checkoutOf(dir: string) {
   const cached = checkouts.get(dir);
@@ -66,10 +92,7 @@ export function checkoutOf(dir: string) {
   let repo: string | null = null;
   if (root) {
     const origin = git(root, ["config", "--get", "remote.origin.url"]);
-    const key = repoKey(root);
-    repo =
-      (origin && remoteIdentity(origin)) ??
-      (key ? `local:${createHash("sha256").update(key).digest("hex").slice(0, 16)}` : null);
+    repo = (origin && remoteIdentity(origin)) || localIdentity(root);
   }
   const entry = { root, repo };
   checkouts.set(dir, entry);

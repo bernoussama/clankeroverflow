@@ -213,6 +213,8 @@ export type KnowledgeRevisionResult = {
   revision: number;
   status: "provisional";
   reuseRecommendation: "candidate";
+  /** Hosted only: the note's anchors after this revision. */
+  codeAnchors?: CodeAnchor[];
 };
 
 export type RecordKnowledgeUseInput = {
@@ -761,8 +763,9 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   }
 
   async remember(input: RememberKnowledgeInput): Promise<KnowledgeRememberResult> {
-    // Anchors hash the working tree, which may move between replays of one operation.
-    const { operationId: _operationId, codeAnchors: _codeAnchors, ...payload } = input;
+    // Anchors hash the working tree, which may move between replays of one
+    // operation; remoteId is transport metadata added once the hosted write succeeds.
+    const { operationId: _operationId, codeAnchors: _codeAnchors, remoteId: _remoteId, ...payload } = input;
     return this.withOperation(input.operationId, payload, () => this.rememberUncached(input));
   }
 
@@ -1535,7 +1538,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
               item.deletedAt ?? null,
               createdAt,
               updatedAt,
-              codeAnchors ?? "[]",
+              item.deletedAt ? "[]" : (codeAnchors ?? "[]"),
             );
         } else {
           this.db
@@ -1819,6 +1822,20 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         throw new Error(`Remote knowledge revision queued locally: ${reason}`);
       }
     }
+    // Apply the hosted revision to the mirror under the same operation id, with
+    // the server's anchors, so the session index sees it now and an offline
+    // retry of this operation replays instead of re-anchoring. A note that is
+    // not mirrored yet arrives with the next sync.
+    try {
+      await this.mirror.revise({
+        ...input,
+        id: this.mirror.localIdFor(input.id),
+        expectedRevision: undefined,
+        codeAnchors: result.codeAnchors ?? input.codeAnchors,
+      });
+    } catch {
+      // Not mirrored, or the mirror is behind; sync repairs it.
+    }
     return result;
   }
 
@@ -1830,7 +1847,7 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       const { rankCodeChanged: _rank, ...query } = input;
       hosted = await this.trpc.knowledge.search.query({
         ...query,
-        // Room for the code-changed penalty, applied below from mirrored anchors.
+        // Room for the code-changed penalty, applied below from the synced anchors.
         // The hosted API caps at 50, so at limits 48-50 the penalty has less room.
         limit: Math.min(demote ? input.limit + CODE_CHANGED_RANK_PENALTY : input.limit, 50),
         repositoryId: input.repositoryId ?? this.repositoryId,

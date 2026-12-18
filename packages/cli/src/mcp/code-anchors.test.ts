@@ -149,15 +149,22 @@ describe("anchorFiles / anchorsChanged", () => {
     expect(ranked.map((h) => h.id)).toEqual(["f1", "f2", "f3", "c", "f4", "f5"]);
   });
 
-  test("malformed anchors, absolute paths and .. segments parse to no anchors", () => {
+  test("anchors must name a repository identity and a repo-relative path; bad entries drop alone", () => {
     const sha = "a".repeat(64);
+    const ok = { repo: "github.com/acme/app", path: "src/a.ts", sha256: sha };
     expect(parseAnchors("not json")).toEqual([]);
-    expect(parseAnchors(`[{"repo":"r","path":"a.ts","sha256":"x"}]`)).toEqual([]);
-    expect(parseAnchors(`[{"repo":"r","path":"/etc/passwd","sha256":"${sha}"}]`)).toEqual([]);
-    expect(parseAnchors(`[{"repo":"r","path":"src/../../x","sha256":"${sha}"}]`)).toEqual([]);
-    expect(parseAnchors(`[{"repo":"r","path":"src/a.ts","sha256":"${sha}"}]`)).toEqual([
-      { repo: "r", path: "src/a.ts", sha256: sha },
-    ]);
+    expect(parseAnchors(JSON.stringify([ok]))).toEqual([ok]);
+    for (const bad of [
+      { ...ok, sha256: "x" },
+      { ...ok, path: "/etc/passwd" },
+      { ...ok, path: "src/../../x" },
+      { ...ok, path: "\\\\srv\\share\\x" },
+      { ...ok, path: "a\u0000b" },
+      // The earlier local format stored the checkout path as `repo`; it must never be published.
+      { ...ok, repo: "/home/alice/project", root: "/home/alice/project" },
+      { ...ok, repo: "https://user:token@github.com/acme/app" },
+    ])
+      expect(parseAnchors([bad, ok])).toEqual([ok]);
   });
 });
 

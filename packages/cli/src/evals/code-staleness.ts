@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { checkoutOf, type CodeAnchor } from "../mcp/code-anchors";
+import { checkoutOf, remoteIdentity, type CodeAnchor } from "../mcp/code-anchors";
 import { LocalKnowledgeBackend } from "../mcp/knowledge";
 
 /**
@@ -62,6 +62,14 @@ function files(repo: string, paths: string[], sha: string) {
   }
   return out;
 }
+/** The same remote in the other syntax: https://host/path <-> git@host:path. */
+function alternateUrl(url: string) {
+  const https = /^https?:\/\/(?:[^@/]+@)?([^/:]+)\/(.+)$/.exec(url);
+  if (https) return `git@${https[1]}:${https[2]}`;
+  const scp = /^(?:[^@/\s]+@)?([^:/\s]{2,}):(.+)$/.exec(url);
+  return scp ? `https://${scp[1]}/${scp[2]}` : url;
+}
+
 export async function runCodeStaleness(repo: string, commits: number): Promise<StalenessReport> {
   const head = git(repo, ["rev-parse", "HEAD"]).toString().trim();
   const work = mkdtempSync(join(tmpdir(), "clanker-staleness-"));
@@ -71,15 +79,20 @@ export async function runCodeStaleness(repo: string, commits: number): Promise<S
     // it has the same repository identity but no path in common with `repo`.
     execFileSync("git", ["clone", "-q", "--no-checkout", repo, current]);
     git(current, ["checkout", "-q", head]);
-    const origin = (() => {
+    const sourceOrigin = (() => {
       try {
         return git(repo, ["config", "--get", "remote.origin.url"]).toString().trim();
       } catch {
         return "";
       }
     })();
-    git(current, ["remote", "set-url", "origin", origin || "https://eval.invalid/code-staleness"]);
-    const identity = checkoutOf(current).repo!;
+    const origin = (sourceOrigin && remoteIdentity(sourceOrigin) && sourceOrigin) || "https://eval.invalid/acme/code-staleness";
+    // The identity is derived from the source's URL, and the clone gets an
+    // equivalent URL in the other syntax (https <-> scp), so a normalization
+    // mismatch between machines shows up as disagreements.
+    const identity = remoteIdentity(origin)!;
+    git(current, ["remote", "set-url", "origin", alternateUrl(origin)]);
+    if (checkoutOf(current).repo !== identity) throw new Error("clone identity differs from the source's");
     const store = new LocalKnowledgeBackend({ dbPath: join(work, "notes.sqlite"), checkoutDir: current });
 
     const shas = git(repo, ["log", "--no-merges", `-n${commits}`, "--format=%H", "HEAD"])
