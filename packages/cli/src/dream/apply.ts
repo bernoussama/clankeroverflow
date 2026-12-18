@@ -250,22 +250,28 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
           codeAnchors: op.kind === "fix" ? anchorsFor(op.evidence) : undefined,
         });
         result.createdByIdx.set(op.idx, stored.id);
+        // A reused origin is an existing note outside the prompt; track its stored
+        // body, so later ops in this batch compare against what is really there.
+        const storedContent = stored.reused
+          ? (await ctx.backend.get(stored.id, false)).content
+          : op.content;
         const tracked = {
           id: stored.id,
           kind: op.kind,
           title: op.title,
-          content: op.content.slice(0, NOTE_CONTENT_CHARS),
+          content: (typeof storedContent === "string" ? storedContent : JSON.stringify(storedContent)).slice(
+            0,
+            NOTE_CONTENT_CHARS,
+          ),
           revision: stored.revision,
         };
         byId.set(tracked.id, tracked);
         byTitle.set(titleKey(op.kind, op.title), tracked);
         if (stored.reused) {
-          // An existing note outside the prompt: re-anchor only if its body matches.
-          const detail = await ctx.backend.get(stored.id, false);
-          if (detail.content === op.content) reanchor(stored.id, op);
+          // Re-anchor only if the stored body matches this fix exactly.
+          if (storedContent === op.content) reanchor(stored.id, op);
           result.counts.duplicates += 1;
-        }
-        else result.counts.remembered += 1;
+        } else result.counts.remembered += 1;
       } else {
         const note = byId.get(notes.get(op.id)!.id);
         if (!note) {

@@ -97,5 +97,22 @@ test("hosted mode keeps anchors local, flags hosted hits from the mirror, and mi
   });
   expect(calls[1]!.input).not.toHaveProperty("codeAnchors");
   expect((await top()).codeChanged).toBeUndefined();
+
+  // A replayed revise (same operation id) must not re-anchor to code hashed later.
+  const revise = () =>
+    backend.revise({
+      id: "remote-1",
+      operationId: "op-revise-1",
+      kind: "fix",
+      title: "Raise the pool",
+      content: "pool 99",
+      sourceDigest: "sha256:y",
+      codeAnchors: anchorFiles([file], repo),
+    });
+  await revise();
+  writeFileSync(file, "pool 100\n");
+  expect((await top()).codeChanged).toBe(true);
+  await revise();
+  expect((await top()).codeChanged).toBe(true);
   backend.close?.();
 });

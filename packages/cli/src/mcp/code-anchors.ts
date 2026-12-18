@@ -83,6 +83,21 @@ function hashFile(path: string): string | null {
   return sha256;
 }
 
+const inside = (root: string, path: string) => {
+  const rel = relative(root, path);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+};
+
+/** `root/path` when it (after following symlinks) is a file inside `root`, else null. */
+function containedFile(root: string, path: string): string | null {
+  const file = resolve(root, path);
+  try {
+    return inside(root, realpathSync(file)) ? file : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Anchor `paths` (absolute, or relative to `base`) to their current content.
  * Only files inside the git checkout containing `base` are anchored; outside
@@ -106,9 +121,10 @@ export function anchorFiles(paths: readonly string[], base: string): CodeAnchor[
     } catch {
       continue;
     }
+    if (!inside(root, file)) continue;
     const path = relative(root, file);
-    if (!path || path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) continue;
-    if (out.some((a) => a.path === path)) continue;
+    // A symlink may keep its in-repo path but must not point outside the checkout.
+    if (!containedFile(root, path) || out.some((a) => a.path === path)) continue;
     const sha256 = hashFile(file);
     if (sha256 === null) continue;
     out.push({ repo, root, path, sha256 });
@@ -128,7 +144,8 @@ export function anchorsChanged(anchors: readonly CodeAnchor[], cwd = process.cwd
   return anchors.some((anchor) => {
     const root = here.root && anchor.repo && anchor.repo === here.repo ? here.root : anchor.root;
     if (!existsSync(root)) return false;
-    return hashFile(resolve(root, anchor.path)) !== anchor.sha256;
+    const file = containedFile(root, anchor.path);
+    return file === null || hashFile(file) !== anchor.sha256;
   });
 }
 

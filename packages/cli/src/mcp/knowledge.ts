@@ -719,6 +719,24 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     return out;
   }
 
+  /**
+   * Replace a note's anchors once per operation: a replayed operation must not
+   * re-anchor to code hashed later (that would clear a real change). Without
+   * an operation id it always applies.
+   */
+  setCodeAnchorsOnce(id: string, anchors: CodeAnchor[], operationId?: string) {
+    if (operationId) {
+      const claimed = this.db
+        .prepare(
+          `INSERT OR IGNORE INTO knowledge_operations (operation_id, workspace_id, payload_hash, result_json, created_at)
+           VALUES (?, ?, '', '{}', ?)`,
+        )
+        .run(`code-anchors:${operationId}`, this.workspaceId, nowIso());
+      if (claimed.changes === 0) return;
+    }
+    this.setCodeAnchors(id, anchors);
+  }
+
   /** Replace a note's code anchors, e.g. when the same fix is applied again to changed code. */
   setCodeAnchors(id: string, anchors: CodeAnchor[]) {
     this.db
@@ -1006,7 +1024,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       filterParams.push(nowIso());
     }
     const statusClause = `knowledge.status IN (${statuses.map(() => "?").join(", ")})`;
-    const limit = Math.min(Math.max(input.limit, 1), 50);
+    // Callers cap the public limit at 50; layered search adds the rank penalty on top.
+    const limit = Math.min(Math.max(input.limit, 1), 50 + CODE_CHANGED_RANK_PENALTY);
 
     const select = `
            SELECT knowledge.*, knowledge_revision.content
@@ -1747,7 +1766,7 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       await this.mirror.delete(this.mirror.localIdFor(id));
       return { id, deleted: true };
     }
-    await this.mirror.delete(id);
+    await this.mirror.delete(this.mirror.localIdFor(id));
     return { id, deleted: true };
   }
 
@@ -1827,7 +1846,8 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     }
     // Sync pages never carry anchors, so a hosted revision's replacement
     // (including an explicit clear) is applied to the mirror here.
-    if (input.codeAnchors) this.mirror.setCodeAnchors(this.mirror.localIdFor(input.id), input.codeAnchors);
+    if (input.codeAnchors)
+      this.mirror.setCodeAnchorsOnce(this.mirror.localIdFor(input.id), input.codeAnchors, input.operationId);
     return result;
   }
 
@@ -1840,7 +1860,8 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       hosted = await this.trpc.knowledge.search.query({
         ...query,
         // Room for the code-changed penalty, applied below from mirrored anchors.
-        limit: demote ? Math.min(input.limit + CODE_CHANGED_RANK_PENALTY, 50) : input.limit,
+        // The hosted API caps at 50, so at limits 48-50 the penalty has less room.
+        limit: Math.min(demote ? input.limit + CODE_CHANGED_RANK_PENALTY : input.limit, 50),
         repositoryId: input.repositoryId ?? this.repositoryId,
         statuses: input.statuses ?? ["verified", "provisional"],
         includeStale: input.includeStale ?? false,

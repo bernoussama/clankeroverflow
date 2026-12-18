@@ -74,7 +74,7 @@ export async function searchLayers(
   const demote = !input.includeStale && input.rankCodeChanged !== false;
   const perStore = {
     ...input,
-    limit: demote ? Math.min(input.limit + CODE_CHANGED_RANK_PENALTY, 50) : input.limit,
+    limit: demote ? input.limit + CODE_CHANGED_RANK_PENALTY : input.limit,
     rankCodeChanged: false,
   };
   const [teamResults, personalResults] = await Promise.all([

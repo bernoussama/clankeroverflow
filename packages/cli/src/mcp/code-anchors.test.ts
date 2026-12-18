@@ -80,6 +80,20 @@ describe("anchorFiles / anchorsChanged", () => {
     expect(anchorsChanged(anchors)).toBe(true);
   });
 
+  test("a symlink pointing outside the checkout is not anchored, and retargeting one outside is a change", () => {
+    const { repo, data } = setup();
+    writeFileSync(join(data, "secret.ts"), "s");
+    symlinkSync(join(data, "secret.ts"), join(repo, "out.ts"));
+    expect(anchorFiles(["out.ts"], repo)).toEqual([]);
+    writeFileSync(join(repo, "a.ts"), "a");
+    symlinkSync("a.ts", join(repo, "link.ts"));
+    const anchors = anchorFiles(["link.ts"], repo);
+    unlinkSync(join(repo, "link.ts"));
+    writeFileSync(join(data, "a.ts"), "a");
+    symlinkSync(join(data, "a.ts"), join(repo, "link.ts"));
+    expect(anchorsChanged(anchors)).toBe(true);
+  });
+
   test("anchors of the caller's repository are checked in the caller's worktree", () => {
     const { repo, data, file } = setup();
     const other = join(data, "wt");
