@@ -17,6 +17,7 @@ import { EvidenceLedger } from "./evidence-ledger";
 import type { HostedTrpcClient } from "./trpc";
 import { createTrpcClient } from "./trpc";
 import { modeForSource, type ClankerMode, type ServerConfig } from "./config";
+import { anchorsChanged, demoteChanged, parseAnchors, type CodeAnchor } from "./code-anchors";
 import { openLocalDb, type LocalDb } from "./local-db";
 
 export const KNOWLEDGE_KINDS = ["fix", "fact", "decision", "runbook", "entity"] as const;
@@ -93,6 +94,12 @@ export type RememberKnowledgeInput = {
   sessionId?: string;
   /** Self-reported applicability: explicit incompatibility blocks reuse. */
   incompatible?: boolean;
+  /**
+   * Files the note depends on. Once any changes, the note is stale and drops
+   * out of default retrieval. Local stores only; stripped before remote calls.
+   * On revise, omitted keeps the existing anchors.
+   */
+  codeAnchors?: CodeAnchor[];
 };
 
 export type SearchKnowledgeInput = {
@@ -124,6 +131,12 @@ export type KnowledgeItem = {
   sourceValidUntil: string | null;
   updatedAt: string;
   stale: boolean;
+  /**
+   * An anchored file changed or was removed since the note was saved
+   * (code-anchors.ts). Such notes count as stale: search ranks them lower and
+   * session-start injection leaves them out.
+   */
+  codeChanged?: boolean;
   deletedAt?: string | null;
   reuseRecommendation: "reuse" | "candidate" | "abstain";
 };
@@ -378,7 +391,8 @@ function mapItem(row: Record<string, unknown>): KnowledgeSearchResult {
     (row.source_valid_until ?? row.sourceValidUntil) == null
       ? null
       : String(row.source_valid_until ?? row.sourceValidUntil);
-  const stale = staleValue(sourceValidity, sourceValidUntil);
+  const codeChanged = anchorsChanged(parseAnchors(row.code_anchors));
+  const stale = codeChanged || staleValue(sourceValidity, sourceValidUntil);
   const status = statusValue(row.status);
   return {
     id: String(row.id),
@@ -406,6 +420,7 @@ function mapItem(row: Record<string, unknown>): KnowledgeSearchResult {
     sourceValidUntil,
     updatedAt: String(row.updated_at ?? row.updatedAt ?? nowIso()),
     stale,
+    codeChanged,
     deletedAt:
       (row.deleted_at ?? row.deletedAt) == null ? null : String(row.deleted_at ?? row.deletedAt),
     seq:
@@ -414,9 +429,22 @@ function mapItem(row: Record<string, unknown>): KnowledgeSearchResult {
         : Number(row.seq ?? row.Seq),
     incompatible: Number(row.incompatible ?? row.Incompatible ?? 0) === 1,
     reuseRecommendation: recommendationLabel(
-      recommendReuse({ status, sourceValidity, sourceValidUntil, incompatible: Number(row.incompatible ?? 0) === 1 }),
+      // Changed code downgrades "reuse" to "candidate": check it against the current code first.
+      demoteForCodeChange(
+        recommendReuse({
+          status,
+          sourceValidity,
+          sourceValidUntil,
+          incompatible: Number(row.incompatible ?? 0) === 1,
+        }),
+        codeChanged,
+      ),
     ),
   };
+}
+
+function demoteForCodeChange(decision: "supported" | "candidate" | "blocked", codeChanged: boolean) {
+  return codeChanged && decision === "supported" ? "candidate" : decision;
 }
 
 /** Render the shared recommendation decision in the local tool vocabulary. */
@@ -652,9 +680,20 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       .all({
         workspace: this.workspaceId,
         repo: input.repositoryId ?? null,
-        limit: Math.min(Math.max(input.limit, 1), 500),
+        // Over-fetch: incompatible and code-changed notes are dropped after mapping.
+        limit: Math.min(Math.max(input.limit, 1), 500) + 50,
       }) as Array<Record<string, unknown>>;
-    return rows.map(mapItem).filter((item) => !item.incompatible && !item.stale);
+    return rows
+      .map(mapItem)
+      .filter((item) => !item.incompatible && !item.stale)
+      .slice(0, Math.min(Math.max(input.limit, 1), 500));
+  }
+
+  /** Replace a note's code anchors, e.g. when the same fix is applied again to changed code. */
+  setCodeAnchors(id: string, anchors: CodeAnchor[]) {
+    this.db
+      .prepare("UPDATE knowledge SET code_anchors = ? WHERE id = ? AND workspace_id = ?")
+      .run(JSON.stringify(anchors), id, this.workspaceId);
   }
 
   /** Personal-store link to the team entry a note was promoted to (reuses remote_id). */
@@ -702,7 +741,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   }
 
   async remember(input: RememberKnowledgeInput): Promise<KnowledgeRememberResult> {
-    const { operationId: _operationId, ...payload } = input;
+    // Anchors hash the working tree, which may move between replays of one operation.
+    const { operationId: _operationId, codeAnchors: _codeAnchors, ...payload } = input;
     return this.withOperation(input.operationId, payload, () => this.rememberUncached(input));
   }
 
@@ -770,8 +810,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
              (id, origin_id, remote_id, workspace_id, scope, repository_id, kind, status, title, summary,
              current_revision, source_digest, source_ref, source_validity, source_observed_at,
               source_valid_from, source_valid_until, source_checked_at, incompatible, created_at, updated_at,
-              author_installation_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'provisional', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              author_installation_id, code_anchors)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'provisional', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -794,6 +834,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           now,
           now,
           this.installationId,
+          JSON.stringify(input.codeAnchors ?? []),
         );
       this.db
         .prepare(
@@ -985,11 +1026,13 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       "ORDER BY knowledge.updated_at DESC",
       candidateCap,
     );
-    const fused = reciprocalRankFusion(
-      [lexical, exact],
-      (row) => String(row.id),
-    ).slice(0, limit);
-    return fused.map(({ row }) => ({ ...mapItem(row), excerpt: contentExcerpt(row.content) }));
+    const items = reciprocalRankFusion([lexical, exact], (row) => String(row.id)).map(({ row }) => ({
+      ...mapItem(row),
+      excerpt: contentExcerpt(row.content),
+    }));
+    // Notes whose anchored code changed lose CODE_CHANGED_RANK_PENALTY places.
+    // Needs the filesystem, so it is done here rather than in SQL, before the limit.
+    return (input.includeStale ? items : demoteChanged(items)).slice(0, limit);
   }
 
   async get(id: string, includeHistory = true): Promise<KnowledgeDetail> {
@@ -1057,7 +1100,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   }
 
   async revise(input: ReviseKnowledgeInput): Promise<KnowledgeRevisionResult> {
-    const { operationId: _operationId, ...payload } = input;
+    // Anchors hash the working tree, which may move between replays of one operation.
+    const { operationId: _operationId, codeAnchors: _codeAnchors, ...payload } = input;
     return this.withOperation(input.operationId, payload, () => this.reviseUncached(input));
   }
 
@@ -1138,7 +1182,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           `UPDATE knowledge SET kind = ?, status = 'provisional', incompatible = ?, title = ?, summary = ?,
              current_revision = ?, source_digest = ?, source_ref = ?, source_validity = ?,
              source_observed_at = ?, source_valid_from = ?, source_valid_until = ?, source_checked_at = ?, updated_at = ?,
-             author_installation_id = ?
+             author_installation_id = ?, code_anchors = COALESCE(?, code_anchors)
            WHERE id = ? AND workspace_id = ?`,
         )
         .run(
@@ -1157,6 +1201,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           now,
           // The reviser owns the new content; independence is judged against them.
           this.installationId,
+          input.codeAnchors ? JSON.stringify(input.codeAnchors) : null,
           input.id,
           this.workspaceId,
         );
@@ -1678,8 +1723,10 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     // Without an explicit origin, an operation-ID capture derives a stable
     // one so an offline replay hashes the same payload as the first attempt.
     const originId = input.originId ?? (input.operationId ? `op:${input.operationId}` : randomUUID());
+    // Anchors hold machine paths: they stay in the local mirror.
+    const { codeAnchors: _codeAnchors, ...remoteInput } = input;
     const payload = {
-      ...input,
+      ...remoteInput,
       originId,
       sourceRef: input.sourceRef,
       sourceValidity: input.sourceValidity ?? "unknown",
@@ -1712,8 +1759,9 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
   async revise(input: ReviseKnowledgeInput) {
     assertScope(input, this.repositoryId);
     serialize(input.content, "content");
+    const { codeAnchors: _codeAnchors, ...remoteInput } = input;
     const payload = {
-      ...input,
+      ...remoteInput,
       knowledgeId: input.id,
       sourceValidity: input.sourceValidity ?? "unknown",
       scope: input.scope ?? "workspace",

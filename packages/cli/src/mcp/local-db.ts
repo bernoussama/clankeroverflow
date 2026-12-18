@@ -369,6 +369,8 @@ function initializeKnowledgeSchema(db: LocalDb) {
   addColumn(db, "knowledge_use", "revision_id", "TEXT");
   addColumn(db, "knowledge_conflict", "revision_id", "TEXT");
   addColumn(db, "knowledge_pending_queue", "workspace_id", "TEXT NOT NULL DEFAULT 'default'");
+  // JSON CodeAnchor[] (code-anchors.ts): files the note depends on. Local only.
+  addColumn(db, "knowledge", "code_anchors", "TEXT NOT NULL DEFAULT '[]'");
 }
 
 

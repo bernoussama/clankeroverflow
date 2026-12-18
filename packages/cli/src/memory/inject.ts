@@ -1,6 +1,14 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
-import { INDEX_MAX_BYTES, memoryIndexPath, type IndexLayer } from "../dream/paths";
+import Database from "better-sqlite3";
+
+import {
+  INDEX_MAX_BYTES,
+  memoryIndexPath,
+  personalKnowledgeDbPath,
+  type IndexLayer,
+} from "../dream/paths";
+import { anchorsChanged, parseAnchors } from "../mcp/code-anchors";
 import { repoKey } from "../sessions/repo-key";
 
 const HEADER =
@@ -30,6 +38,39 @@ function clipToBytes(text: string, max: number) {
 }
 
 /**
+ * Drop index lines (`... (mem:<id>)`) whose note is anchored to code that has
+ * changed since. The index is written at dream time; this keeps a fix from
+ * being injected after the code it fixed moved on. Any store error leaves the
+ * text as is.
+ */
+export function dropChangedNotes(text: string, dbPath: string): string {
+  if (!text || !existsSync(dbPath)) return text;
+  let db: Database.Database | undefined;
+  try {
+    db = new Database(dbPath, { readonly: true, fileMustExist: true });
+    const rows = db
+      .prepare("SELECT id, code_anchors FROM knowledge WHERE code_anchors != '[]'")
+      .all() as Array<{ id: string; code_anchors: string }>;
+    const changed = new Set(
+      rows.filter((row) => anchorsChanged(parseAnchors(row.code_anchors))).map((row) => row.id),
+    );
+    if (changed.size === 0) return text;
+    return text
+      .split("\n")
+      .filter((line) => {
+        const id = /\(mem:([^)\s]+)\)\s*$/.exec(line)?.[1];
+        return !id || !changed.has(id);
+      })
+      .join("\n")
+      .trim();
+  } catch {
+    return text;
+  } finally {
+    db?.close();
+  }
+}
+
+/**
  * SessionStart context for the repo containing `cwd`: the personal and team
  * index files under a short header, within INDEX_MAX_BYTES combined. Empty when
  * neither file exists. Reads two small files and runs one `git rev-parse`; no
@@ -39,7 +80,10 @@ export function readMemoryContext(home: string, cwd: string, repo = repoKey(cwd)
   if (!repo || !cwd) return "";
   const sections: Array<[IndexLayer, string]> = [
     ["team", read(memoryIndexPath(home, repo, "team"))],
-    ["personal", read(memoryIndexPath(home, repo, "personal"))],
+    [
+      "personal",
+      dropChangedNotes(read(memoryIndexPath(home, repo, "personal")), personalKnowledgeDbPath(home)),
+    ],
   ];
   const present = sections.filter(([, text]) => text);
   if (present.length === 0) return "";

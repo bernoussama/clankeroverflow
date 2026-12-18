@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
+import { isAbsolute } from "node:path";
 
 import { EXCERPT_MAX_BYTES } from "@clankeroverflow/memory-core";
 
+import { anchorFiles, MAX_CODE_ANCHORS, type CodeAnchor } from "../mcp/code-anchors";
 import { violatesDenyList, type LocalKnowledgeBackend } from "../mcp/knowledge";
 import { NOTE_CONTENT_CHARS, type NoteView } from "./notes";
 import type { DreamOp } from "./schema";
@@ -68,6 +70,27 @@ function originIdFor(backend: LocalKnowledgeBackend, repo: string, kind: string,
     if (!existing || (!existing.deleted && !RETIRED.has(existing.status))) return originId;
   }
   throw new Error("too many retired notes with this title");
+}
+
+const EDIT_TOOL = /edit|write|patch/i;
+
+/**
+ * Paths a file-editing tool call names: Claude's file_path/notebook_path in
+ * the stored JSON, Codex apply_patch file headers. Regex, not JSON.parse,
+ * because stored tool text may be capped mid-object.
+ */
+export function editedPaths(message: Pick<BatchMessage, "kind" | "toolName" | "text">): string[] {
+  if (message.kind !== "tool_call" || !EDIT_TOOL.test(message.toolName ?? "")) return [];
+  const out: string[] = [];
+  for (const m of message.text.matchAll(/"(?:file_path|notebook_path)":"((?:[^"\\]|\\.)*)"/g)) {
+    try {
+      out.push(JSON.parse(`"${m[1]}"`) as string);
+    } catch {
+      // A path cut by the cap is not usable.
+    }
+  }
+  for (const m of message.text.matchAll(/^\*\*\* (?:Update|Add) File: (.+)$/gm)) out.push(m[1]!.trim());
+  return out;
 }
 
 const STALE = /revision is stale|Knowledge item not found/;
@@ -140,6 +163,24 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
   const byTitle = new Map<string, Tracked>(
     [...byId.values()].map((n) => [titleKey(n.kind, n.title), n]),
   );
+  const cwdBySession = new Map(ctx.batch.sessions.map((s) => [s.id, s.cwd]));
+  /** Anchor a fix to the files its cited edit tool calls changed, as they are now. */
+  const anchorsFor = (aliases: string[]): CodeAnchor[] => {
+    const out: CodeAnchor[] = [];
+    for (const alias of aliases) {
+      const m = messages.get(alias)!;
+      const paths = editedPaths(m);
+      if (paths.length === 0) continue;
+      // Relative paths (Codex patches) need the session cwd to resolve.
+      const base = cwdBySession.get(m.sessionId);
+      const usable = base ? paths : paths.filter((p) => isAbsolute(p));
+      for (const anchor of anchorFiles(usable, base ?? "/")) {
+        if (!out.some((a) => a.root === anchor.root && a.path === anchor.path)) out.push(anchor);
+      }
+    }
+    return out.slice(0, MAX_CODE_ANCHORS);
+  };
+
   const conflict = (op: DreamOp, why: string) => {
     result.counts.conflicts += 1;
     result.errors.push(`conflict: ${op.op} op ${op.idx}: ${why}`);
@@ -147,6 +188,7 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
 
   const revise = async (note: Tracked, content: string, reason: string, evidence: string[]) => {
     const ev = evidenceFor(evidence);
+    const anchors = note.kind === "fix" ? anchorsFor(evidence) : [];
     const revised = await ctx.backend.revise({
       id: note.id,
       expectedRevision: note.revision,
@@ -158,6 +200,8 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
       evidenceRefs: ev.refs,
       sessionId: ev.sessionId,
       provenance: { ...ev.provenance, reason },
+      // No cited edits: keep the anchors the note already has.
+      codeAnchors: anchors.length > 0 ? anchors : undefined,
     });
     note.revision = revised.revision;
     note.content = content.slice(0, NOTE_CONTENT_CHARS);
@@ -175,6 +219,9 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
           // Same title as a live note: identical content is a duplicate, new content revises it.
           result.createdByIdx.set(op.idx, live.id);
           if (op.content.slice(0, NOTE_CONTENT_CHARS) === live.content) {
+            // The same fix applied again re-anchors it to the code as it is now.
+            const anchors = op.kind === "fix" ? anchorsFor(op.evidence) : [];
+            if (anchors.length > 0) ctx.backend.setCodeAnchors(live.id, anchors);
             result.counts.duplicates += 1;
           } else {
             await revise(live, op.content, "remembered again with new content", op.evidence);
@@ -195,6 +242,7 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
           evidenceRefs: ev.refs,
           sessionId: ev.sessionId,
           provenance: ev.provenance,
+          codeAnchors: op.kind === "fix" ? anchorsFor(op.evidence) : undefined,
         });
         result.createdByIdx.set(op.idx, stored.id);
         const tracked = {

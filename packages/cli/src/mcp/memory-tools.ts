@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 
 import { getFromLayers, openExistingPersonalBackend, searchLayers } from "../memory/layers";
 import { repoKey } from "../sessions/repo-key";
+import { anchorFiles, MAX_CODE_ANCHORS } from "./code-anchors";
 import type { KnowledgeBackend, KnowledgeKind } from "./knowledge";
 import { KNOWLEDGE_KINDS, KNOWLEDGE_SCOPES, KNOWLEDGE_SOURCE_VALIDITIES } from "./knowledge";
 
@@ -15,6 +16,14 @@ import { KNOWLEDGE_KINDS, KNOWLEDGE_SCOPES, KNOWLEDGE_SOURCE_VALIDITIES } from "
  * conflict, and (for migrated solutions) dismissal signals into one
  * outcome record.
  */
+
+const FILES = z
+  .array(z.string().trim().min(1).max(1_000))
+  .max(MAX_CODE_ANCHORS)
+  .optional()
+  .describe(
+    "Files the fix changed or depends on (absolute or relative to the project). Once any of them changes, the memory is flagged codeChanged, ranks lower and leaves session-start notes. On revise, replaces the previous files.",
+  );
 
 type Logger = { error(message: string, meta?: unknown): void };
 
@@ -88,6 +97,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
           .boolean()
           .default(false)
           .describe("Explicitly incompatible with this environment; blocks reuse"),
+        files: FILES,
         source: SOURCE.source,
       }),
     },
@@ -112,6 +122,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         evidence_refs,
         session_id,
         incompatible,
+        files,
         source,
       } = input;
       try {
@@ -136,6 +147,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
             evidenceRefs: evidence_refs,
             sessionId: session_id,
             incompatible,
+            codeAnchors: files ? anchorFiles(files, process.cwd()) : undefined,
           }),
         );
         return {
@@ -165,7 +177,12 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         kind: z.enum(KNOWLEDGE_KINDS).optional(),
         scope: z.enum(KNOWLEDGE_SCOPES).optional(),
         repository_id: z.string().trim().min(1).max(500).optional(),
-        include_stale: z.boolean().default(false),
+        include_stale: z
+          .boolean()
+          .default(false)
+          .describe(
+            "Include entries whose source is stale or expired, and rank by relevance alone. By default entries whose anchored files changed (codeChanged) rank lower.",
+          ),
         source: SOURCE.source,
       }),
     },
@@ -262,6 +279,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
           .boolean()
           .default(false)
           .describe("Explicitly incompatible with this environment; blocks reuse"),
+        files: FILES,
         source: SOURCE.source,
       }),
     },
@@ -283,6 +301,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         evidence_refs,
         session_id,
         incompatible,
+        files,
         source,
       } = input;
       try {
@@ -304,6 +323,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
             evidenceRefs: evidence_refs,
             sessionId: session_id,
             incompatible,
+            codeAnchors: files ? anchorFiles(files, process.cwd()) : undefined,
           }),
         );
         return {

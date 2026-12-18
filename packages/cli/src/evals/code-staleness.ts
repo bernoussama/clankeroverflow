@@ -1,0 +1,147 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+import type { CodeAnchor } from "../mcp/code-anchors";
+import { LocalKnowledgeBackend } from "../mcp/knowledge";
+
+/**
+ * Code-staleness eval: replays a repo's recent history as saved fixes and
+ * checks that the ones whose code has since changed are flagged and lose
+ * rank to fresh ones, while staying reachable.
+ *
+ * Each of the last N non-merge commits C becomes one fix note (title = commit
+ * subject), anchored to the files C modified, hashed as they were at C. HEAD
+ * is exported to a temp directory as the "current code". Ground truth for
+ * "changed" comes from `git diff --name-only C HEAD`, independently of the
+ * hashing. Each note is then searched by its own subject, ranked by relevance
+ * alone (include_stale) and by the default ranking.
+ *
+ * A changed file does not prove a fix is wrong; `changedShare` is how much of
+ * a team's memory this rule would flag, not a correctness rate.
+ */
+
+export type StalenessReport = {
+  repo: string;
+  head: string;
+  commits: number;
+  notes: number;
+  /** Notes with at least one anchored file changed or removed since their commit (per git). */
+  changedPerGit: number;
+  /** Notes the store flags codeChanged. Must equal changedPerGit. */
+  flagged: number;
+  /** Notes where git and the store disagree. */
+  disagreements: string[];
+  changedShare: number;
+  /** Searches (top 5) where a changed note ranks above a fresh one. */
+  inversions: { relevance: number; default: number };
+  /** Searches whose rank-1 hit is a changed note. */
+  changedTop1: { relevance: number; default: number };
+  /** Changed notes still in the top 5 for their own subject (reachable, flagged). */
+  changedReachable: { relevance: number; default: number };
+  /** Fresh notes in the top 5 for their own subject. */
+  freshReachable: { relevance: number; default: number };
+};
+
+const git = (repo: string, args: string[]) =>
+  execFileSync("git", ["-C", repo, ...args], { maxBuffer: 64 * 1024 * 1024 });
+
+export async function runCodeStaleness(repo: string, commits: number): Promise<StalenessReport> {
+  const head = git(repo, ["rev-parse", "HEAD"]).toString().trim();
+  const work = mkdtempSync(join(tmpdir(), "clanker-staleness-"));
+  const current = join(work, "head");
+  try {
+    mkdirSync(current);
+    execFileSync("sh", ["-c", `git -C "$0" archive HEAD | tar -x -C "$1"`, repo, current]);
+    const store = new LocalKnowledgeBackend({ dbPath: join(work, "notes.sqlite") });
+
+    const shas = git(repo, ["log", "--no-merges", `-n${commits}`, "--format=%H", "HEAD"])
+      .toString()
+      .trim()
+      .split("\n")
+      .filter(Boolean);
+    type Note = { id: string; sha: string; subject: string; changed: boolean };
+    const notes: Note[] = [];
+    for (const sha of shas) {
+      const subject = git(repo, ["log", "-1", "--format=%s", sha]).toString().trim();
+      const files = git(repo, ["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "--diff-filter=AM", sha])
+        .toString()
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .slice(0, 20);
+      if (files.length === 0) continue;
+      const anchors: CodeAnchor[] = files.map((path) => ({
+        root: current,
+        path,
+        sha256: createHash("sha256").update(git(repo, ["show", `${sha}:${path}`])).digest("hex"),
+      }));
+      const since = new Set(
+        git(repo, ["diff", "--name-only", sha, "HEAD"]).toString().trim().split("\n").filter(Boolean),
+      );
+      const stored = await store.remember({
+        kind: "fix",
+        title: subject,
+        content: `${subject}\nFiles: ${files.join(", ")}`,
+        sourceDigest: `git:${sha}`,
+        codeAnchors: anchors,
+      });
+      notes.push({ id: stored.id, sha, subject, changed: files.some((f) => since.has(f)) });
+    }
+
+    const report: StalenessReport = {
+      repo,
+      head,
+      commits: shas.length,
+      notes: notes.length,
+      changedPerGit: notes.filter((n) => n.changed).length,
+      flagged: 0,
+      disagreements: [],
+      changedShare: 0,
+      inversions: { relevance: 0, default: 0 },
+      changedTop1: { relevance: 0, default: 0 },
+      changedReachable: { relevance: 0, default: 0 },
+      freshReachable: { relevance: 0, default: 0 },
+    };
+    for (const note of notes) {
+      const flagged = (await store.get(note.id, false)).item.codeChanged === true;
+      if (flagged) report.flagged += 1;
+      if (flagged !== note.changed) report.disagreements.push(note.sha);
+      for (const mode of ["relevance", "default"] as const) {
+        const hits = await store.search({ query: note.subject, limit: 5, includeStale: mode === "relevance" });
+        const firstFresh = hits.findIndex((i) => !i.codeChanged);
+        if (firstFresh > 0 && hits.slice(0, firstFresh).some((i) => i.codeChanged)) report.inversions[mode] += 1;
+        if (hits[0]?.codeChanged) report.changedTop1[mode] += 1;
+        if (hits.some((i) => i.id === note.id))
+          (note.changed ? report.changedReachable : report.freshReachable)[mode] += 1;
+      }
+    }
+    report.changedShare = notes.length ? report.flagged / notes.length : 0;
+    store.close();
+    return report;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+async function main() {
+  const { values } = parseArgs({
+    options: {
+      repo: { type: "string", default: process.cwd() },
+      commits: { type: "string", default: "60" },
+      out: { type: "string" },
+    },
+  });
+  const report = await runCodeStaleness(resolve(values.repo!), Number(values.commits));
+  const text = JSON.stringify(report, null, 2);
+  if (values.out) writeFileSync(values.out, `${text}\n`);
+  console.log(text);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  void main();
+}

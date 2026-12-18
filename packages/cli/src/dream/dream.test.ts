@@ -1,11 +1,22 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { LocalKnowledgeBackend } from "../mcp/knowledge";
+import { readMemoryContext } from "../memory/inject";
 import { ingestParsed, openSessionsDb, type SessionsDb } from "../sessions/store";
+import { editedPaths } from "./apply";
 import { renderIndex } from "./index-file";
 import { listPersonalNotes } from "./notes";
 import {
@@ -35,7 +46,10 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-/** Insert one session with `texts` as assistant messages (ids `<native>-<i>`); `tool:` prefixed texts become tool calls. */
+/**
+ * Insert one session with `texts` as assistant messages (ids `<native>-<i>`); `tool:` prefixed
+ * texts become Bash tool calls, `edit:<json>` texts become Edit tool calls with that input.
+ */
 function addSession(native: string, repo: string | null, texts: string[], cwd = "/work/app") {
   ingestParsed(db, {
     path: `/t/${native}.jsonl`,
@@ -50,9 +64,9 @@ function addSession(native: string, repo: string | null, texts: string[], cwd = 
         id: `${native}-${i}`,
         ts: null,
         role: "assistant" as const,
-        kind: text.startsWith("tool:") ? ("tool_call" as const) : ("text" as const),
-        toolName: text.startsWith("tool:") ? "Bash" : null,
-        text,
+        kind: /^(tool|edit):/.test(text) ? ("tool_call" as const) : ("text" as const),
+        toolName: text.startsWith("tool:") ? "Bash" : text.startsWith("edit:") ? "Edit" : null,
+        text: text.startsWith("edit:") ? text.slice(5) : text,
       })),
     },
   });
@@ -109,6 +123,19 @@ describe("batch selection", () => {
       { repo: REPO, newMessages: 1, lastRunAt: null },
     ]);
     expect(nextBatch(db, REPO, 0, dreamWorkDir(home))!.messages.map((m) => m.id)).toEqual(["c-0"]);
+  });
+});
+
+describe("editedPaths", () => {
+  it("reads Claude file paths and Codex patch headers from edit tool calls only", () => {
+    const call = (toolName: string, text: string) => ({ kind: "tool_call", toolName, text });
+    expect(editedPaths(call("Edit", '{"file_path":"/r/a \\"q\\".ts","old_string":"x"}'))).toEqual(['/r/a "q".ts']);
+    expect(editedPaths(call("apply_patch", "*** Update File: src/a.ts\n*** Add File: src/b.ts\n*** Delete File: c.ts"))).toEqual([
+      "src/a.ts",
+      "src/b.ts",
+    ]);
+    expect(editedPaths(call("Bash", '{"file_path":"/r/a.ts"}'))).toEqual([]);
+    expect(editedPaths({ kind: "text", toolName: null, text: '"file_path":"/r/a.ts"' })).toEqual([]);
   });
 });
 
@@ -233,6 +260,40 @@ describe("runDream", () => {
       const detail = await backend.get(note!.id);
       expect(detail.item.status).toBe("provisional");
       expect(JSON.stringify(detail.evidence)).toContain("dream:a-0");
+    } finally {
+      backend.close();
+    }
+  });
+
+  it("anchors a fix to the files its cited edit changed; once they change it is flagged and leaves the injected index", async () => {
+    const repo = join(home, "app");
+    mkdirSync(join(repo, "src"), { recursive: true });
+    execFileSync("git", ["init", "-q", repo]);
+    const file = join(repo, "src", "db.ts");
+    writeFileSync(file, "export const pool = 10;\n");
+    const key = realpathSync(repo);
+    addSession("a", key, ["Raised the pool size to stop exhaustion", `edit:${JSON.stringify({ file_path: file })}`], repo);
+    await runDream(
+      options(
+        respond({
+          ops: [remember("Raise the db pool to stop exhaustion", "Set pool to 10 in src/db.ts.", ["m1", "m2"])],
+          index: ["op0"],
+        }),
+      ),
+    );
+    const [note] = listPersonalNotes(personalKnowledgeDbPath(home), key);
+    const backend = new LocalKnowledgeBackend({ dbPath: personalKnowledgeDbPath(home) });
+    const found = async () =>
+      (await backend.search({ query: "pool", limit: 5, scope: "repository", repositoryId: key })).map(
+        (i) => [i.id, i.codeChanged],
+      );
+    try {
+      expect(await found()).toEqual([[note!.id, false]]);
+      expect(readMemoryContext(home, repo, key)).toContain(`mem:${note!.id}`);
+
+      writeFileSync(file, "export const pool = 99;\n");
+      expect(await found()).toEqual([[note!.id, true]]);
+      expect(readMemoryContext(home, repo, key)).toBe("");
     } finally {
       backend.close();
     }
