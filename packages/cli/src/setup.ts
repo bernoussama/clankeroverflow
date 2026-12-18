@@ -1,4 +1,5 @@
-import { access, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { access, copyFile, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
@@ -49,6 +50,9 @@ export type SetupOptions = {
   mode?: ClankerMode;
   localDb?: string;
   packageRoot?: string;
+  /** Explicit choice from --session-capture / --no-session-capture; unset asks (interactive) or keeps the current value. */
+  sessionCapture?: boolean;
+  dream?: boolean;
   serverUrl?: string;
   skill?: SkillSelection;
   targets?: string[];
@@ -59,7 +63,7 @@ export type SetupDependencies = {
   commandExists?: (command: string, env: Partial<NodeJS.ProcessEnv>) => Promise<boolean>;
   fetch?: typeof fetch;
   openBrowser?: (url: string) => Promise<void>;
-  promptConfirm?: (message: string) => Promise<boolean>;
+  promptConfirm?: (message: string, defaultYes?: boolean) => Promise<boolean>;
   promptSecret?: (message: string) => Promise<string>;
   runCommand?: (command: string, args: string[]) => Promise<CommandResult>;
   sleep?: (ms: number) => Promise<void>;
@@ -135,11 +139,11 @@ function defaultSleep(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
-async function promptConfirm(message: string) {
+async function promptConfirm(message: string, defaultYes = true) {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const answer = await rl.question(`${message} [Y/n] `);
+  const answer = await rl.question(`${message} ${defaultYes ? "[Y/n]" : "[y/N]"} `);
   rl.close();
-  return !/^n(?:o)?$/i.test(answer.trim());
+  return defaultYes ? !/^n(?:o)?$/i.test(answer.trim()) : /^y(?:es)?$/i.test(answer.trim());
 }
 
 async function promptSecret(message: string) {
@@ -162,6 +166,15 @@ async function promptSecret(message: string) {
 
 export function getOpenCodeConfigPath(home: string, env: Partial<NodeJS.ProcessEnv>) {
   return path.join(env.XDG_CONFIG_HOME ?? path.join(home, ".config"), "opencode", "opencode.json");
+}
+
+export function getOpenCodePluginPath(home: string, env: Partial<NodeJS.ProcessEnv>) {
+  return path.join(
+    env.XDG_CONFIG_HOME ?? path.join(home, ".config"),
+    "opencode",
+    "plugin",
+    "clankeroverflow-checkpoint.mjs",
+  );
 }
 
 export function getCursorConfigPath(home: string) {
@@ -252,6 +265,22 @@ async function configureOpenCode(ctx: Context, uninstall: boolean) {
   if (Object.keys(mcp).length) config.mcp = mcp;
   else delete config.mcp;
   await writeJsonObject(configPath, config, ctx.dryRun);
+
+  // The bundled checkpoint plugin feeds the evidence ledger and delivers
+  // the one-time capture instruction at session completion.
+  const pluginPath = getOpenCodePluginPath(ctx.home, ctx.env);
+  if (uninstall) {
+    await rm(pluginPath, { force: true }).catch(() => undefined);
+    return;
+  }
+  const bundledPlugin = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../plugins/opencode/clankeroverflow-checkpoint.mjs",
+  );
+  if (existsSync(bundledPlugin)) {
+    await mkdir(path.dirname(pluginPath), { recursive: true });
+    if (!ctx.dryRun) await copyFile(bundledPlugin, pluginPath);
+  }
 }
 
 async function configureCursor(ctx: Context, uninstall: boolean) {
@@ -613,6 +642,37 @@ async function resolveSetupMode(options: SetupOptions, deps: SetupDependencies) 
   return useLocal ? ("local" as const) : ("remote" as const);
 }
 
+const SESSION_CAPTURE_NOTICE =
+  "Session capture records your Claude Code and Codex transcripts so agents can search what was tried before. Transcripts are stored locally, secrets are redacted before storing, and anything an agent retrieves is sent to its model provider.";
+
+async function resolveSessionCapture(
+  options: SetupOptions,
+  current: boolean,
+  deps: SetupDependencies,
+) {
+  if (options.sessionCapture !== undefined) return options.sessionCapture;
+  if (!(deps.stdinIsTTY ?? Boolean(process.stdin.isTTY))) return current;
+  console.log(SESSION_CAPTURE_NOTICE);
+  return (deps.promptConfirm ?? promptConfirm)("Enable session capture?", current);
+}
+
+const DREAM_NOTICE =
+  "Dreaming distills your captured sessions into short notes. It runs your own agent CLI (claude or codex) in the background after sessions end, so it uses your model quota. Notes stay on this machine until you promote them.";
+
+/** Only asked when capture is on; dreaming reads the captured transcripts. */
+async function resolveDream(
+  options: SetupOptions,
+  captureEnabled: boolean,
+  current: boolean,
+  deps: SetupDependencies,
+) {
+  if (!captureEnabled) return false;
+  if (options.dream !== undefined) return options.dream;
+  if (!(deps.stdinIsTTY ?? Boolean(process.stdin.isTTY))) return current;
+  console.log(DREAM_NOTICE);
+  return (deps.promptConfirm ?? promptConfirm)("Enable dreaming?", current);
+}
+
 export async function setupAgents(options: SetupOptions = {}, deps: SetupDependencies = {}) {
   const env = options.env ?? process.env;
   const home = options.home ?? env.HOME ?? homedir();
@@ -655,6 +715,17 @@ export async function setupAgents(options: SetupOptions = {}, deps: SetupDepende
     const persisted = toPersistedConfig(resolvedConfig, mode);
     persisted.local.databasePath = ctx.localDb ?? persisted.local.databasePath;
     persisted.remote.serverUrl = serverUrl;
+    persisted.sessions.capture = await resolveSessionCapture(
+      options,
+      resolvedConfig.sessionsCapture,
+      deps,
+    );
+    persisted.dream.enabled = await resolveDream(
+      options,
+      persisted.sessions.capture,
+      resolvedConfig.dream.enabled,
+      deps,
+    );
     const configPath = ctx.dryRun
       ? resolvedConfig.configPath
       : await writePersistedConfig(persisted, env as NodeJS.ProcessEnv, { home });

@@ -1,0 +1,10 @@
+{
+  "name": "format-subpath-consumer",
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}

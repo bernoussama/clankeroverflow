@@ -1,15 +1,49 @@
 import { randomUUID } from "node:crypto";
 
 import type {
+  BackendLearnResult,
+  DismissSolutionInput,
+  LearnSolutionInput,
   LogSolutionInput,
+  PendingQueueRecord,
+  RecordSolutionUseInput,
+  ReportSolutionConflictInput,
   SearchSolutionsInput,
   SolutionBackend,
   SolutionResult,
+  StoredSolution,
+  SyncResult,
   VoteSolutionInput,
 } from "./backend";
 import { openLocalDb, type LocalDb } from "./local-db";
+import {
+  safeErrorMessage,
+  sanitizeForLog,
+  sanitizeList,
+  sanitizeStructuredSolution,
+  sanitizeText,
+} from "./sanitize";
 
-type SearchRow = SolutionResult & { rank: number };
+type SearchRow = SolutionResult & {
+  rank: number;
+  root_cause?: string;
+  verification?: string;
+  fingerprints?: string;
+  framework?: string;
+  runtime?: string;
+  package_manager?: string;
+  package_context?: string;
+  dependency_context?: string;
+  scope?: string;
+  repository_id?: string;
+  confidence?: string;
+  status?: string;
+  visibility?: string;
+  revision?: number;
+  episode_evidence_ids?: string;
+  created_at?: string;
+  updated_at?: string;
+};
 
 function nowIso() {
   return new Date().toISOString();
@@ -350,8 +384,91 @@ export function localRelaxedFtsQuery(query: string) {
   return [...new Set([...phrases, ...(terms ?? [])])].join(" OR ");
 }
 
-function searchLocalKeywordExpression(db: LocalDb, query: string, limit: number) {
+function parseJsonList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.filter((item): item is string => typeof item === "string");
+  if (typeof value !== "string" || !value.trim()) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return value
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+}
+
+function mapSearchRow(row: SearchRow): SolutionResult {
+  const scope = row.scope === "repository" ? "repository" : "workspace";
+  const confidence = row.confidence === "high" ? "high" : "medium";
+  const statuses = new Set([
+    "provisional",
+    "verified",
+    "needs_revalidation",
+    "disputed",
+    "superseded",
+    "reverted",
+    "legacy",
+    "legacy_unverified",
+  ]);
+  const status = statuses.has(String(row.status))
+    ? (row.status as SolutionResult["status"])
+    : "legacy";
+  return {
+    id: row.id,
+    problem: row.problem,
+    solution: row.solution,
+    fix: row.solution,
+    rootCause: row.root_cause ?? "",
+    verification: row.verification ?? "",
+    fingerprints: parseJsonList(row.fingerprints),
+    score: row.score,
+    tags: row.tags,
+    framework: row.framework ?? "",
+    runtime: row.runtime ?? "",
+    packageManager: row.package_manager ?? "",
+    packageContext: row.package_context ?? "",
+    dependencyContext: row.dependency_context ?? "",
+    scope,
+    repositoryId: row.repository_id ?? "",
+    confidence,
+    status,
+    visibility: row.visibility === "workspace" ? "workspace" : "local_only",
+    revision: row.revision ?? 1,
+    episodeEvidenceIds: parseJsonList(row.episode_evidence_ids),
+    whyMatched: row.rank === undefined ? undefined : "keyword match",
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+type LocalSearchOptions = Pick<SearchSolutionsInput, "includeLegacy" | "scope" | "repositoryId">;
+
+function searchLocalKeywordExpression(
+  db: LocalDb,
+  query: string,
+  limit: number,
+  options: LocalSearchOptions = {},
+) {
   if (!query) return [];
+
+  const predicates = [
+    "solution.status NOT IN ('legacy', 'legacy_unverified', 'reverted', 'disputed')",
+  ];
+  const params: Array<string | number> = [query, Math.max(limit, 40)];
+  if (options.includeLegacy) predicates.shift();
+  if (options.scope) {
+    predicates.push("solution.scope = ?");
+    params.push(options.scope);
+  }
+  if (options.repositoryId) {
+    predicates.push("solution.repository_id = ?");
+    params.push(options.repositoryId);
+  }
+  params.push(limit);
+  const whereClause = predicates.length ? predicates.join(" AND ") : "1=1";
 
   return db
     .prepare(
@@ -363,13 +480,21 @@ function searchLocalKeywordExpression(db: LocalDb, query: string, limit: number)
          LIMIT ?
        )
        SELECT solution.id, solution.problem, solution.solution, solution.tags, solution.score,
+              solution.root_cause, solution.verification, solution.fingerprints,
+              solution.framework, solution.runtime, solution.package_manager,
+              solution.package_context, solution.dependency_context, solution.scope,
+              solution.repository_id, solution.confidence, solution.status,
+              solution.visibility, solution.revision, solution.episode_evidence_ids,
+              solution.created_at, solution.updated_at,
               fts_matches.rank AS rank
        FROM fts_matches
        JOIN solution ON solution.rowid = fts_matches.rowid
+       WHERE ${whereClause}
        ORDER BY rank ASC, solution.score DESC, solution.created_at DESC
        LIMIT ?`,
     )
-    .all(query, Math.max(limit, 40), limit) as SearchRow[];
+    .all(...params)
+    .map((row) => mapSearchRow(row as SearchRow));
 }
 
 export function searchLocalKeywordExact(db: LocalDb, queryText: string, limit: number) {
@@ -400,53 +525,349 @@ export class LocalBackend implements SolutionBackend {
   }
 
   async log(input: LogSolutionInput): Promise<{ id: string; warning?: string }> {
+    const problem = sanitizeText(input.problem, "problem");
+    const solution = sanitizeText(input.solution, "solution");
+    const tags = sanitizeList(input.tags ?? "", "tags");
     const id = randomUUID();
     const timestamp = nowIso();
-    const tags = input.tags ?? null;
+    const tagText = tags.values.length ? tags.values.join(",") : null;
 
     const insert = this.db.transaction(() => {
       const info = this.db
         .prepare(
-          `INSERT INTO solution (id, problem, solution, tags, score, created_at, updated_at)
-           VALUES (?, ?, ?, ?, 0, ?, ?)`,
+          `INSERT INTO solution (
+             id, problem, solution, tags, score, created_at, updated_at,
+             root_cause, verification, fingerprints, status, visibility, revision
+           ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, '[]', 'legacy_unverified', 'local_only', 1)`,
         )
-        .run(id, input.problem, input.solution, tags, timestamp, timestamp);
+        .run(
+          id,
+          problem.value,
+          solution.value,
+          tagText,
+          timestamp,
+          timestamp,
+          "Legacy compatibility entry; explicit verification was not supplied.",
+          "Not verified by learn_solution.",
+        );
 
       this.db
         .prepare(
           `INSERT INTO solution_fts (rowid, problem, solution, tags)
            VALUES (?, ?, ?, ?)`,
         )
-        .run(info.lastInsertRowid, input.problem, input.solution, tags);
+        .run(info.lastInsertRowid, problem.value, solution.value, tagText);
     });
 
     insert.immediate();
-    return { id };
+    return {
+      id,
+      warning: "Stored locally as legacy_unverified; it is excluded from default search.",
+    };
+  }
+
+  async learn(input: LearnSolutionInput): Promise<BackendLearnResult> {
+    const sanitized = sanitizeStructuredSolution(input);
+    const id = randomUUID();
+    const timestamp = nowIso();
+    const status =
+      input.status === "legacy_unverified"
+        ? "legacy_unverified"
+        : input.status === "provisional"
+          ? "provisional"
+          : sanitized.episodeEvidenceIds.length > 0
+            ? "verified"
+            : "provisional";
+    const visibility = input.visibility === "workspace" ? "workspace" : "local_only";
+    const tags = sanitized.tags.length ? sanitized.tags.join(",") : null;
+    const body = structuredBody(sanitized);
+    const payload = JSON.stringify({
+      ...sanitized,
+      id,
+      status: "provisional",
+      visibility: "workspace",
+    });
+    const queueId = input.queueRemote ? randomUUID() : null;
+
+    const insert = this.db.transaction(() => {
+      const info = this.db
+        .prepare(
+          `INSERT INTO solution (
+             id, problem, solution, tags, score, created_at, updated_at,
+             root_cause, verification, fingerprints, framework, runtime,
+             package_manager, package_context, dependency_context, scope,
+             repository_id, confidence, status, visibility, revision, episode_evidence_ids
+           ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          sanitized.problem,
+          body,
+          tags,
+          timestamp,
+          timestamp,
+          sanitized.rootCause,
+          sanitized.verification,
+          JSON.stringify(sanitized.fingerprints),
+          sanitized.framework,
+          sanitized.runtime,
+          sanitized.packageManager,
+          sanitized.packageContext,
+          sanitized.dependencyContext,
+          sanitized.scope,
+          sanitized.repositoryId,
+          sanitized.confidence,
+          status,
+          visibility,
+          1,
+          JSON.stringify(sanitized.episodeEvidenceIds),
+        );
+      this.db
+        .prepare("INSERT INTO solution_fts (rowid, problem, solution, tags) VALUES (?, ?, ?, ?)")
+        .run(info.lastInsertRowid, sanitized.problem, body, tags);
+      this.db
+        .prepare(
+          `INSERT INTO solution_revision
+             (id, solution_id, revision, status, payload, evidence, created_at)
+           VALUES (?, ?, 1, ?, ?, ?, ?)`,
+        )
+        .run(
+          randomUUID(),
+          id,
+          status,
+          payload,
+          JSON.stringify(sanitized.episodeEvidenceIds),
+          timestamp,
+        );
+      if (queueId) {
+        // The queue row is committed in the same transaction as the durable
+        // local solution, before the caller attempts remote publication.
+        this.db
+          .prepare(
+            `INSERT INTO pending_queue
+               (id, operation, solution_id, payload, status, attempts, created_at, updated_at)
+             VALUES (?, 'learn', ?, ?, 'pending', 0, ?, ?)`,
+          )
+          .run(queueId, id, payload, timestamp, timestamp);
+      }
+    });
+    insert.immediate();
+
+    return {
+      id,
+      status,
+      queued: Boolean(queueId),
+      warning: sanitized.warnings.join(" ") || undefined,
+    };
   }
 
   async search(input: SearchSolutionsInput): Promise<SolutionResult[]> {
     if (!input.query.trim()) {
       throw new Error("search query must not be empty");
     }
-    return input.keywordStrategy === "exact"
-      ? searchLocalKeywordExact(this.db, input.query, input.limit)
-      : this.searchKeyword(input.query, input.limit);
+    const exact = searchLocalKeywordExpression(
+      this.db,
+      ftsQuery(input.query.trim()),
+      input.limit,
+      input,
+    );
+    if (input.keywordStrategy === "exact" || exact.length >= input.limit) return exact;
+    const relaxed = searchLocalKeywordExpression(
+      this.db,
+      localRelaxedFtsQuery(input.query.trim()),
+      Math.max(input.limit, 40),
+      input,
+    );
+    const seen = new Set(exact.map((result) => result.id));
+    return [...exact, ...relaxed.filter((result) => !seen.has(result.id))].slice(0, input.limit);
   }
 
   searchExactKeyword(input: { query: string; limit: number }) {
     return Promise.resolve(searchLocalKeywordExact(this.db, input.query, input.limit));
   }
 
-  private searchKeyword(queryText: string, limit: number) {
-    return searchLocalKeyword(this.db, queryText, limit);
+  async getSolution(id: string): Promise<StoredSolution> {
+    const row = this.db
+      .prepare(
+        `SELECT id, problem, solution, tags, score, root_cause, verification, fingerprints,
+                framework, runtime, package_manager, package_context, dependency_context,
+                scope, repository_id, confidence, status, visibility, revision,
+                episode_evidence_ids, created_at, updated_at
+         FROM solution WHERE id = ?`,
+      )
+      .get(id) as SearchRow | undefined;
+    if (!row) throw new Error(`Local solution not found: ${sanitizeForLog(id, "solution_id")}`);
+    const result = mapSearchRow(row);
+    return {
+      ...result,
+      rootCause: result.rootCause ?? "",
+      fix: result.fix ?? result.solution,
+      verification: result.verification ?? "",
+      fingerprints: parseJsonList(row.fingerprints),
+      framework: result.framework ?? "",
+      runtime: result.runtime ?? "",
+      packageManager: result.packageManager ?? "",
+      packageContext: result.packageContext ?? "",
+      dependencyContext: result.dependencyContext ?? "",
+      scope: result.scope ?? "workspace",
+      repositoryId: result.repositoryId ?? "",
+      confidence: result.confidence ?? "medium",
+      status: result.status ?? "legacy",
+      visibility: result.visibility ?? "local_only",
+      revision: result.revision ?? 1,
+      episodeEvidenceIds: parseJsonList(row.episode_evidence_ids),
+    };
+  }
+
+  async dismissSolution(input: DismissSolutionInput): Promise<void> {
+    const reason = sanitizeText(input.reason ?? "", "reason");
+    const timestamp = nowIso();
+    const solution = this.db.prepare("SELECT id FROM solution WHERE id = ?").get(input.solutionId);
+    if (!solution)
+      throw new Error(
+        `Local solution not found: ${sanitizeForLog(input.solutionId, "solution_id")}`,
+      );
+    this.db
+      .prepare(
+        `INSERT INTO solution_dismissal (id, solution_id, episode_id, reason, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(
+        randomUUID(),
+        input.solutionId,
+        sanitizeForLog(input.episodeId, "episode_id"),
+        reason.value,
+        timestamp,
+      );
+  }
+
+  async recordSolutionUse(input: RecordSolutionUseInput): Promise<void> {
+    if (!["decisive", "partial", "ineffective"].includes(input.outcome)) {
+      throw new Error("outcome must be decisive, partial, or ineffective");
+    }
+    const applied = sanitizeText(input.appliedSummary, "applied_summary");
+    const evidence = sanitizeEvidence(input.verificationEvidence);
+    const solution = this.db.prepare("SELECT id FROM solution WHERE id = ?").get(input.solutionId);
+    if (!solution)
+      throw new Error(
+        `Local solution not found: ${sanitizeForLog(input.solutionId, "solution_id")}`,
+      );
+    this.db
+      .prepare(
+        `INSERT INTO solution_use
+           (id, solution_id, episode_id, outcome, applied_summary, verification_evidence, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        randomUUID(),
+        input.solutionId,
+        sanitizeForLog(input.episodeId, "episode_id"),
+        input.outcome,
+        applied.value,
+        evidence,
+        nowIso(),
+      );
+  }
+
+  async reportSolutionConflict(input: ReportSolutionConflictInput): Promise<void> {
+    const summary = sanitizeText(input.conflictSummary, "conflict_summary");
+    const evidence = sanitizeEvidence(input.evidence);
+    const solution = this.db.prepare("SELECT id FROM solution WHERE id = ?").get(input.solutionId);
+    if (!solution)
+      throw new Error(
+        `Local solution not found: ${sanitizeForLog(input.solutionId, "solution_id")}`,
+      );
+    this.db
+      .prepare(
+        `INSERT INTO solution_conflict
+           (id, solution_id, episode_id, conflict_summary, evidence, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        randomUUID(),
+        input.solutionId,
+        input.episodeId ? sanitizeForLog(input.episodeId, "episode_id") : null,
+        summary.value,
+        evidence,
+        nowIso(),
+      );
+  }
+
+  listPendingQueue(): PendingQueueRecord[] {
+    return this.db
+      .prepare(
+        `SELECT id, operation, solution_id, payload, status, attempts, last_error,
+                created_at, updated_at
+         FROM pending_queue
+         WHERE status IN ('pending', 'failed')
+         ORDER BY created_at ASC`,
+      )
+      .all()
+      .map((row) => {
+        const value = row as {
+          id: string;
+          operation: PendingQueueRecord["operation"];
+          solution_id?: string;
+          payload: string;
+          status: PendingQueueRecord["status"];
+          attempts: number;
+          last_error?: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        return {
+          id: value.id,
+          operation: value.operation,
+          solutionId: value.solution_id,
+          payload: value.payload,
+          status: value.status,
+          attempts: value.attempts,
+          lastError: value.last_error,
+          createdAt: value.created_at,
+          updatedAt: value.updated_at,
+        };
+      });
+  }
+
+  markPendingInFlight(id: string) {
+    this.db
+      .prepare(
+        `UPDATE pending_queue
+         SET status = 'in_flight', attempts = attempts + 1, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(nowIso(), id);
+  }
+
+  markPendingSynced(id: string) {
+    this.db
+      .prepare(
+        "UPDATE pending_queue SET status = 'synced', last_error = NULL, updated_at = ? WHERE id = ?",
+      )
+      .run(nowIso(), id);
+  }
+
+  markPendingFailed(id: string, error: unknown) {
+    this.db
+      .prepare(
+        "UPDATE pending_queue SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(safeErrorMessage(error), nowIso(), id);
   }
 
   async status() {
     const totalSolutions = (
       this.db.prepare("SELECT COUNT(*) AS count FROM solution").get() as { count: number }
     ).count;
+    const pendingQueue = (
+      this.db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM pending_queue WHERE status IN ('pending', 'failed')",
+        )
+        .get() as { count: number }
+    ).count;
     const integrity = this.db.pragma("integrity_check", { simple: true });
-    return { totalSolutions, integrity: integrity === "ok", fts5: true };
+    return { totalSolutions, pendingQueue, integrity: integrity === "ok", fts5: true };
   }
 
   async vote(input: VoteSolutionInput): Promise<void> {
@@ -454,7 +875,7 @@ export class LocalBackend implements SolutionBackend {
     const update = this.db.transaction(() => {
       const solution = this.db.prepare("SELECT id FROM solution WHERE id = ?").get(input.id);
       if (!solution) {
-        throw new Error(`Local solution not found: ${input.id}`);
+        throw new Error(`Local solution not found: ${sanitizeForLog(input.id, "solution_id")}`);
       }
 
       const previous = this.db
@@ -483,4 +904,85 @@ export class LocalBackend implements SolutionBackend {
 
     update.immediate();
   }
+}
+
+function structuredBody(input: ReturnType<typeof sanitizeStructuredSolution>) {
+  const context = [
+    input.framework ? `- Framework: ${input.framework}` : "",
+    input.runtime ? `- Runtime: ${input.runtime}` : "",
+    input.packageManager ? `- Package manager: ${input.packageManager}` : "",
+    input.packageContext ? `- Package: ${input.packageContext}` : "",
+    input.dependencyContext ? `- Dependencies: ${input.dependencyContext}` : "",
+    input.fingerprints.length ? `- Fingerprints: ${input.fingerprints.join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return [
+    `## Root Cause\n${input.rootCause}`,
+    `## Verified Fix\n${input.solution}`,
+    `## Verification\n${input.verification}`,
+    context ? `## Reusable Context\n${context}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function sanitizeEvidence(value: string | { [key: string]: unknown }) {
+  if (typeof value === "string") return sanitizeText(value, "verification_evidence").value;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("verification evidence must be text or an object");
+  }
+  const entries = Object.entries(value).map(([key, item]) => {
+    const safeKey = sanitizeText(key, "evidence_key").value;
+    const safeValue = sanitizeText(String(item), `evidence.${safeKey}`).value;
+    return [safeKey, safeValue];
+  });
+  return JSON.stringify(Object.fromEntries(entries));
+}
+
+export async function syncPendingQueue(
+  local: LocalBackend,
+  remote: Pick<
+    SolutionBackend,
+    "learn" | "dismissSolution" | "recordSolutionUse" | "reportSolutionConflict"
+  >,
+): Promise<SyncResult> {
+  const pending = local.listPendingQueue();
+  let synced = 0;
+  const warnings: string[] = [];
+  for (const item of pending) {
+    local.markPendingInFlight(item.id);
+    try {
+      const payload = JSON.parse(item.payload) as Record<string, unknown>;
+      switch (item.operation) {
+        case "learn":
+          await remote.learn({
+            ...(payload as unknown as LearnSolutionInput),
+            queueRemote: false,
+            status: "provisional",
+          });
+          break;
+        case "dismiss":
+          await remote.dismissSolution(payload as unknown as DismissSolutionInput);
+          break;
+        case "record_use":
+          await remote.recordSolutionUse(payload as unknown as RecordSolutionUseInput);
+          break;
+        case "report_conflict":
+          await remote.reportSolutionConflict(payload as unknown as ReportSolutionConflictInput);
+          break;
+      }
+      local.markPendingSynced(item.id);
+      synced += 1;
+    } catch (error) {
+      local.markPendingFailed(item.id, error);
+      warnings.push(`Queue item ${sanitizeForLog(item.id, "queue_id")} remains pending.`);
+    }
+  }
+  return {
+    attempted: pending.length,
+    synced,
+    remaining: local.listPendingQueue().length,
+    warnings,
+  };
 }

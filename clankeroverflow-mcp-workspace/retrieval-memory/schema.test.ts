@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
 
-import { benchmarkDataset } from "./fixtures.js";
+import {
+  benchmarkDataset,
+  solutionDocumentText,
+  STRATIFIED_DEVELOPMENT_FAMILY_QUOTAS,
+} from "./fixtures.js";
 import { CASE_CATEGORIES, STRATA } from "./types.js";
 import { validateBenchmarkDataset } from "./validate.js";
 
@@ -31,6 +35,25 @@ describe("memory retrieval dataset", () => {
       );
       expect(cases.filter((retrievalCase) => retrievalCase.split === "test")).toHaveLength(20);
     }
+    for (const stratum of STRATA) {
+      const developmentFamilies = new Set(
+        benchmarkDataset.cases
+          .filter(
+            (retrievalCase) =>
+              retrievalCase.stratum === stratum && retrievalCase.split === "development",
+          )
+          .map((retrievalCase) => retrievalCase.familyId),
+      );
+      const testFamilies = new Set(
+        benchmarkDataset.cases
+          .filter(
+            (retrievalCase) => retrievalCase.stratum === stratum && retrievalCase.split === "test",
+          )
+          .map((retrievalCase) => retrievalCase.familyId),
+      );
+      expect(developmentFamilies).toHaveLength(STRATIFIED_DEVELOPMENT_FAMILY_QUOTAS[stratum]);
+      expect(testFamilies).toHaveLength(5 - STRATIFIED_DEVELOPMENT_FAMILY_QUOTAS[stratum]);
+    }
   });
 
   test("retains typed relationships, structured constraints, and dangerous distractor reasons", () => {
@@ -46,6 +69,8 @@ describe("memory retrieval dataset", () => {
     expect(benchmarkDataset.solutions.some((solution) => solution.status === "reverted")).toBe(
       true,
     );
+    const stale = benchmarkDataset.solutions.find((solution) => solution.status === "reverted")!;
+    expect(solutionDocumentText(stale)).toContain("Status: reverted");
     expect(
       benchmarkDataset.solutions.some((solution) =>
         solution.relationships.some((relation) => relation.type === "conflicts_with"),

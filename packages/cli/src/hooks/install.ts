@@ -4,7 +4,7 @@
  *
  * Supports four harness formats:
  *   - claude  (Claude Code): ~/.claude/settings.json  (hooks object keyed by event)
- *   - codex   (Codex CLI):    ~/.codex/config.toml     (TOML [[hooks.Event]] arrays)
+ *   - codex   (Codex CLI):    ~/.codex/hooks.json      (official nested hook groups)
  *   - cursor  (Cursor):       ~/.cursor/hooks.json     ({ version, hooks } with flat entries)
  *   - json    (raw):          prints the plugin hooks/hooks.json directly
  */
@@ -16,6 +16,8 @@ import { homedir } from "node:os";
 export type HookInstallOptions = {
   postToolUseScript: string;
   sessionStartScript: string;
+  /** Override the executable used by generated sidecar commands in tests or wrappers. */
+  hookEventCommand?: string;
   dryRun?: boolean;
   home?: string;
 };
@@ -26,7 +28,13 @@ export type HookInstallResult = {
   detail: string;
 };
 
-const COOLDOWN_NOTE = "Silent on success, debounced to avoid noise.";
+function sidecarCommand(
+  opts: HookInstallOptions,
+  adapter: "codex" | "claude" | "pi" | "cursor",
+  event: string,
+) {
+  return `${opts.hookEventCommand ?? "clanker hook-event"} --adapter ${adapter} --event ${event}`;
+}
 
 async function pathExists(p: string): Promise<boolean> {
   try {
@@ -53,7 +61,7 @@ export function generateClaudeHooks(opts: HookInstallOptions): Record<string, un
           hooks: [
             {
               type: "command",
-              command: `node "${opts.sessionStartScript}"`,
+              command: sidecarCommand(opts, "claude", "SessionStart"),
               timeout: 5,
             },
           ],
@@ -61,11 +69,11 @@ export function generateClaudeHooks(opts: HookInstallOptions): Record<string, un
       ],
       PostToolUse: [
         {
-          matcher: "Bash",
+          matcher: ".*",
           hooks: [
             {
               type: "command",
-              command: `node "${opts.postToolUseScript}"`,
+              command: sidecarCommand(opts, "claude", "PostToolUse"),
               timeout: 5,
             },
           ],
@@ -76,7 +84,7 @@ export function generateClaudeHooks(opts: HookInstallOptions): Record<string, un
           hooks: [
             {
               type: "command",
-              command: `node "${opts.postToolUseScript}"`,
+              command: sidecarCommand(opts, "claude", "UserPromptSubmit"),
               timeout: 5,
             },
           ],
@@ -87,8 +95,31 @@ export function generateClaudeHooks(opts: HookInstallOptions): Record<string, un
           hooks: [
             {
               type: "command",
-              command: `node "${opts.postToolUseScript}"`,
+              command: sidecarCommand(opts, "claude", "Stop"),
               timeout: 5,
+            },
+          ],
+        },
+      ],
+      PreToolUse: [
+        {
+          matcher: ".*",
+          hooks: [
+            {
+              type: "command",
+              command: sidecarCommand(opts, "claude", "PreToolUse"),
+              timeout: 5,
+            },
+          ],
+        },
+      ],
+      SessionEnd: [
+        {
+          hooks: [
+            {
+              type: "command",
+              command: sidecarCommand(opts, "claude", "SessionEnd"),
+              timeout: 3,
             },
           ],
         },
@@ -97,31 +128,32 @@ export function generateClaudeHooks(opts: HookInstallOptions): Record<string, un
   };
 }
 
-/**
- * Generate a Codex-native hooks config (TOML-style object, but returned as
- * a structured object that the installer writes as TOML).
- */
+/** Generate a Codex-native hooks.json object with nested command handlers. */
 export function generateCodexHooks(opts: HookInstallOptions): Record<string, unknown> {
   return {
-    PostToolUse: [
-      {
-        matcher: "Bash",
-        command: `node "${opts.postToolUseScript}"`,
-        timeout: 5,
-      },
-    ],
-    UserPromptSubmit: [
-      {
-        command: `node "${opts.postToolUseScript}"`,
-        timeout: 5,
-      },
-    ],
-    Stop: [
-      {
-        command: `node "${opts.postToolUseScript}"`,
-        timeout: 5,
-      },
-    ],
+    hooks: Object.fromEntries(
+      [
+        ["PostToolUse", 5],
+        ["PreToolUse", 5],
+        ["UserPromptSubmit", 5],
+        ["Stop", 5],
+        ["SessionStart", 5],
+        ["SessionEnd", 3],
+      ].map(([event, timeout]) => [
+        event,
+        [
+          {
+            hooks: [
+              {
+                type: "command",
+                command: sidecarCommand(opts, "codex", String(event)),
+                timeout,
+              },
+            ],
+          },
+        ],
+      ]),
+    ),
   };
 }
 
@@ -135,13 +167,32 @@ export function generateCursorHooks(opts: HookInstallOptions): Record<string, un
     hooks: {
       postToolUse: [
         {
-          command: `node "${opts.postToolUseScript}"`,
-          matcher: "Shell|Bash",
+          command: sidecarCommand(opts, "cursor", "PostToolUse"),
         },
       ],
       beforeSubmitPrompt: [
         {
-          command: `node "${opts.postToolUseScript}"`,
+          command: sidecarCommand(opts, "cursor", "UserPromptSubmit"),
+        },
+      ],
+      preToolUse: [
+        {
+          command: sidecarCommand(opts, "cursor", "PreToolUse"),
+        },
+      ],
+      stop: [
+        {
+          command: sidecarCommand(opts, "cursor", "Stop"),
+        },
+      ],
+      sessionStart: [
+        {
+          command: sidecarCommand(opts, "cursor", "SessionStart"),
+        },
+      ],
+      sessionEnd: [
+        {
+          command: sidecarCommand(opts, "cursor", "SessionEnd"),
         },
       ],
     },
@@ -149,10 +200,11 @@ export function generateCursorHooks(opts: HookInstallOptions): Record<string, un
 }
 
 /**
- * Generate the raw plugin hooks.json (the format shipped in the npm package,
- * with ${CLAUDE_PLUGIN_ROOT} placeholder that the plugin system expands).
+ * Generate the raw plugin hooks.json (the format shipped in the npm package).
  */
 export function generatePluginHooks(_opts: HookInstallOptions): Record<string, unknown> {
+  const pluginCommand = (event: string) =>
+    `node \"\${CLAUDE_PLUGIN_ROOT}/dist/index.mjs\" hook-event --adapter claude --event ${event}`;
   return {
     hooks: {
       SessionStart: [
@@ -161,7 +213,7 @@ export function generatePluginHooks(_opts: HookInstallOptions): Record<string, u
           hooks: [
             {
               type: "command",
-              command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/session-start.mjs"',
+              command: pluginCommand("SessionStart"),
               timeout: 5,
             },
           ],
@@ -169,11 +221,11 @@ export function generatePluginHooks(_opts: HookInstallOptions): Record<string, u
       ],
       PostToolUse: [
         {
-          matcher: "Bash",
+          matcher: ".*",
           hooks: [
             {
               type: "command",
-              command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/post-tool-use.mjs"',
+              command: pluginCommand("PostToolUse"),
               timeout: 5,
             },
           ],
@@ -184,7 +236,7 @@ export function generatePluginHooks(_opts: HookInstallOptions): Record<string, u
           hooks: [
             {
               type: "command",
-              command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/post-tool-use.mjs"',
+              command: pluginCommand("UserPromptSubmit"),
               timeout: 5,
             },
           ],
@@ -195,8 +247,31 @@ export function generatePluginHooks(_opts: HookInstallOptions): Record<string, u
           hooks: [
             {
               type: "command",
-              command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/post-tool-use.mjs"',
+              command: pluginCommand("Stop"),
               timeout: 5,
+            },
+          ],
+        },
+      ],
+      PreToolUse: [
+        {
+          matcher: ".*",
+          hooks: [
+            {
+              type: "command",
+              command: pluginCommand("PreToolUse"),
+              timeout: 5,
+            },
+          ],
+        },
+      ],
+      SessionEnd: [
+        {
+          hooks: [
+            {
+              type: "command",
+              command: pluginCommand("SessionEnd"),
+              timeout: 3,
             },
           ],
         },
@@ -351,31 +426,6 @@ export function mergeCursorHooks(
 }
 
 /**
- * Generate TOML [[hooks.*]] entries for Codex config.toml.
- */
-function generateCodexToml(opts: HookInstallOptions): string {
-  const lines: string[] = [];
-  lines.push("");
-  lines.push("# ClankerOverflow ambient hooks — nudge to search on failure signals.");
-  lines.push(`# ${COOLDOWN_NOTE}`);
-  lines.push("");
-  lines.push("[[hooks.PostToolUse]]");
-  lines.push('matcher = "Bash"');
-  lines.push(`command = 'node "${opts.postToolUseScript}"'`);
-  lines.push("timeout = 5");
-  lines.push("");
-  lines.push("[[hooks.UserPromptSubmit]]");
-  lines.push(`command = 'node "${opts.postToolUseScript}"'`);
-  lines.push("timeout = 5");
-  lines.push("");
-  lines.push("[[hooks.Stop]]");
-  lines.push(`command = 'node "${opts.postToolUseScript}"'`);
-  lines.push("timeout = 5");
-  lines.push("");
-  return lines.join("\n");
-}
-
-/**
  * Install hooks for a given harness by merging into its config file.
  */
 export async function installHooks(
@@ -411,30 +461,16 @@ export async function installHooks(
       break;
     }
     case "codex": {
-      const configPath = path.join(home, ".codex", "config.toml");
+      const configPath = path.join(home, ".codex", "hooks.json");
+      const own = markOwn(generateCodexHooks(opts));
       try {
-        let content = "";
-        if (await pathExists(configPath)) {
-          content = await readFile(configPath, "utf8");
-        }
-        // Remove any previous clankeroverflow hook block.
-        content = content.replace(
-          /\n# ClankerOverflow ambient hooks[\s\S]*?(?=\n\[|\n# ClankerOverflow|\n$|$)/g,
-          "\n",
-        );
-        // Ensure [hooks] section exists.
-        if (!content.includes("[hooks]")) {
-          content += "\n[hooks]\n";
-        }
-        content += generateCodexToml(opts);
-        if (!dryRun) {
-          await mkdir(path.dirname(configPath), { recursive: true });
-          await writeFile(configPath, content.trim() + "\n", "utf8");
-        }
+        const existing = await readJsonObject(configPath);
+        const merged = mergeClaudeHooks(existing, own);
+        await writeJsonObject(configPath, merged, dryRun);
         results.push({
           harness: "codex",
           status: "configured",
-          detail: `${dryRun ? "would merge" : "merged"} hooks into ${configPath}`,
+          detail: `${dryRun ? "would merge" : "merged"} documented hooks into ${configPath}; review and trust them with /hooks`,
         });
       } catch (error) {
         results.push({

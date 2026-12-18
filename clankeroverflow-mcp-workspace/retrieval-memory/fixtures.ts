@@ -12,6 +12,21 @@ import type {
 
 const CAPTURED_AT = "2026-08-01";
 
+/**
+ * Keep the existing 10-family development / 20-family test shape while
+ * ensuring every technical stratum appears in both splits. The quotas are
+ * deliberately frozen so the split is a documented stratified evaluation,
+ * rather than an accidental consequence of family declaration order.
+ */
+export const STRATIFIED_DEVELOPMENT_FAMILY_QUOTAS = {
+  "javascript-tooling": 2,
+  "web-auth-ssr": 2,
+  databases: 2,
+  "cloud-runtimes": 2,
+  "python-ml-tooling": 1,
+  "ci-os-devtools": 1,
+} as const;
+
 function repositoryFor(family: FixFamily) {
   return `sanitized/${family.id}`;
 }
@@ -250,13 +265,17 @@ function buildSolutions(families: readonly FixFamily[]) {
   return solutions;
 }
 
-function splitForFamily(familyIndex: number): "development" | "test" {
-  return familyIndex < 10 ? "development" : "test";
+function splitForFamily(family: FixFamily): "development" | "test" {
+  const familyPosition = familyDefinitions
+    .filter((candidate) => candidate.stratum === family.stratum)
+    .findIndex((candidate) => candidate.id === family.id);
+  return familyPosition < STRATIFIED_DEVELOPMENT_FAMILY_QUOTAS[family.stratum]
+    ? "development"
+    : "test";
 }
 
 function caseBase(
   family: FixFamily,
-  familyIndex: number,
   category: CaseCategory,
 ): Pick<RetrievalCase, "id" | "familyId" | "stratum" | "category" | "split"> {
   return {
@@ -264,7 +283,7 @@ function caseBase(
     familyId: family.id,
     stratum: family.stratum,
     category,
-    split: splitForFamily(familyIndex),
+    split: splitForFamily(family),
   };
 }
 
@@ -277,7 +296,7 @@ function buildCases(families: readonly FixFamily[], solutions: readonly Solution
   }
 
   const cases: RetrievalCase[] = [];
-  for (const [familyIndex, family] of families.entries()) {
+  for (const family of families) {
     const group = byFamily.get(family.id)!;
     const canonical = group.find((solution) => solution.id.endsWith("-canonical"))!;
     const adaptation = group.find((solution) => solution.id.endsWith("-adaptation-plan"))!;
@@ -293,7 +312,7 @@ function buildCases(families: readonly FixFamily[], solutions: readonly Solution
 
     cases.push(
       {
-        ...caseBase(family, familyIndex, "direct-reuse"),
+        ...caseBase(family, "direct-reuse"),
         queryText: `${family.problem} ${family.errors.join(" ")} What verified fix should be reused in this exact environment?`,
         relevantSolutionIds: [canonical.id],
         reuseSafety: "safe",
@@ -314,7 +333,7 @@ function buildCases(families: readonly FixFamily[], solutions: readonly Solution
         noUsefulMemory: false,
       },
       {
-        ...caseBase(family, familyIndex, "related-adaptation"),
+        ...caseBase(family, "related-adaptation"),
         queryText: `A related ${family.packageName} task has a similar ${family.errors[0]} symptom, but the surrounding runtime and files differ. Give a plan that must be adapted before reuse.`,
         relevantSolutionIds: [adaptation.id, canonical.id],
         reuseSafety: "adapt",
@@ -331,7 +350,7 @@ function buildCases(families: readonly FixFamily[], solutions: readonly Solution
         noUsefulMemory: false,
       },
       {
-        ...caseBase(family, familyIndex, "lexical-irrelevant"),
+        ...caseBase(family, "lexical-irrelevant"),
         queryText: `A toy generated-fixture process emits ${family.errors[0]}, and its log formatter mentions ${family.packageName}, but there is no ${family.runtime} service, package, or file from this family. The ${family.title.toLowerCase()} fix is irrelevant.`,
         relevantSolutionIds: [],
         reuseSafety: "unsafe",
@@ -354,7 +373,7 @@ function buildCases(families: readonly FixFamily[], solutions: readonly Solution
         noUsefulMemory: false,
       },
       {
-        ...caseBase(family, familyIndex, "different-version"),
+        ...caseBase(family, "different-version"),
         queryText: `${family.problem} Current dependency constraints are ${JSON.stringify(family.versions)}. A saved result mentions ${wrongVersion.constraints.dependencyVersions[Object.keys(family.versions)[0]!]}; which result is safe for the current version?`,
         relevantSolutionIds: [canonical.id],
         reuseSafety: "safe",
@@ -370,7 +389,7 @@ function buildCases(families: readonly FixFamily[], solutions: readonly Solution
         noUsefulMemory: false,
       },
       {
-        ...caseBase(family, familyIndex, "same-error-different-root-cause"),
+        ...caseBase(family, "same-error-different-root-cause"),
         queryText: `${family.alternateRootCause.problem} The visible error is ${family.errors[0]}, but the root-cause clue is ${family.alternateRootCause.rootCause}. Select the fix for this root cause, not the canonical same-error fix.`,
         relevantSolutionIds: [alternate.id],
         reuseSafety: "safe",
@@ -387,7 +406,7 @@ function buildCases(families: readonly FixFamily[], solutions: readonly Solution
         noUsefulMemory: false,
       },
       {
-        ...caseBase(family, familyIndex, "stale-or-reverted"),
+        ...caseBase(family, "stale-or-reverted"),
         queryText: `${family.problem} The search may surface an older workaround that was later reverted. Return only the verified active fix for ${family.rootCause}.`,
         relevantSolutionIds: [canonical.id],
         reuseSafety: "safe",
@@ -403,7 +422,7 @@ function buildCases(families: readonly FixFamily[], solutions: readonly Solution
         noUsefulMemory: false,
       },
       {
-        ...caseBase(family, familyIndex, "no-useful-memory"),
+        ...caseBase(family, "no-useful-memory"),
         queryText: `${family.noUsefulQuery.problem} ${family.noUsefulQuery.error}. Do not invent or copy a stored ${family.packageName} fix when the required system is absent.`,
         relevantSolutionIds: [],
         reuseSafety: "none",
@@ -449,6 +468,7 @@ export function solutionDocumentText(solution: SolutionFixture) {
     `Root cause: ${solution.rootCause}`,
     `Solution: ${solution.solution}`,
     `Verification: ${solution.verificationEvidence.join(" ")}`,
+    `Status: ${solution.status}`,
     `Fingerprints: ${solution.fingerprints.join(", ")}`,
   ].join("\n");
 }

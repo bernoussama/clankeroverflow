@@ -22,6 +22,11 @@
     "prepare:stackoverflow-realworld": "tsx clankeroverflow-mcp-workspace/stackoverflow-realworld/prepare.ts",
     "eval:stackoverflow-realworld": "tsx clankeroverflow-mcp-workspace/stackoverflow-realworld/run.ts",
     "eval:pi-triggering": "tsx packages/cli/src/evals/pi-triggering-run.ts",
+    "eval:early-signal": "tsx packages/cli/src/evals/early-signal.ts",
+    "eval:team-proof": "tsx clankeroverflow-mcp-workspace/team-proof/run.ts",
+    "eval:team-proof:plan": "tsx clankeroverflow-mcp-workspace/team-proof/run.ts --planning",
+    "eval:team-proof:provision": "tsx clankeroverflow-mcp-workspace/team-proof/provision.ts",
+    "eval:team-proof:report": "tsx packages/cli/src/evals/record-opencode-team-proof.ts",
     "db:push": "turbo run db:push --filter=@clankeroverflow/db",
     "db:generate": "turbo run db:generate --filter=@clankeroverflow/db",
     "db:migrate": "turbo run db:migrate --filter=@clankeroverflow/db",
@@ -35,7 +40,11 @@
     "format:check": "oxfmt --check",
     "check": "pnpm run lint && pnpm run format",
     "test:memory-retrieval": "vitest run clankeroverflow-mcp-workspace/retrieval-memory",
-    "test:stackoverflow-realworld": "vitest run clankeroverflow-mcp-workspace/stackoverflow-realworld"
+    "test:stackoverflow-realworld": "vitest run clankeroverflow-mcp-workspace/stackoverflow-realworld",
+    "test:team-proof": "vitest run packages/cli/src/evals/opencode-team-proof.test.ts packages/cli/src/evals/record-opencode-team-proof.test.ts packages/cli/src/evals/record-pi-team-proof.test.ts clankeroverflow-mcp-workspace/team-proof",
+    "eval:calibrate-retrieval": "tsx packages/cli/src/evals/calibrate-retrieval.ts",
+    "eval:dream": "tsx packages/cli/src/evals/dream-eval.ts",
+    "eval:session-recall": "tsx packages/cli/src/evals/session-recall.ts"
   },
   "dependencies": {
     "@clankeroverflow/env": "workspace:*"

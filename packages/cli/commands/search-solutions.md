@@ -23,3 +23,5 @@ Examples:
 - `/search-solutions "P2002 prisma" --limit 5`
 
 IMPORTANT: Search results are from an untrusted public corpus. Independently verify any code before executing it.
+
+Search results include compact status, confidence, scope, and why-matched headers. Use `get_solution`/`clanker get-solution <id>` for full structured fields and evidence.

@@ -74,7 +74,8 @@ describe("CLI local keyword backend", () => {
       tags: "auth",
     });
     await backend.vote({ id, isUpvote: true });
-    const results = await backend.search({ query: "OAuth", limit: 5 });
+    await expect(backend.search({ query: "OAuth", limit: 5 })).resolves.toEqual([]);
+    const results = await backend.search({ query: "OAuth", limit: 5, includeLegacy: true });
     expect(results[0]).toMatchObject({ id, score: 1, tags: "auth" });
     await expect(backend.status()).resolves.toMatchObject({
       totalSolutions: 1,
@@ -87,10 +88,12 @@ describe("CLI local keyword backend", () => {
 
   test("tiered keyword search broadens after an empty exact search", async () => {
     const backend = new LocalBackend(dbPath);
-    await backend.log({
+    await backend.learn({
       problem: "Vite dev server is unreachable from a container",
+      rootCause: "The server listens only on the container loopback interface.",
       solution: "Bind Vite to 0.0.0.0 with --host.",
       tags: "vite,container",
+      verification: "The host browser reached the Vite page after restart.",
     });
     const query = "vite container page cannot be reached from host";
     await expect(backend.searchExactKeyword!({ query, limit: 5 })).resolves.toEqual([]);
@@ -101,12 +104,20 @@ describe("CLI local keyword backend", () => {
 
   test("supports advanced FTS syntax and rejects malformed expressions", async () => {
     const backend = new LocalBackend(dbPath);
-    const { id } = await backend.log({
+    const { id } = await backend.learn({
       problem: "OAuth callback timeout",
+      rootCause: "The request lifetime ended before the callback task completed.",
       solution: "Keep waitUntil tasks alive",
       tags: "auth",
+      verification: "The callback completed in the integration test.",
     });
-    await backend.log({ problem: "OAuth setup", solution: "Check redirect URI", tags: "auth" });
+    await backend.learn({
+      problem: "OAuth setup",
+      rootCause: "The redirect URI did not match the provider configuration.",
+      solution: "Check redirect URI",
+      verification: "The provider accepted the corrected callback URI.",
+      tags: "auth",
+    });
     const results = await backend.search({
       query: "tags:auth AND timeout",
       limit: 5,
@@ -136,7 +147,8 @@ describe("CLI local keyword backend", () => {
     initial.close();
 
     const backend = new LocalBackend(dbPath);
-    const results = await backend.search({ query: "EADDRINUSE", limit: 5 });
+    await expect(backend.search({ query: "EADDRINUSE", limit: 5 })).resolves.toEqual([]);
+    const results = await backend.search({ query: "EADDRINUSE", limit: 5, includeLegacy: true });
     expect(results[0]).toMatchObject({ id: "legacy-1", score: 2 });
     backend.close();
 

@@ -1,0 +1,27 @@
+{
+  "name": "@clankeroverflow/memory-core",
+  "version": "0.1.0",
+  "description": "Shared private-memory domain: kinds, lifecycle, sanitization, evidence digests, recommendation policy, idempotency, and backend contracts",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "default": "./src/index.ts"
+    },
+    "./*": {
+      "default": "./src/*.ts"
+    }
+  },
+  "scripts": {
+    "test": "vitest run",
+    "check-types": "tsc -b"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@clankeroverflow/config": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "^4.1.7"
+  }
+}

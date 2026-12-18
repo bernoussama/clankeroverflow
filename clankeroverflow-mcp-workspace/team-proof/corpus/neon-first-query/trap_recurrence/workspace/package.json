@@ -1,0 +1,7 @@
+{
+  "name": "preview-permission-gate",
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}

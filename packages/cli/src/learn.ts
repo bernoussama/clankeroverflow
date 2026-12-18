@@ -3,23 +3,19 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { basename, dirname, join, resolve } from "node:path";
 
 import { searchWithAutoFallback } from "./mcp/auto-search";
-import type { SolutionBackend } from "./mcp/backend";
+import type { LearnSolutionInput, SolutionBackend } from "./mcp/backend";
 import { modeForSource, resolveConfig, type BackendSource, type ServerConfig } from "./mcp/config";
 import { createSolutionBackend } from "./mcp/create-backend";
+import { LocalBackend, syncPendingQueue } from "./mcp/local-backend";
 import { openLocalDb } from "./mcp/local-db";
+import { safeErrorMessage, sanitizeStructuredSolution, sanitizeText } from "./mcp/sanitize";
 
 export const DEFAULT_REPO_SOLUTIONS_DIR = ".clankeroverflow/solutions";
 
-export type LearnInput = {
-  problem: string;
-  rootCause: string;
-  solution: string;
-  verification: string;
+export type LearnInput = Omit<LearnSolutionInput, "tags" | "fingerprints" | "dependencies"> & {
   tags: string;
   fingerprints?: string;
-  framework?: string;
-  packageManager?: string;
-  runtime?: string;
+  dependencies?: string;
   repoNote?: string;
 };
 
@@ -35,7 +31,8 @@ export type LearnOptions = {
 export type LearnResult = {
   id: string;
   source: "local" | "remote";
-  status: "logged" | "duplicate";
+  status: "logged" | "duplicate" | "queued" | "provisional";
+  queued?: boolean;
   repoNotePath?: string;
   warnings: string[];
   duplicateIds: string[];
@@ -48,15 +45,24 @@ type LocalSolutionRow = {
   tags: string | null;
   created_at: string;
   updated_at: string;
+  root_cause?: string;
+  verification?: string;
+  fingerprints?: string;
+  framework?: string;
+  runtime?: string;
+  package_manager?: string;
+  package_context?: string;
+  dependency_context?: string;
+  scope?: "repository" | "workspace";
+  repository_id?: string;
+  confidence?: "high" | "medium";
+  status?: string;
+  visibility?: "local_only" | "workspace";
+  episode_evidence_ids?: string;
 };
 
-function requireText(value: string | undefined, label: string) {
-  const trimmed = value?.trim();
-  if (!trimmed) throw new Error(`${label} is required`);
-  return trimmed;
-}
-
-function splitList(value: string | undefined) {
+function splitList(value: string | string[] | undefined) {
+  if (Array.isArray(value)) return value.map((part) => part.trim()).filter(Boolean);
   return (value ?? "")
     .split(",")
     .map((part) => part.trim())
@@ -78,62 +84,35 @@ function normalizeTags(input: LearnInput) {
     .join(",");
 }
 
-function redactText(value: string, warnings: string[]) {
-  const replacements: Array<[RegExp, string, string]> = [
-    [/\b([A-Z][A-Z0-9_]{2,})=(?:"[^"]*"|'[^']*'|[^\s"'`]+)/g, "$1=<redacted>", "env var value"],
-    [
-      /\b(?:sk|pk|rk|clk|ghp|github_pat|xoxb|xoxp)_[A-Za-z0-9_-]{12,}\b/g,
-      "<redacted-secret>",
-      "secret-looking token",
-    ],
-    [
-      /https?:\/\/(?:localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|[^\s/]+\.internal)(?:[^\s)]*)/g,
-      "<private-url>",
-      "private URL",
-    ],
-    [/(?:\/Users|\/home)\/[A-Za-z0-9._-]+\/[^\s)'"`]+/g, "<local-path>", "local filesystem path"],
-    [/[A-Za-z]:\\Users\\[A-Za-z0-9._-]+\\[^\s)'"`]+/g, "<local-path>", "local filesystem path"],
-  ];
-
-  let text = value;
-  for (const [pattern, replacement, label] of replacements) {
-    if (pattern.test(text)) {
-      warnings.push(`Redacted ${label}.`);
-      text = text.replace(pattern, replacement);
-    }
-  }
-  return text;
-}
-
 function sanitizeInput(input: LearnInput) {
-  const warnings: string[] = [];
-  const sanitized = {
-    problem: redactText(requireText(input.problem, "problem"), warnings),
-    rootCause: redactText(requireText(input.rootCause, "root_cause"), warnings),
-    solution: redactText(requireText(input.solution, "solution"), warnings),
-    verification: redactText(requireText(input.verification, "verification"), warnings),
-    tags: requireText(input.tags, "tags"),
-    fingerprints: redactText(input.fingerprints?.trim() ?? "", warnings),
-    framework: redactText(input.framework?.trim() ?? "", warnings),
-    packageManager: redactText(input.packageManager?.trim() ?? "", warnings),
-    runtime: redactText(input.runtime?.trim() ?? "", warnings),
-    repoNote: redactText(input.repoNote?.trim() ?? "", warnings),
+  const normalized = sanitizeStructuredSolution({
+    ...input,
+    tags: normalizeTags(input),
+    repoNote: input.repoNote,
+  });
+  return {
+    input: {
+      ...input,
+      problem: normalized.problem,
+      rootCause: normalized.rootCause,
+      solution: normalized.solution,
+      verification: normalized.verification,
+      tags: normalized.tags.join(","),
+      fingerprints: normalized.fingerprints.join(","),
+      framework: normalized.framework,
+      packageManager: normalized.packageManager,
+      runtime: normalized.runtime,
+      packageContext: normalized.packageContext,
+      dependencyContext: normalized.dependencyContext,
+      dependencies: normalized.dependencyContext,
+      scope: normalized.scope,
+      repositoryId: normalized.repositoryId,
+      confidence: normalized.confidence,
+      episodeEvidenceIds: normalized.episodeEvidenceIds,
+      repoNote: normalized.repoNote,
+    },
+    warnings: uniqueList(normalized.warnings),
   };
-
-  const projectSpecific = /\bour\b|\bclient\b|\bcustomer\b|<local-path>|<private-url>/i.test(
-    [
-      sanitized.problem,
-      sanitized.rootCause,
-      sanitized.solution,
-      sanitized.verification,
-      sanitized.repoNote,
-    ].join("\n"),
-  );
-  if (projectSpecific) {
-    warnings.push("Review for project-specific details before sharing remotely.");
-  }
-
-  return { input: sanitized, warnings: uniqueList(warnings) };
 }
 
 function section(title: string, value: string) {
@@ -141,20 +120,23 @@ function section(title: string, value: string) {
 }
 
 export function formatLearnedSolution(input: LearnInput) {
+  const safe = sanitizeInput(input).input;
   const context = [
-    input.framework ? `- Framework: ${input.framework}` : "",
-    input.runtime ? `- Runtime: ${input.runtime}` : "",
-    input.packageManager ? `- Package manager: ${input.packageManager}` : "",
-    input.fingerprints ? `- Fingerprints: ${input.fingerprints}` : "",
-    input.repoNote ? `- Repo note: ${input.repoNote}` : "",
+    safe.framework ? `- Framework: ${safe.framework}` : "",
+    safe.runtime ? `- Runtime: ${safe.runtime}` : "",
+    safe.packageManager ? `- Package manager: ${safe.packageManager}` : "",
+    safe.packageContext ? `- Package: ${safe.packageContext}` : "",
+    safe.dependencyContext ? `- Dependencies: ${safe.dependencyContext}` : "",
+    safe.fingerprints ? `- Fingerprints: ${safe.fingerprints}` : "",
+    safe.repoNote ? `- Repo note: ${safe.repoNote}` : "",
   ]
     .filter(Boolean)
     .join("\n");
 
   return [
-    section("Root Cause", input.rootCause),
-    section("Verified Fix", input.solution),
-    section("Verification", input.verification),
+    section("Root Cause", safe.rootCause),
+    section("Verified Fix", safe.solution),
+    section("Verification", safe.verification),
     context ? section("Reusable Context", context) : "",
   ]
     .filter(Boolean)
@@ -186,26 +168,37 @@ function escapeFrontmatter(value: string) {
 }
 
 export function formatLearnMarkdown(id: string, input: LearnInput) {
+  const safe = sanitizeInput(input).input;
   return [
     "---",
     `id: ${escapeFrontmatter(id)}`,
-    `tags: ${escapeFrontmatter(input.tags)}`,
-    input.fingerprints ? `fingerprints: ${escapeFrontmatter(input.fingerprints)}` : "",
-    input.framework ? `framework: ${escapeFrontmatter(input.framework)}` : "",
-    input.packageManager ? `package_manager: ${escapeFrontmatter(input.packageManager)}` : "",
-    input.runtime ? `runtime: ${escapeFrontmatter(input.runtime)}` : "",
+    `tags: ${escapeFrontmatter(safe.tags)}`,
+    safe.fingerprints ? `fingerprints: ${escapeFrontmatter(safe.fingerprints)}` : "",
+    safe.framework ? `framework: ${escapeFrontmatter(safe.framework)}` : "",
+    safe.packageManager ? `package_manager: ${escapeFrontmatter(safe.packageManager)}` : "",
+    safe.packageContext ? `package_context: ${escapeFrontmatter(safe.packageContext)}` : "",
+    safe.dependencyContext
+      ? `dependency_context: ${escapeFrontmatter(safe.dependencyContext)}`
+      : "",
+    safe.runtime ? `runtime: ${escapeFrontmatter(safe.runtime)}` : "",
+    safe.scope ? `scope: ${escapeFrontmatter(safe.scope)}` : "",
+    safe.repositoryId ? `repository_id: ${escapeFrontmatter(safe.repositoryId)}` : "",
+    safe.confidence ? `confidence: ${escapeFrontmatter(safe.confidence)}` : "",
+    safe.episodeEvidenceIds?.length
+      ? `episode_evidence_ids: ${escapeFrontmatter(safe.episodeEvidenceIds.join(","))}`
+      : "",
     "---",
     "",
     "# Problem",
-    input.problem,
+    safe.problem,
     "",
-    section("Root Cause", input.rootCause),
+    section("Root Cause", safe.rootCause),
     "",
-    section("Verified Fix", input.solution),
+    section("Verified Fix", safe.solution),
     "",
-    section("Verification", input.verification),
+    section("Verification", safe.verification),
     "",
-    input.repoNote ? section("Repo Note", input.repoNote) : "",
+    safe.repoNote ? section("Repo Note", safe.repoNote) : "",
     "",
   ]
     .filter((line) => line !== "")
@@ -250,7 +243,19 @@ export function parseLearnMarkdown(markdown: string): LearnInput {
     fingerprints: fieldFromFrontmatter(frontmatter, "fingerprints"),
     framework: fieldFromFrontmatter(frontmatter, "framework"),
     packageManager: fieldFromFrontmatter(frontmatter, "package_manager"),
+    packageContext: fieldFromFrontmatter(frontmatter, "package_context"),
+    dependencyContext: fieldFromFrontmatter(frontmatter, "dependency_context"),
     runtime: fieldFromFrontmatter(frontmatter, "runtime"),
+    scope: (fieldFromFrontmatter(frontmatter, "scope") || undefined) as
+      | "repository"
+      | "workspace"
+      | undefined,
+    repositoryId: fieldFromFrontmatter(frontmatter, "repository_id"),
+    confidence: (fieldFromFrontmatter(frontmatter, "confidence") || undefined) as
+      | "high"
+      | "medium"
+      | undefined,
+    episodeEvidenceIds: splitList(fieldFromFrontmatter(frontmatter, "episode_evidence_ids")),
     repoNote: markdownSection(markdown, "Repo Note"),
   };
 }
@@ -292,19 +297,47 @@ export async function learnSolution(
   options: LearnOptions = {},
 ): Promise<LearnResult> {
   const config = options.config ?? resolveConfig();
-  const source = modeForSource(config, options.source ?? "local");
+  const source = modeForSource(config, options.source ?? "configured");
   const backend = createSolutionBackend(config, source);
+  const local =
+    source === "local" && backend instanceof LocalBackend
+      ? backend
+      : new LocalBackend(config.localDbPath);
+  const ownsLocal = local !== backend;
   try {
     const { input: sanitized, warnings } = sanitizeInput({
       ...input,
       tags: normalizeTags(input),
     });
 
+    // Retry persisted work at the next explicit invocation. There is no
+    // daemon: a failed publication stays local until this path runs again.
+    if (source === "remote") {
+      const sync = await syncPendingQueue(local, backend).catch((error) => ({
+        attempted: 0,
+        synced: 0,
+        remaining: local.listPendingQueue().length,
+        warnings: [`Pending queue retry unavailable: ${safeErrorMessage(error)}`],
+      }));
+      warnings.push(...sync.warnings);
+    }
+
     if (options.dedupe !== false) {
-      const duplicate = await findDuplicate(backend, sanitized);
+      let duplicate: Awaited<ReturnType<typeof findDuplicate>>;
+      try {
+        duplicate = await findDuplicate(backend, sanitized);
+      } catch (error) {
+        if (source !== "remote") throw error;
+        warnings.push(
+          `Remote duplicate check unavailable; capture queued: ${safeErrorMessage(error)}`,
+        );
+        duplicate = undefined;
+      }
       if (duplicate) {
         if (options.upvoteExisting !== false) {
-          await backend.vote({ id: duplicate.id, isUpvote: true }).catch(() => undefined);
+          // Retrieval never promotes or votes. Existing compatibility callers
+          // can disable this legacy behavior with --no-upvote-existing; the
+          // default structured path deliberately leaves the result untouched.
         }
         return {
           id: duplicate.id,
@@ -316,28 +349,59 @@ export async function learnSolution(
       }
     }
 
-    const result = await backend.log({
-      problem: sanitized.problem,
-      solution: formatLearnedSolution(sanitized),
+    const remotePublication = source === "remote";
+    const localResult = await local.learn({
+      ...sanitized,
       tags: sanitized.tags,
+      fingerprints: sanitized.fingerprints,
+      queueRemote: remotePublication,
+      status: remotePublication ? "provisional" : undefined,
+      visibility: remotePublication ? "workspace" : "local_only",
     });
+
+    let resultId = localResult.id;
+    let queued = remotePublication;
+    let resultStatus: LearnResult["status"] = remotePublication ? "queued" : "logged";
+    if (remotePublication) {
+      try {
+        const remoteResult = await backend.learn({
+          ...sanitized,
+          tags: sanitized.tags,
+          fingerprints: sanitized.fingerprints,
+          queueRemote: false,
+          status: "provisional",
+          visibility: "workspace",
+        });
+        resultId = remoteResult.id;
+        queued = false;
+        resultStatus = "provisional";
+        const queueItem = local
+          .listPendingQueue()
+          .find((item) => item.solutionId === localResult.id);
+        if (queueItem) local.markPendingSynced(queueItem.id);
+      } catch (error) {
+        warnings.push(`Remote publication queued for retry: ${safeErrorMessage(error)}`);
+      }
+    }
 
     const repoRoot = options.repoRoot === undefined ? findRepoRoot() : options.repoRoot;
     const repoNotePath =
       options.mirror === false || !repoRoot
         ? undefined
-        : writeLearnMarkdown(repoRoot, result.id, sanitized);
+        : writeLearnMarkdown(repoRoot, resultId, sanitized);
 
     return {
-      id: result.id,
+      id: resultId,
       source,
-      status: "logged",
+      status: resultStatus,
+      queued,
       repoNotePath,
-      warnings: uniqueList([...warnings, result.warning ?? ""]),
+      warnings: uniqueList([...warnings, localResult.warning ?? ""]),
       duplicateIds: [],
     };
   } finally {
     await backend.close();
+    if (ownsLocal) local.close();
   }
 }
 
@@ -370,6 +434,19 @@ export async function syncRepoSolutions(options: LearnOptions = {}) {
   return { files, results };
 }
 
+/** Retry local provisional captures against the configured hosted worker. */
+export async function syncPendingSolutions(options: { config?: ServerConfig } = {}) {
+  const config = options.config ?? resolveConfig();
+  const local = new LocalBackend(config.localDbPath);
+  const remote = createSolutionBackend(config, "remote");
+  try {
+    return await syncPendingQueue(local, remote);
+  } finally {
+    await remote.close();
+    local.close();
+  }
+}
+
 function parseStructuredSolution(solution: string) {
   const reusableContext = markdownSection(solution, "Reusable Context");
   const contextField = (label: string) =>
@@ -382,8 +459,13 @@ function parseStructuredSolution(solution: string) {
     framework: contextField("Framework"),
     runtime: contextField("Runtime"),
     packageManager: contextField("Package manager"),
+    packageContext: contextField("Package"),
+    dependencyContext: contextField("Dependencies"),
     fingerprints: contextField("Fingerprints"),
     repoNote: contextField("Repo note"),
+    scope: "workspace" as const,
+    repositoryId: "",
+    confidence: "medium" as const,
   };
 }
 
@@ -397,23 +479,43 @@ export function exportLocalSolutions(
   try {
     const rows = db
       .prepare(
-        `SELECT id, problem, solution, tags, created_at, updated_at
+        `SELECT id, problem, solution, tags, created_at, updated_at,
+                root_cause, verification, fingerprints, framework, runtime,
+                package_manager, package_context, dependency_context, scope,
+                repository_id, confidence, episode_evidence_ids
          FROM solution
          ORDER BY updated_at DESC`,
       )
       .all() as LocalSolutionRow[];
     const paths = rows.map((row) => {
       const parsed = parseStructuredSolution(row.solution);
+      const decodeList = (value: string | undefined) => {
+        if (!value) return [] as string[];
+        try {
+          const parsedValue: unknown = JSON.parse(value);
+          return Array.isArray(parsedValue)
+            ? parsedValue.filter((item): item is string => typeof item === "string")
+            : splitList(value);
+        } catch {
+          return splitList(value);
+        }
+      };
       return writeLearnMarkdown(repoRoot, row.id, {
         problem: row.problem,
-        rootCause: parsed.rootCause,
+        rootCause: row.root_cause || parsed.rootCause,
         solution: parsed.solution,
-        verification: parsed.verification,
+        verification: row.verification || parsed.verification,
         repoNote: parsed.repoNote,
-        framework: parsed.framework,
-        runtime: parsed.runtime,
-        packageManager: parsed.packageManager,
-        fingerprints: parsed.fingerprints,
+        framework: row.framework || parsed.framework,
+        runtime: row.runtime || parsed.runtime,
+        packageManager: row.package_manager || parsed.packageManager,
+        packageContext: row.package_context || parsed.packageContext,
+        dependencyContext: row.dependency_context || parsed.dependencyContext,
+        fingerprints: decodeList(row.fingerprints).join(",") || parsed.fingerprints,
+        scope: row.scope || parsed.scope,
+        repositoryId: row.repository_id || parsed.repositoryId,
+        confidence: row.confidence || parsed.confidence,
+        episodeEvidenceIds: decodeList(row.episode_evidence_ids),
         tags: row.tags ?? "clankeroverflow",
       });
     });
@@ -441,7 +543,8 @@ export function solutionResourceIndex(repoRoot = findRepoRoot()) {
   return files
     .map((file) => {
       const parsed = parseLearnMarkdown(readFileSync(file, "utf8"));
-      return `- ${basename(file)}: ${parsed.problem}`;
+      const problem = sanitizeTextForResource(parsed.problem);
+      return `- ${basename(file)}: ${problem}`;
     })
     .join("\n");
 }
@@ -454,5 +557,15 @@ export function readSolutionResource(idOrSlug: string, repoRoot = findRepoRoot()
     return fieldFromFrontmatter(frontmatter, "id") === idOrSlug;
   });
   if (!file) throw new Error(`Repo solution not found: ${idOrSlug}`);
-  return { file, text: readFileSync(file, "utf8") };
+  const raw = readFileSync(file, "utf8");
+  const parsed = parseLearnMarkdown(raw);
+  try {
+    return { file, text: formatLearnMarkdown(idOrSlug, parsed) };
+  } catch {
+    return { file, text: sanitizeTextForResource(raw) };
+  }
+}
+
+function sanitizeTextForResource(value: string) {
+  return sanitizeText(value, "repo_resource").value;
 }

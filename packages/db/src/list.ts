@@ -1,10 +1,13 @@
-import { and, desc, eq, lt, or } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, or } from "drizzle-orm";
 
 import type { getDb } from "./index";
 import * as schema from "./schema";
 
 type Database = ReturnType<typeof getDb>;
-type SolutionRow = Omit<typeof schema.solution.$inferSelect, "updatedAt">;
+type SolutionRow = Pick<
+  typeof schema.solution.$inferSelect,
+  "id" | "problem" | "solution" | "tags" | "userId" | "score" | "createdAt"
+>;
 
 const solutionListColumns = {
   id: schema.solution.id,
@@ -26,16 +29,41 @@ export type SolutionListSort = "recent" | "top";
 
 export async function listSolutions(
   db: Database,
-  input: { limit: number; cursor?: SolutionListCursor | null; sort?: SolutionListSort },
+  input: {
+    limit: number;
+    cursor?: SolutionListCursor | null;
+    sort?: SolutionListSort;
+    workspaceId: string;
+    repositoryId?: string | null;
+    includeLegacy?: boolean;
+  },
 ): Promise<{ items: SolutionRow[]; nextCursor: SolutionListCursor | null }> {
   const limit = Math.min(Math.max(input.limit, 1), 50);
   const sort = input.sort ?? "recent";
 
-  let where;
+  const scope = input.repositoryId
+    ? or(
+        eq(schema.solution.scope, "workspace"),
+        and(
+          eq(schema.solution.scope, "repository"),
+          eq(schema.solution.repositoryId, input.repositoryId),
+        ),
+      )
+    : eq(schema.solution.scope, "workspace");
+  let where = and(
+    eq(schema.solution.workspaceId, input.workspaceId),
+    scope,
+    inArray(
+      schema.solution.status,
+      input.includeLegacy ? ["verified", "provisional", "legacy"] : ["verified", "provisional"],
+    ),
+    eq(schema.solution.incompatible, false),
+  );
   if (input.cursor) {
     const cursorCreatedAt = new Date(input.cursor.createdAt);
 
-    where =
+    where = and(
+      where,
       sort === "top"
         ? or(
             lt(schema.solution.score, input.cursor.score),
@@ -55,7 +83,8 @@ export async function listSolutions(
               eq(schema.solution.createdAt, cursorCreatedAt),
               lt(schema.solution.id, input.cursor.id),
             ),
-          );
+          ),
+    );
   }
 
   const orderBy =

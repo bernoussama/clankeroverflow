@@ -82,3 +82,22 @@ export async function createDb(): Promise<RequestDatabase> {
 }
 
 export { schema };
+export type { SolutionScope, SolutionStatus, SolutionUseOutcome } from "./schema/solutions";
+export {
+  KNOWLEDGE_EVIDENCE_TYPES,
+  KNOWLEDGE_KINDS,
+  KNOWLEDGE_LINK_TYPES,
+  KNOWLEDGE_SCOPES,
+  KNOWLEDGE_SOURCE_VALIDITIES,
+  KNOWLEDGE_STATUSES,
+  KNOWLEDGE_USE_OUTCOMES,
+} from "./schema/knowledge";
+export type {
+  KnowledgeEvidenceType,
+  KnowledgeKind,
+  KnowledgeLinkType,
+  KnowledgeScope,
+  KnowledgeSourceValidity,
+  KnowledgeStatus,
+  KnowledgeUseOutcome,
+} from "./schema/knowledge";

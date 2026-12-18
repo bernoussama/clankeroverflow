@@ -184,7 +184,7 @@ describe("product-proof MCP eval harness", () => {
     expect(result?.tieredResultIds).toContain(fixture.id);
   });
 
-  test("learned reuse can log into an empty local DB and retrieve the learned solution", async () => {
+  test("learned reuse can capture into an empty local DB and retrieve the learned solution", async () => {
     const dir = mkdtempSync(join(tmpdir(), "clanker-learned-reuse-"));
     const dbPath = join(dir, "solutions.sqlite");
     try {
@@ -193,9 +193,11 @@ describe("product-proof MCP eval harness", () => {
       db.close();
 
       const backend = new LocalBackend(dbPath);
-      const logged = await backend.log({
+      const logged = await backend.learn({
         problem: "TS2307 Cannot find module in pnpm workspace",
+        rootCause: "The consuming workspace did not declare the sibling package dependency.",
         solution: "Declare the sibling package as a workspace:* dependency and run pnpm install.",
+        verification: "TypeScript resolved the package after pnpm install.",
         tags: "typescript,pnpm,monorepo",
       });
       const found = await backend.search({

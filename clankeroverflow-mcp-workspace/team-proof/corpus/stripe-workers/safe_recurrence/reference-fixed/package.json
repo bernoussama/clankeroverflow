@@ -1,0 +1,7 @@
+{
+  "name": "edge-webhook-wrapper",
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "reporting-consumer",
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}

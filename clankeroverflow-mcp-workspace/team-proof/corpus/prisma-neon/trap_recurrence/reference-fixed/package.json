@@ -1,0 +1,7 @@
+{
+  "name": "local-env-schema-check",
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}

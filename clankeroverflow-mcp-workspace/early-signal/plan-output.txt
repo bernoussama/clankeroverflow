@@ -1,0 +1,4 @@
+Early-signal campaign — mode: plan
+Matrix: 4 families x 3 stages x 2 conditions x 1 repetition(s) = 24 episodes
+Upper-bound cost estimate: $10.80 (estimate-only pricing; see source for provenance)
+Plan-only run: no episodes executed.

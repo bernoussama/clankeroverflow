@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL as NodeURL } from "node:url";
 
 import { createContext } from "./context";
 
-const contextSource = readFileSync(fileURLToPath(new URL("./context.ts", import.meta.url)), "utf8");
+const contextSource = readFileSync(
+  fileURLToPath(new NodeURL("./context.ts", import.meta.url)),
+  "utf8",
+);
 
 describe("api context auth forwarding", () => {
   it("forwards only the cookie header into auth.getSession", async () => {
