@@ -50,6 +50,17 @@ export type StalenessReport = {
 const git = (repo: string, args: string[]) =>
   execFileSync("git", ["-C", repo, ...args], { maxBuffer: 64 * 1024 * 1024 });
 
+/** Up to 20 of `paths` at `sha`, skipping files production would not anchor (over 5 MiB). */
+function files(repo: string, paths: string[], sha: string) {
+  const out: Array<{ path: string; content: Buffer }> = [];
+  for (const path of paths) {
+    if (out.length >= 20) break;
+    const content = git(repo, ["show", `${sha}:${path}`]);
+    if (content.length > 5 * 1024 * 1024) continue;
+    out.push({ path, content });
+  }
+  return out;
+}
 export async function runCodeStaleness(repo: string, commits: number): Promise<StalenessReport> {
   const head = git(repo, ["rev-parse", "HEAD"]).toString().trim();
   const work = mkdtempSync(join(tmpdir(), "clanker-staleness-"));
@@ -68,29 +79,26 @@ export async function runCodeStaleness(repo: string, commits: number): Promise<S
     const notes: Note[] = [];
     for (const sha of shas) {
       const subject = git(repo, ["log", "-1", "--format=%s", sha]).toString().trim();
-      const files = git(repo, ["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "--diff-filter=AM", sha])
-        .toString()
-        .trim()
-        .split("\n")
-        .filter(Boolean)
-        .slice(0, 20);
-      if (files.length === 0) continue;
-      const anchors: CodeAnchor[] = files.map((path) => ({
+      // NUL-delimited so quoted/unusual names round-trip; no rename detection,
+      // so a rename is a delete plus an add on both sides.
+      const names = (args: string[]) => git(repo, args).toString().split("\0").filter(Boolean);
+      const blobs = files(repo, names(["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", "--no-renames", "--diff-filter=AM", sha]), sha);
+      if (blobs.length === 0) continue;
+      const anchors: CodeAnchor[] = blobs.map(({ path, content }) => ({
+        repo: null,
         root: current,
         path,
-        sha256: createHash("sha256").update(git(repo, ["show", `${sha}:${path}`])).digest("hex"),
+        sha256: createHash("sha256").update(content).digest("hex"),
       }));
-      const since = new Set(
-        git(repo, ["diff", "--name-only", sha, "HEAD"]).toString().trim().split("\n").filter(Boolean),
-      );
+      const since = new Set(names(["diff", "--name-only", "-z", "--no-renames", sha, "HEAD"]));
       const stored = await store.remember({
         kind: "fix",
         title: subject,
-        content: `${subject}\nFiles: ${files.join(", ")}`,
+        content: `${subject}\nFiles: ${blobs.map((b) => b.path).join(", ")}`,
         sourceDigest: `git:${sha}`,
         codeAnchors: anchors,
       });
-      notes.push({ id: stored.id, sha, subject, changed: files.some((f) => since.has(f)) });
+      notes.push({ id: stored.id, sha, subject, changed: blobs.some((b) => since.has(b.path)) });
     }
 
     const report: StalenessReport = {

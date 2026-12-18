@@ -17,7 +17,13 @@ import { EvidenceLedger } from "./evidence-ledger";
 import type { HostedTrpcClient } from "./trpc";
 import { createTrpcClient } from "./trpc";
 import { modeForSource, type ClankerMode, type ServerConfig } from "./config";
-import { anchorsChanged, demoteChanged, parseAnchors, type CodeAnchor } from "./code-anchors";
+import {
+  anchorsChanged,
+  CODE_CHANGED_RANK_PENALTY,
+  demoteChanged,
+  parseAnchors,
+  type CodeAnchor,
+} from "./code-anchors";
 import { openLocalDb, type LocalDb } from "./local-db";
 
 export const KNOWLEDGE_KINDS = ["fix", "fact", "decision", "runbook", "entity"] as const;
@@ -110,6 +116,11 @@ export type SearchKnowledgeInput = {
   repositoryId?: string;
   statuses?: KnowledgeStatus[];
   includeStale?: boolean;
+  /**
+   * Apply the code-changed rank penalty (default true unless includeStale).
+   * Layered search turns it off per store and applies it once after merging.
+   */
+  rankCodeChanged?: boolean;
 };
 
 export type KnowledgeItem = {
@@ -689,6 +700,25 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       .slice(0, Math.min(Math.max(input.limit, 1), 500));
   }
 
+  /** Ids (local or remote) among `ids` whose mirrored note's anchored code changed. */
+  codeChangedIds(ids: readonly string[]): Set<string> {
+    const out = new Set<string>();
+    if (ids.length === 0) return out;
+    const marks = ids.map(() => "?").join(", ");
+    const rows = this.db
+      .prepare(
+        `SELECT id, remote_id, code_anchors FROM knowledge
+          WHERE workspace_id = ? AND code_anchors != '[]' AND (id IN (${marks}) OR remote_id IN (${marks}))`,
+      )
+      .all(this.workspaceId, ...ids, ...ids) as Array<{ id: string; remote_id: string | null; code_anchors: string }>;
+    for (const row of rows) {
+      if (!anchorsChanged(parseAnchors(row.code_anchors))) continue;
+      out.add(row.id);
+      if (row.remote_id) out.add(row.remote_id);
+    }
+    return out;
+  }
+
   /** Replace a note's code anchors, e.g. when the same fix is applied again to changed code. */
   setCodeAnchors(id: string, anchors: CodeAnchor[]) {
     this.db
@@ -938,7 +968,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
         .run(id, this.workspaceId);
       this.db
         .prepare(
-          "UPDATE knowledge SET title = '', summary = NULL, source_digest = '', deleted_at = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
+          "UPDATE knowledge SET title = '', summary = NULL, source_digest = '', code_anchors = '[]', deleted_at = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
         )
         .run(nowIso(), nowIso(), id, this.workspaceId);
     });
@@ -1026,13 +1056,15 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       "ORDER BY knowledge.updated_at DESC",
       candidateCap,
     );
-    const items = reciprocalRankFusion([lexical, exact], (row) => String(row.id)).map(({ row }) => ({
-      ...mapItem(row),
-      excerpt: contentExcerpt(row.content),
-    }));
     // Notes whose anchored code changed lose CODE_CHANGED_RANK_PENALTY places.
-    // Needs the filesystem, so it is done here rather than in SQL, before the limit.
-    return (input.includeStale ? items : demoteChanged(items)).slice(0, limit);
+    // That needs the filesystem, so it is done here rather than in SQL. Only
+    // the first limit + penalty candidates can end up in the top `limit`, so
+    // only those are mapped (and hashed).
+    const demote = !input.includeStale && input.rankCodeChanged !== false;
+    const items = reciprocalRankFusion([lexical, exact], (row) => String(row.id))
+      .slice(0, demote ? limit + CODE_CHANGED_RANK_PENALTY : limit)
+      .map(({ row }) => ({ ...mapItem(row), excerpt: contentExcerpt(row.content) }));
+    return (demote ? demoteChanged(items) : items).slice(0, limit);
   }
 
   async get(id: string, includeHistory = true): Promise<KnowledgeDetail> {
@@ -1516,7 +1548,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
                  origin_id = COALESCE(?, origin_id), remote_id = ?, scope = ?, repository_id = ?,
                  kind = ?, status = ?, title = ?, summary = ?, current_revision = ?,
                  source_digest = ?, source_ref = ?, source_validity = ?, source_observed_at = ?,
-                 source_valid_until = ?, deleted_at = ?, updated_at = ?
+                 source_valid_until = ?, deleted_at = ?, updated_at = ?,
+                 code_anchors = CASE WHEN ? IS NULL THEN code_anchors ELSE '[]' END
                WHERE id = ? AND workspace_id = ?`,
             )
             .run(
@@ -1536,6 +1569,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
               item.sourceValidUntil ?? null,
               item.deletedAt ?? null,
               updatedAt,
+              item.deletedAt ?? null,
               localId,
               this.workspaceId,
             );
@@ -1769,8 +1803,9 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       provenance: input.provenance ?? {},
       evidence: input.evidence ?? [],
     };
+    let result: KnowledgeRevisionResult;
     try {
-      return await this.trpc.knowledge.revise.mutate(payload);
+      result = await this.trpc.knowledge.revise.mutate(payload);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       const localId = this.mirror.localIdFor(input.id);
@@ -1790,14 +1825,22 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         throw new Error(`Remote knowledge revision queued locally: ${reason}`);
       }
     }
+    // Sync pages never carry anchors, so a hosted revision's replacement
+    // (including an explicit clear) is applied to the mirror here.
+    if (input.codeAnchors) this.mirror.setCodeAnchors(this.mirror.localIdFor(input.id), input.codeAnchors);
+    return result;
   }
 
   async search(input: SearchKnowledgeInput) {
     assertScope(input, this.repositoryId);
+    const demote = !input.includeStale && input.rankCodeChanged !== false;
+    let hosted: KnowledgeSearchResult[];
     try {
-      return await this.trpc.knowledge.search.query({
-        ...input,
-        limit: input.limit,
+      const { rankCodeChanged: _rank, ...query } = input;
+      hosted = await this.trpc.knowledge.search.query({
+        ...query,
+        // Room for the code-changed penalty, applied below from mirrored anchors.
+        limit: demote ? Math.min(input.limit + CODE_CHANGED_RANK_PENALTY, 50) : input.limit,
         repositoryId: input.repositoryId ?? this.repositoryId,
         statuses: input.statuses ?? ["verified", "provisional"],
         includeStale: input.includeStale ?? false,
@@ -1805,12 +1848,31 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     } catch {
       return this.mirror.search(input);
     }
+    const marked = this.markCodeChanged(hosted);
+    return (demote ? demoteChanged(marked) : marked).slice(0, input.limit);
   }
 
   get(id: string, includeHistory = true) {
     return this.trpc.knowledge.get
       .query({ id, includeHistory })
+      .then((detail) => ({ ...detail, item: this.markCodeChanged([detail.item])[0]! }))
       .catch(() => this.mirror.get(this.mirror.localIdFor(id), includeHistory));
+  }
+
+  /** Hosted rows carry no anchors; flag the ones whose mirrored copy's code changed. */
+  private markCodeChanged<T extends KnowledgeItem>(items: T[]): T[] {
+    const changed = this.mirror.codeChangedIds(items.map((item) => item.id));
+    return items.map((item) =>
+      changed.has(item.id)
+        ? {
+            ...item,
+            codeChanged: true,
+            stale: true,
+            reuseRecommendation:
+              item.reuseRecommendation === "reuse" ? "candidate" : item.reuseRecommendation,
+          }
+        : item,
+    );
   }
 
   async recordUse(input: RecordKnowledgeUseInput) {

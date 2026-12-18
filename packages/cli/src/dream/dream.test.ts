@@ -130,10 +130,11 @@ describe("editedPaths", () => {
   it("reads Claude file paths and Codex patch headers from edit tool calls only", () => {
     const call = (toolName: string, text: string) => ({ kind: "tool_call", toolName, text });
     expect(editedPaths(call("Edit", '{"file_path":"/r/a \\"q\\".ts","old_string":"x"}'))).toEqual(['/r/a "q".ts']);
-    expect(editedPaths(call("apply_patch", "*** Update File: src/a.ts\n*** Add File: src/b.ts\n*** Delete File: c.ts"))).toEqual([
-      "src/a.ts",
-      "src/b.ts",
-    ]);
+    expect(
+      editedPaths(
+        call("apply_patch", "*** Update File: src/a.ts\n*** Add File: src/b.ts\n*** Delete File: c.ts\n*** Update File: old.ts\n*** Move to: new.ts"),
+      ),
+    ).toEqual(["src/a.ts", "src/b.ts", "old.ts", "new.ts"]);
     expect(editedPaths(call("Bash", '{"file_path":"/r/a.ts"}'))).toEqual([]);
     expect(editedPaths({ kind: "text", toolName: null, text: '"file_path":"/r/a.ts"' })).toEqual([]);
   });
@@ -294,6 +295,18 @@ describe("runDream", () => {
       writeFileSync(file, "export const pool = 99;\n");
       expect(await found()).toEqual([[note!.id, true]]);
       expect(readMemoryContext(home, repo, key)).toBe("");
+
+      // The same fix applied again to the new code re-anchors the existing note.
+      addSession("b", key, ["Raised the pool size again", `edit:${JSON.stringify({ file_path: file })}`], repo);
+      await runDream(
+        options(
+          respond({
+            ops: [remember("Raise the db pool to stop exhaustion", "Set pool to 10 in src/db.ts.", ["m1", "m2"])],
+            index: ["n1"],
+          }),
+        ),
+      );
+      expect(await found()).toEqual([[note!.id, false]]);
     } finally {
       backend.close();
     }

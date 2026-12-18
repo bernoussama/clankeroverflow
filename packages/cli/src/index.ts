@@ -1307,7 +1307,8 @@ export function createProgram(options: CreateProgramOptions = {}) {
           search,
           evidenceRefsForSession: (sessionId) =>
             recentEvidenceIdsForSession(config.localDbPath, sessionId),
-          memoryContext: (cwd) => readMemoryContext(process.env.HOME ?? homedir(), cwd),
+          memoryContext: (cwd) =>
+            readMemoryContext(process.env.HOME ?? homedir(), cwd, undefined, config.localDbPath),
         });
         // Feed the evidence ledger from tool completions so the checkpoint
         // can cite evidence refs. Best-effort: never trap the session.

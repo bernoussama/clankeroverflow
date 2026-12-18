@@ -1,26 +1,32 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+
+import { repoKey } from "../sessions/repo-key";
 
 /**
  * A file a memory depends on, as it was when the memory was saved. `root` is
- * the git toplevel (or the base directory outside git) and `path` is relative
- * to it. Anchors live only in the local store; they are never sent to the
- * hosted API because `root` is a machine path.
+ * the git toplevel of the checkout it was saved in, `path` is relative to it,
+ * and `repo` is the repository identity shared by all of its worktrees
+ * (sessions repoKey). Anchors live only in the local store; they are never
+ * sent to the hosted API because they hold machine paths.
  */
-export type CodeAnchor = { root: string; path: string; sha256: string };
+export type CodeAnchor = { repo: string | null; root: string; path: string; sha256: string };
 
 /** Files one memory can be anchored to; more than this is not a focused fix. */
 export const MAX_CODE_ANCHORS = 20;
 /** Files larger than this are not hashed (and not anchored). */
 const MAX_ANCHOR_BYTES = 5 * 1024 * 1024;
+const MAX_CACHED_HASHES = 10_000;
 
-const toplevels = new Map<string, string | null>();
+const checkouts = new Map<string, { root: string | null; repo: string | null }>();
 
-function gitToplevel(dir: string): string | null {
-  if (toplevels.has(dir)) return toplevels.get(dir)!;
-  let top: string | null = null;
+/** Git toplevel (realpath) and repository identity of `dir`; nulls outside git. Memoized. */
+function checkoutOf(dir: string) {
+  const cached = checkouts.get(dir);
+  if (cached) return cached;
+  let root: string | null = null;
   try {
     const out = execFileSync("git", ["-C", dir, "rev-parse", "--show-toplevel"], {
       stdio: ["ignore", "pipe", "ignore"],
@@ -28,18 +34,23 @@ function gitToplevel(dir: string): string | null {
     })
       .toString()
       .trim();
-    top = out ? realpathSync(out) : null;
+    root = out ? realpathSync(out) : null;
   } catch {
-    top = null;
+    root = null;
   }
-  toplevels.set(dir, top);
-  return top;
+  const entry = { root, repo: root ? repoKey(root) : null };
+  checkouts.set(dir, entry);
+  return entry;
 }
 
-type HashEntry = { mtimeMs: number; size: number; sha256: string };
+type HashEntry = { ino: number; ctimeMs: number; mtimeMs: number; size: number; sha256: string };
 const hashes = new Map<string, HashEntry>();
 
-/** sha256 of a regular file, memoized on (mtime, size); null when missing, not a file, or too large. */
+/**
+ * sha256 of a regular file (symlinks followed); null when missing, not a file,
+ * or too large. Memoized on inode, ctime, mtime and size: ctime moves on any
+ * write, even one that restores an old mtime.
+ */
 function hashFile(path: string): string | null {
   let stat;
   try {
@@ -49,59 +60,75 @@ function hashFile(path: string): string | null {
   }
   if (!stat.isFile() || stat.size > MAX_ANCHOR_BYTES) return null;
   const cached = hashes.get(path);
-  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.sha256;
+  if (
+    cached &&
+    cached.ino === stat.ino &&
+    cached.ctimeMs === stat.ctimeMs &&
+    cached.mtimeMs === stat.mtimeMs &&
+    cached.size === stat.size
+  )
+    return cached.sha256;
   let sha256: string;
   try {
     sha256 = createHash("sha256").update(readFileSync(path)).digest("hex");
   } catch {
     return null;
   }
-  // Like git's racy-clean rule: a file modified within the mtime granularity
-  // could change again without a visible mtime/size change, so do not cache it.
-  if (Date.now() - stat.mtimeMs > 2000) hashes.set(path, { mtimeMs: stat.mtimeMs, size: stat.size, sha256 });
+  // Like git's racy-clean rule: a file written within the timestamp
+  // granularity could change again invisibly, so do not cache it yet.
+  if (Date.now() - Math.max(stat.ctimeMs, stat.mtimeMs) > 2000) {
+    if (hashes.size >= MAX_CACHED_HASHES) hashes.clear();
+    hashes.set(path, { ino: stat.ino, ctimeMs: stat.ctimeMs, mtimeMs: stat.mtimeMs, size: stat.size, sha256 });
+  }
   return sha256;
 }
 
 /**
  * Anchor `paths` (absolute, or relative to `base`) to their current content.
- * Paths that do not resolve to a readable regular file are skipped, so a fix
- * whose files are gone simply has no anchors. Deduplicated, capped at
+ * Only files inside the git checkout containing `base` are anchored; outside
+ * git nothing is. The path is kept as written (only parent directories are
+ * resolved), so retargeting a symlinked file counts as a change. Paths that
+ * are not a readable regular file are skipped. Deduplicated, capped at
  * MAX_CODE_ANCHORS.
  */
 export function anchorFiles(paths: readonly string[], base: string): CodeAnchor[] {
+  const { root, repo } = checkoutOf(base);
+  if (!root) return [];
   const out: CodeAnchor[] = [];
-  const seen = new Set<string>();
   for (const raw of paths) {
     if (out.length >= MAX_CODE_ANCHORS) break;
     const trimmed = raw.trim();
     if (!trimmed) continue;
+    const logical = resolve(base, trimmed);
     let file: string;
     try {
-      file = realpathSync(isAbsolute(trimmed) ? trimmed : resolve(base, trimmed));
+      file = join(realpathSync(dirname(logical)), basename(logical));
     } catch {
       continue;
     }
-    if (seen.has(file)) continue;
+    const path = relative(root, file);
+    if (!path || path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) continue;
+    if (out.some((a) => a.path === path)) continue;
     const sha256 = hashFile(file);
     if (sha256 === null) continue;
-    seen.add(file);
-    const root = gitToplevel(dirname(file)) ?? dirname(file);
-    const path = relative(root, file);
-    if (!path || path.startsWith(`..${sep}`) || isAbsolute(path)) continue;
-    out.push({ root, path, sha256 });
+    out.push({ repo, root, path, sha256 });
   }
   return out;
 }
 
 /**
- * True when any anchored file has different content or was removed. An
- * anchor whose root directory no longer exists (a deleted worktree, another
- * machine) says nothing either way and is ignored.
+ * True when any anchored file has different content or was removed. Anchors
+ * of the repository `cwd` is in are checked in `cwd`'s own checkout (any
+ * worktree), others in the checkout they were saved in. An anchor whose
+ * checkout no longer exists says nothing either way and is ignored.
  */
-export function anchorsChanged(anchors: readonly CodeAnchor[]): boolean {
+export function anchorsChanged(anchors: readonly CodeAnchor[], cwd = process.cwd()): boolean {
+  if (anchors.length === 0) return false;
+  const here = checkoutOf(cwd);
   return anchors.some((anchor) => {
-    if (!existsSync(anchor.root)) return false;
-    return hashFile(resolve(anchor.root, anchor.path)) !== anchor.sha256;
+    const root = here.root && anchor.repo && anchor.repo === here.repo ? here.root : anchor.root;
+    if (!existsSync(root)) return false;
+    return hashFile(resolve(root, anchor.path)) !== anchor.sha256;
   });
 }
 
@@ -134,7 +161,7 @@ export function parseAnchors(raw: unknown): CodeAnchor[] {
         typeof (a as CodeAnchor).root === "string" &&
         typeof (a as CodeAnchor).path === "string" &&
         typeof (a as CodeAnchor).sha256 === "string",
-    );
+    ).map((a) => ({ ...a, repo: typeof a.repo === "string" ? a.repo : null }));
   } catch {
     return [];
   }

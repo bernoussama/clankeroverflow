@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { isAbsolute } from "node:path";
 
 import { EXCERPT_MAX_BYTES } from "@clankeroverflow/memory-core";
 
@@ -76,7 +75,8 @@ const EDIT_TOOL = /edit|write|patch/i;
 
 /**
  * Paths a file-editing tool call names: Claude's file_path/notebook_path in
- * the stored JSON, Codex apply_patch file headers. Regex, not JSON.parse,
+ * the stored JSON, Codex apply_patch file headers (a move's destination
+ * included; its missing source is skipped when hashing). Regex, not JSON.parse,
  * because stored tool text may be capped mid-object.
  */
 export function editedPaths(message: Pick<BatchMessage, "kind" | "toolName" | "text">): string[] {
@@ -89,7 +89,7 @@ export function editedPaths(message: Pick<BatchMessage, "kind" | "toolName" | "t
       // A path cut by the cap is not usable.
     }
   }
-  for (const m of message.text.matchAll(/^\*\*\* (?:Update|Add) File: (.+)$/gm)) out.push(m[1]!.trim());
+  for (const m of message.text.matchAll(/^\*\*\* (?:Update File|Add File|Move to): (.+)$/gm)) out.push(m[1]!.trim());
   return out;
 }
 
@@ -171,14 +171,19 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
       const m = messages.get(alias)!;
       const paths = editedPaths(m);
       if (paths.length === 0) continue;
-      // Relative paths (Codex patches) need the session cwd to resolve.
+      // Anchors are limited to the session's checkout, so no cwd means none.
       const base = cwdBySession.get(m.sessionId);
-      const usable = base ? paths : paths.filter((p) => isAbsolute(p));
-      for (const anchor of anchorFiles(usable, base ?? "/")) {
+      if (!base) continue;
+      for (const anchor of anchorFiles(paths, base)) {
         if (!out.some((a) => a.root === anchor.root && a.path === anchor.path)) out.push(anchor);
       }
     }
     return out.slice(0, MAX_CODE_ANCHORS);
+  };
+
+  const reanchor = (id: string, op: Extract<DreamOp, { op: "remember" }>) => {
+    const anchors = op.kind === "fix" ? anchorsFor(op.evidence) : [];
+    if (anchors.length > 0) ctx.backend.setCodeAnchors(id, anchors);
   };
 
   const conflict = (op: DreamOp, why: string) => {
@@ -219,9 +224,9 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
           // Same title as a live note: identical content is a duplicate, new content revises it.
           result.createdByIdx.set(op.idx, live.id);
           if (op.content.slice(0, NOTE_CONTENT_CHARS) === live.content) {
-            // The same fix applied again re-anchors it to the code as it is now.
-            const anchors = op.kind === "fix" ? anchorsFor(op.evidence) : [];
-            if (anchors.length > 0) ctx.backend.setCodeAnchors(live.id, anchors);
+            // The same fix applied again re-anchors it to the code as it is now,
+            // but only when the whole body is known to match (live.content is clipped).
+            if (op.content.length < NOTE_CONTENT_CHARS) reanchor(live.id, op);
             result.counts.duplicates += 1;
           } else {
             await revise(live, op.content, "remembered again with new content", op.evidence);
@@ -254,7 +259,12 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
         };
         byId.set(tracked.id, tracked);
         byTitle.set(titleKey(op.kind, op.title), tracked);
-        if (stored.reused) result.counts.duplicates += 1;
+        if (stored.reused) {
+          // An existing note outside the prompt: re-anchor only if its body matches.
+          const detail = await ctx.backend.get(stored.id, false);
+          if (detail.content === op.content) reanchor(stored.id, op);
+          result.counts.duplicates += 1;
+        }
         else result.counts.remembered += 1;
       } else {
         const note = byId.get(notes.get(op.id)!.id);
