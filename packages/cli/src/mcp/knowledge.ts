@@ -148,6 +148,8 @@ export type KnowledgeItem = {
    * session-start injection leaves them out.
    */
   codeChanged?: boolean;
+  /** Files the note depends on (repo identity + repo-relative path + sha256). Synced. */
+  codeAnchors?: CodeAnchor[];
   deletedAt?: string | null;
   reuseRecommendation: "reuse" | "candidate" | "abstain";
 };
@@ -396,13 +398,15 @@ function staleValue(validity: KnowledgeSourceValidity, validUntil: string | null
   );
 }
 
-function mapItem(row: Record<string, unknown>): KnowledgeSearchResult {
+/** `checkoutDir` is where code anchors are checked (the caller's checkout). */
+function mapItem(row: Record<string, unknown>, checkoutDir?: string): KnowledgeSearchResult {
   const sourceValidity = validityValue(row.source_validity ?? row.sourceValidity);
   const sourceValidUntil =
     (row.source_valid_until ?? row.sourceValidUntil) == null
       ? null
       : String(row.source_valid_until ?? row.sourceValidUntil);
-  const codeChanged = anchorsChanged(parseAnchors(row.code_anchors));
+  const codeAnchors = parseAnchors(row.code_anchors ?? row.codeAnchors);
+  const codeChanged = anchorsChanged(codeAnchors, checkoutDir);
   const stale = codeChanged || staleValue(sourceValidity, sourceValidUntil);
   const status = statusValue(row.status);
   return {
@@ -432,6 +436,7 @@ function mapItem(row: Record<string, unknown>): KnowledgeSearchResult {
     updatedAt: String(row.updated_at ?? row.updatedAt ?? nowIso()),
     stale,
     codeChanged,
+    codeAnchors,
     deletedAt:
       (row.deleted_at ?? row.deletedAt) == null ? null : String(row.deleted_at ?? row.deletedAt),
     seq:
@@ -481,6 +486,8 @@ export type LocalKnowledgeBackendOptions = {
    * reclaimed to pending by any backend sharing the database file.
    */
   staleInFlightMs?: number;
+  /** Checkout code anchors are checked against; defaults to the process cwd at read time. */
+  checkoutDir?: string;
 };
 
 export class LocalKnowledgeBackend implements KnowledgeBackend {
@@ -491,6 +498,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   /** Collector-owned evidence ledger: agents cite IDs, digests are computed here. */
   readonly ledger: EvidenceLedger;
   private readonly staleInFlightMs: number;
+  private readonly checkoutDir?: string;
   private readonly outboxBackoffBaseMs = 1_000;
   private readonly outboxBackoffMaxMs = 5 * 60_000;
 
@@ -555,6 +563,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     this.installationId = config.installationId ?? "local";
     this.ledger = new EvidenceLedger(this.db);
     this.staleInFlightMs = config.staleInFlightMs ?? 60_000;
+    this.checkoutDir = config.checkoutDir;
     // An interrupted flush must be retryable after the next process starts.
     // In-flight is a transient execution marker, not a terminal queue state.
     this.db
@@ -666,7 +675,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           `SELECT * FROM knowledge WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC LIMIT ?`,
         )
         .all(...params, Math.min(Math.max(input.limit ?? 50, 1), 500)) as Array<Record<string, unknown>>
-    ).map(mapItem);
+    ).map((row) => mapItem(row, this.checkoutDir));
   }
 
   /**
@@ -695,46 +704,9 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
         limit: Math.min(Math.max(input.limit, 1), 500) + 50,
       }) as Array<Record<string, unknown>>;
     return rows
-      .map(mapItem)
+      .map((row) => mapItem(row, this.checkoutDir))
       .filter((item) => !item.incompatible && !item.stale)
       .slice(0, Math.min(Math.max(input.limit, 1), 500));
-  }
-
-  /** Ids (local or remote) among `ids` whose mirrored note's anchored code changed. */
-  codeChangedIds(ids: readonly string[]): Set<string> {
-    const out = new Set<string>();
-    if (ids.length === 0) return out;
-    const marks = ids.map(() => "?").join(", ");
-    const rows = this.db
-      .prepare(
-        `SELECT id, remote_id, code_anchors FROM knowledge
-          WHERE workspace_id = ? AND code_anchors != '[]' AND (id IN (${marks}) OR remote_id IN (${marks}))`,
-      )
-      .all(this.workspaceId, ...ids, ...ids) as Array<{ id: string; remote_id: string | null; code_anchors: string }>;
-    for (const row of rows) {
-      if (!anchorsChanged(parseAnchors(row.code_anchors))) continue;
-      out.add(row.id);
-      if (row.remote_id) out.add(row.remote_id);
-    }
-    return out;
-  }
-
-  /**
-   * Replace a note's anchors once per operation: a replayed operation must not
-   * re-anchor to code hashed later (that would clear a real change). Without
-   * an operation id it always applies.
-   */
-  setCodeAnchorsOnce(id: string, anchors: CodeAnchor[], operationId?: string) {
-    if (operationId) {
-      const claimed = this.db
-        .prepare(
-          `INSERT OR IGNORE INTO knowledge_operations (operation_id, workspace_id, payload_hash, result_json, created_at)
-           VALUES (?, ?, '', '{}', ?)`,
-        )
-        .run(`code-anchors:${operationId}`, this.workspaceId, nowIso());
-      if (claimed.changes === 0) return;
-    }
-    this.setCodeAnchors(id, anchors);
   }
 
   /** Replace a note's code anchors, e.g. when the same fix is applied again to changed code. */
@@ -1082,7 +1054,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     const demote = !input.includeStale && input.rankCodeChanged !== false;
     const items = reciprocalRankFusion([lexical, exact], (row) => String(row.id))
       .slice(0, demote ? limit + CODE_CHANGED_RANK_PENALTY : limit)
-      .map(({ row }) => ({ ...mapItem(row), excerpt: contentExcerpt(row.content) }));
+      .map(({ row }) => ({ ...mapItem(row, this.checkoutDir), excerpt: contentExcerpt(row.content) }));
     return (demote ? demoteChanged(items) : items).slice(0, limit);
   }
 
@@ -1137,7 +1109,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
         }))
       : undefined;
     return {
-      item: mapItem(item),
+      item: mapItem(item, this.checkoutDir),
       revision: {
         ...revision,
         content: parseJson(revision.content, null),
@@ -1529,6 +1501,10 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
         const now = nowIso();
         const updatedAt = item.updatedAt || now;
         const createdAt = updatedAt;
+        // The server is the source of truth for anchors; an older server that
+        // sends none leaves the mirrored ones alone.
+        const codeAnchors =
+          item.codeAnchors === undefined ? null : JSON.stringify(parseAnchors(item.codeAnchors));
 
         if (!existing) {
           this.db
@@ -1536,8 +1512,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
               `INSERT INTO knowledge
                  (id, origin_id, remote_id, workspace_id, scope, repository_id, kind, status,
                   title, summary, current_revision, source_digest, source_ref, source_validity,
-                  source_observed_at, source_valid_until, deleted_at, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                  source_observed_at, source_valid_until, deleted_at, created_at, updated_at, code_anchors)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               localId,
@@ -1559,6 +1535,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
               item.deletedAt ?? null,
               createdAt,
               updatedAt,
+              codeAnchors ?? "[]",
             );
         } else {
           this.db
@@ -1568,7 +1545,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
                  kind = ?, status = ?, title = ?, summary = ?, current_revision = ?,
                  source_digest = ?, source_ref = ?, source_validity = ?, source_observed_at = ?,
                  source_valid_until = ?, deleted_at = ?, updated_at = ?,
-                 code_anchors = CASE WHEN ? IS NULL THEN code_anchors ELSE '[]' END
+                 code_anchors = CASE WHEN ? IS NOT NULL THEN '[]' ELSE COALESCE(?, code_anchors) END
                WHERE id = ? AND workspace_id = ?`,
             )
             .run(
@@ -1589,6 +1566,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
               item.deletedAt ?? null,
               updatedAt,
               item.deletedAt ?? null,
+              codeAnchors,
               localId,
               this.workspaceId,
             );
@@ -1776,10 +1754,8 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     // Without an explicit origin, an operation-ID capture derives a stable
     // one so an offline replay hashes the same payload as the first attempt.
     const originId = input.originId ?? (input.operationId ? `op:${input.operationId}` : randomUUID());
-    // Anchors hold machine paths: they stay in the local mirror.
-    const { codeAnchors: _codeAnchors, ...remoteInput } = input;
     const payload = {
-      ...remoteInput,
+      ...input,
       originId,
       sourceRef: input.sourceRef,
       sourceValidity: input.sourceValidity ?? "unknown",
@@ -1812,9 +1788,8 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
   async revise(input: ReviseKnowledgeInput) {
     assertScope(input, this.repositoryId);
     serialize(input.content, "content");
-    const { codeAnchors: _codeAnchors, ...remoteInput } = input;
     const payload = {
-      ...remoteInput,
+      ...input,
       knowledgeId: input.id,
       sourceValidity: input.sourceValidity ?? "unknown",
       scope: input.scope ?? "workspace",
@@ -1844,10 +1819,6 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         throw new Error(`Remote knowledge revision queued locally: ${reason}`);
       }
     }
-    // Sync pages never carry anchors, so a hosted revision's replacement
-    // (including an explicit clear) is applied to the mirror here.
-    if (input.codeAnchors)
-      this.mirror.setCodeAnchorsOnce(this.mirror.localIdFor(input.id), input.codeAnchors, input.operationId);
     return result;
   }
 
@@ -1880,20 +1851,19 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       .catch(() => this.mirror.get(this.mirror.localIdFor(id), includeHistory));
   }
 
-  /** Hosted rows carry no anchors; flag the ones whose mirrored copy's code changed. */
+  /** Flag hosted hits whose synced code anchors changed in this checkout. */
   private markCodeChanged<T extends KnowledgeItem>(items: T[]): T[] {
-    const changed = this.mirror.codeChangedIds(items.map((item) => item.id));
-    return items.map((item) =>
-      changed.has(item.id)
-        ? {
-            ...item,
-            codeChanged: true,
-            stale: true,
-            reuseRecommendation:
-              item.reuseRecommendation === "reuse" ? "candidate" : item.reuseRecommendation,
-          }
-        : item,
-    );
+    return items.map((item) => {
+      const codeAnchors = parseAnchors(item.codeAnchors);
+      if (!anchorsChanged(codeAnchors)) return { ...item, codeAnchors, codeChanged: false };
+      return {
+        ...item,
+        codeAnchors,
+        codeChanged: true,
+        stale: true,
+        reuseRecommendation: item.reuseRecommendation === "reuse" ? "candidate" : item.reuseRecommendation,
+      };
+    });
   }
 
   async recordUse(input: RecordKnowledgeUseInput) {

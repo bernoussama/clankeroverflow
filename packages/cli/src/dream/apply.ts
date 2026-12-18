@@ -175,7 +175,7 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
       const base = cwdBySession.get(m.sessionId);
       if (!base) continue;
       for (const anchor of anchorFiles(paths, base)) {
-        if (!out.some((a) => a.root === anchor.root && a.path === anchor.path)) out.push(anchor);
+        if (!out.some((a) => a.repo === anchor.repo && a.path === anchor.path)) out.push(anchor);
       }
     }
     return out.slice(0, MAX_CODE_ANCHORS);

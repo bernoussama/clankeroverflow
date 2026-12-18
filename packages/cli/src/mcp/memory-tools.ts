@@ -22,7 +22,7 @@ const FILES = z
   .max(MAX_CODE_ANCHORS)
   .optional()
   .describe(
-    "Files the fix changed or depends on (absolute or relative to the project). Once any of them changes, the memory is flagged codeChanged, ranks lower and leaves session-start notes. On revise, replaces the previous files.",
+    "Files the fix changed or depends on, inside the current git checkout (absolute or relative to the project). Stored and synced as repository identity, repo-relative path and content hash. Once a file changes in a checkout of the same repository, the memory is flagged codeChanged there, ranks lower and leaves session-start notes. On revise, replaces the previous files; [] clears them.",
   );
 
 type Logger = { error(message: string, meta?: unknown): void };

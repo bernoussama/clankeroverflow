@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import type { CodeAnchor } from "../mcp/code-anchors";
+import { checkoutOf, type CodeAnchor } from "../mcp/code-anchors";
 import { LocalKnowledgeBackend } from "../mcp/knowledge";
 
 /**
@@ -15,8 +15,9 @@ import { LocalKnowledgeBackend } from "../mcp/knowledge";
  * rank to fresh ones, while staying reachable.
  *
  * Each of the last N non-merge commits C becomes one fix note (title = commit
- * subject), anchored to the files C modified, hashed as they were at C. HEAD
- * is exported to a temp directory as the "current code". Ground truth for
+ * subject), anchored to the files C modified, hashed as they were at C. The
+ * notes are checked in a fresh clone at HEAD with the same origin, standing in
+ * for another machine: anchors carry only repo identity and relative paths. Ground truth for
  * "changed" comes from `git diff --name-only C HEAD`, independently of the
  * hashing. Each note is then searched by its own subject, ranked by relevance
  * alone (include_stale) and by the default ranking.
@@ -66,9 +67,20 @@ export async function runCodeStaleness(repo: string, commits: number): Promise<S
   const work = mkdtempSync(join(tmpdir(), "clanker-staleness-"));
   const current = join(work, "head");
   try {
-    mkdirSync(current);
-    execFileSync("sh", ["-c", `git -C "$0" archive HEAD | tar -x -C "$1"`, repo, current]);
-    const store = new LocalKnowledgeBackend({ dbPath: join(work, "notes.sqlite") });
+    // "Another machine": a separate clone at HEAD with the same origin URL, so
+    // it has the same repository identity but no path in common with `repo`.
+    execFileSync("git", ["clone", "-q", "--no-checkout", repo, current]);
+    git(current, ["checkout", "-q", head]);
+    const origin = (() => {
+      try {
+        return git(repo, ["config", "--get", "remote.origin.url"]).toString().trim();
+      } catch {
+        return "";
+      }
+    })();
+    git(current, ["remote", "set-url", "origin", origin || "https://eval.invalid/code-staleness"]);
+    const identity = checkoutOf(current).repo!;
+    const store = new LocalKnowledgeBackend({ dbPath: join(work, "notes.sqlite"), checkoutDir: current });
 
     const shas = git(repo, ["log", "--no-merges", `-n${commits}`, "--format=%H", "HEAD"])
       .toString()
@@ -85,8 +97,7 @@ export async function runCodeStaleness(repo: string, commits: number): Promise<S
       const blobs = files(repo, names(["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", "--no-renames", "--diff-filter=AM", sha]), sha);
       if (blobs.length === 0) continue;
       const anchors: CodeAnchor[] = blobs.map(({ path, content }) => ({
-        repo: null,
-        root: current,
+        repo: identity,
         path,
         sha256: createHash("sha256").update(content).digest("hex"),
       }));

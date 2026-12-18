@@ -98,6 +98,15 @@ export const knowledge = pgTable(
     seq: bigserial("seq", { mode: "number" }),
     /** Self-reported applicability: true blocks reuse without quarantining. */
     incompatible: boolean("incompatible").notNull().default(false),
+    /**
+     * Files the note depends on: [{ repo, path, sha256 }] with repo identity and
+     * repo-relative paths, never machine paths. Clients check them against
+     * their own checkout; a changed file ranks the note lower.
+     */
+    codeAnchors: jsonb("code_anchors")
+      .$type<Array<{ repo: string; path: string; sha256: string }>>()
+      .notNull()
+      .default([]),
     sourceDigest: text("source_digest").notNull(),
     sourceRef: text("source_ref"),
     /**

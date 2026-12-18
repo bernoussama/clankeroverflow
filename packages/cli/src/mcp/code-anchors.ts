@@ -3,42 +3,75 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { MAX_CODE_ANCHORS, parseCodeAnchors, type CodeAnchor } from "@clankeroverflow/memory-core";
+
 import { repoKey } from "../sessions/repo-key";
 
-/**
- * A file a memory depends on, as it was when the memory was saved. `root` is
- * the git toplevel of the checkout it was saved in, `path` is relative to it,
- * and `repo` is the repository identity shared by all of its worktrees
- * (sessions repoKey). Anchors live only in the local store; they are never
- * sent to the hosted API because they hold machine paths.
- */
-export type CodeAnchor = { repo: string | null; root: string; path: string; sha256: string };
+export { MAX_CODE_ANCHORS, type CodeAnchor };
+/** Stored or received anchors; malformed values mean none. */
+export const parseAnchors = parseCodeAnchors;
 
-/** Files one memory can be anchored to; more than this is not a focused fix. */
-export const MAX_CODE_ANCHORS = 20;
 /** Files larger than this are not hashed (and not anchored). */
 const MAX_ANCHOR_BYTES = 5 * 1024 * 1024;
 const MAX_CACHED_HASHES = 10_000;
 
+function git(dir: string, args: string[]): string | null {
+  try {
+    return (
+      execFileSync("git", ["-C", dir, ...args], { stdio: ["ignore", "pipe", "ignore"], timeout: 5000 })
+        .toString()
+        .trim() || null
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Machine-independent identity of a git remote URL: `host/owner/repo`,
+ * lowercased, without protocol, credentials, port or `.git`. Clones of the
+ * same repository on any machine agree on it. Null for local-path remotes.
+ */
+export function remoteIdentity(url: string): string | null {
+  const trimmed = url.trim().replace(/\/+$/, "").replace(/\.git$/, "");
+  const scp = /^[^@/\s]+@([^:/\s]+):(.+)$/.exec(trimmed);
+  if (scp) return `${scp[1]}/${scp[2]!.replace(/^\/+/, "")}`.toLowerCase();
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "file:" || !parsed.hostname) return null;
+    const path = parsed.pathname.replace(/^\/+/, "").replace(/\.git$/, "");
+    return path ? `${parsed.hostname}/${path}`.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
 const checkouts = new Map<string, { root: string | null; repo: string | null }>();
 
-/** Git toplevel (realpath) and repository identity of `dir`; nulls outside git. Memoized. */
-function checkoutOf(dir: string) {
+/**
+ * Git toplevel (realpath) of `dir` and its repository identity: the origin
+ * remote's identity, else `local:<hash of the repo key>` (only this machine
+ * can match it). Nulls outside git. Memoized per directory.
+ */
+export function checkoutOf(dir: string) {
   const cached = checkouts.get(dir);
   if (cached) return cached;
+  const top = git(dir, ["rev-parse", "--show-toplevel"]);
   let root: string | null = null;
   try {
-    const out = execFileSync("git", ["-C", dir, "rev-parse", "--show-toplevel"], {
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 5000,
-    })
-      .toString()
-      .trim();
-    root = out ? realpathSync(out) : null;
+    root = top ? realpathSync(top) : null;
   } catch {
     root = null;
   }
-  const entry = { root, repo: root ? repoKey(root) : null };
+  let repo: string | null = null;
+  if (root) {
+    const origin = git(root, ["config", "--get", "remote.origin.url"]);
+    const key = repoKey(root);
+    repo =
+      (origin && remoteIdentity(origin)) ??
+      (key ? `local:${createHash("sha256").update(key).digest("hex").slice(0, 16)}` : null);
+  }
+  const entry = { root, repo };
   checkouts.set(dir, entry);
   return entry;
 }
@@ -100,15 +133,15 @@ function containedFile(root: string, path: string): string | null {
 
 /**
  * Anchor `paths` (absolute, or relative to `base`) to their current content.
- * Only files inside the git checkout containing `base` are anchored; outside
- * git nothing is. The path is kept as written (only parent directories are
- * resolved), so retargeting a symlinked file counts as a change. Paths that
- * are not a readable regular file are skipped. Deduplicated, capped at
- * MAX_CODE_ANCHORS.
+ * Only files inside the git checkout containing `base` are anchored, by their
+ * repo-relative path (only parent directories are resolved, so retargeting a
+ * symlinked file counts as a change; a symlink must stay inside the checkout).
+ * Paths that are not a readable regular file are skipped. Deduplicated,
+ * capped at MAX_CODE_ANCHORS.
  */
 export function anchorFiles(paths: readonly string[], base: string): CodeAnchor[] {
   const { root, repo } = checkoutOf(base);
-  if (!root) return [];
+  if (!root || !repo) return [];
   const out: CodeAnchor[] = [];
   for (const raw of paths) {
     if (out.length >= MAX_CODE_ANCHORS) break;
@@ -122,28 +155,28 @@ export function anchorFiles(paths: readonly string[], base: string): CodeAnchor[
       continue;
     }
     if (!inside(root, file)) continue;
-    const path = relative(root, file);
-    // A symlink may keep its in-repo path but must not point outside the checkout.
+    // Stored with "/" so the same anchor matches on every platform.
+    const path = relative(root, file).split(sep).join("/");
     if (!containedFile(root, path) || out.some((a) => a.path === path)) continue;
     const sha256 = hashFile(file);
     if (sha256 === null) continue;
-    out.push({ repo, root, path, sha256 });
+    out.push({ repo, path, sha256 });
   }
   return out;
 }
 
 /**
- * True when any anchored file has different content or was removed. Anchors
- * of the repository `cwd` is in are checked in `cwd`'s own checkout (any
- * worktree), others in the checkout they were saved in. An anchor whose
- * checkout no longer exists says nothing either way and is ignored.
+ * True when any anchor of the repository `cwd` is in has different content
+ * in `cwd`'s checkout, or is missing there. Anchors work across machines and
+ * worktrees because they name the repository, not a directory. Anchors of
+ * other repositories cannot be checked here and are ignored.
  */
 export function anchorsChanged(anchors: readonly CodeAnchor[], cwd = process.cwd()): boolean {
   if (anchors.length === 0) return false;
-  const here = checkoutOf(cwd);
+  const { root, repo } = checkoutOf(cwd);
+  if (!root || !repo || !existsSync(root)) return false;
   return anchors.some((anchor) => {
-    const root = here.root && anchor.repo && anchor.repo === here.repo ? here.root : anchor.root;
-    if (!existsSync(root)) return false;
+    if (anchor.repo !== repo) return false;
     const file = containedFile(root, anchor.path);
     return file === null || hashFile(file) !== anchor.sha256;
   });
@@ -163,23 +196,4 @@ export function demoteChanged<T extends { codeChanged?: boolean }>(items: readon
     .map((item, index) => ({ item, at: index + (item.codeChanged ? CODE_CHANGED_RANK_PENALTY : 0) }))
     .sort((a, b) => a.at - b.at || Number(!!a.item.codeChanged) - Number(!!b.item.codeChanged))
     .map((entry) => entry.item);
-}
-
-/** Parse the stored JSON column; malformed or legacy values mean no anchors. */
-export function parseAnchors(raw: unknown): CodeAnchor[] {
-  if (typeof raw !== "string" || raw === "" || raw === "[]") return [];
-  try {
-    const value = JSON.parse(raw) as unknown;
-    if (!Array.isArray(value)) return [];
-    return value.filter(
-      (a): a is CodeAnchor =>
-        !!a &&
-        typeof a === "object" &&
-        typeof (a as CodeAnchor).root === "string" &&
-        typeof (a as CodeAnchor).path === "string" &&
-        typeof (a as CodeAnchor).sha256 === "string",
-    ).map((a) => ({ ...a, repo: typeof a.repo === "string" ? a.repo : null }));
-  } catch {
-    return [];
-  }
 }

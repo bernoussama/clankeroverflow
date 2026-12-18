@@ -283,7 +283,7 @@ describe("runDream", () => {
       ),
     );
     const [note] = listPersonalNotes(personalKnowledgeDbPath(home), key);
-    const backend = new LocalKnowledgeBackend({ dbPath: personalKnowledgeDbPath(home) });
+    const backend = new LocalKnowledgeBackend({ dbPath: personalKnowledgeDbPath(home), checkoutDir: repo });
     const found = async () =>
       (await backend.search({ query: "pool", limit: 5, scope: "repository", repositoryId: key })).map(
         (i) => [i.id, i.codeChanged],
