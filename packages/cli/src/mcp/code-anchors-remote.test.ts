@@ -318,18 +318,30 @@ test("a replayed hosted revision does not overwrite newer synced content", async
   server.pages = [{ items: [feedNote("remote-1", 5, { originId: undefined, title: "Pool v3", currentRevision: 3 })], hasMore: false }];
   await backend.sync!({});
   // A retry of an older hosted revise returns revision 2.
-  await backend.revise({ id: "remote-1", ...fix, title: "Pool v2" });
+  const old = { id: "remote-1", operationId: "op-old-rev-02", ...fix, title: "Pool v2" };
+  await backend.revise(old);
+  // Retried again while offline, the same operation replays the hosted result.
+  server.offline = true;
+  await backend.revise(old);
   const mirror = mirrorAt(data);
   expect(mirror.list()[0]).toMatchObject({ title: "Pool v3", currentRevision: 3 });
   mirror.close();
   backend.close?.();
 });
 
-test("a mirror filled under one API key is not synced under another", async () => {
+test("a mirror bound to one API key is not used, queued into or synced under another", async () => {
   const data = join(tempRoot(), "data");
-  await syncKnowledgeMirror(configAt(data));
+  // Offline, a write queued under key A binds the mirror to A.
+  server.offline = true;
+  const a = backendAt(data);
+  await a.remember(fix);
+  a.close?.();
+  server.offline = false;
+  expect(() => createKnowledgeBackend(configAt(data, { apiKey: "other" }), "remote")).toThrow(
+    /another server or API key/,
+  );
   await expect(syncKnowledgeMirror(configAt(data, { apiKey: "other" }))).rejects.toThrow(/another server or API key/);
-  expect(server.calls.filter((call) => call.op === "sync")).toHaveLength(1);
+  expect(server.calls).toEqual([]);
 });
 
 test("opening a synced note by its mirror id asks the server for its remote id", async () => {
@@ -344,6 +356,17 @@ test("opening a synced note by its mirror id asks the server for its remote id",
   await backend.get(localId);
   expect(server.calls.find((call) => call.op === "get")!.input.id).toBe("n1");
   backend.close?.();
+});
+
+test("deleting a note drops queued links that point at it", async () => {
+  const data = join(tempRoot(), "data");
+  const mirror = mirrorAt(data);
+  const from = await mirror.remember({ ...fix, title: "From" });
+  const to = await mirror.remember({ ...fix, title: "To" });
+  mirror.queuePending("link", { fromKnowledgeId: from.id, toKnowledgeId: to.id }, { knowledgeId: from.id });
+  await mirror.delete(to.id);
+  expect(mirror.listPending()).toEqual([]);
+  mirror.close();
 });
 
 test("only one flush can claim a queued write", () => {

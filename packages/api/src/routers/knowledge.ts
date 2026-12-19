@@ -487,8 +487,13 @@ async function runIdempotent<TInput extends { operationId?: string }>(
   const { operationId } = input;
   if (!operationId) return impl(ctx, input);
   // Code anchors hash the caller's working tree, which may move between
-  // retries of one operation; they do not decide whether it is a replay.
-  const { codeAnchors: _codeAnchors, ...hashed } = input as TInput & { codeAnchors?: unknown };
+  // retries of one operation, and expectedRevision is a precondition, not
+  // content; neither decides whether it is a replay (the CLI mirror agrees).
+  const {
+    codeAnchors: _codeAnchors,
+    expectedRevision: _expectedRevision,
+    ...hashed
+  } = input as TInput & { codeAnchors?: unknown; expectedRevision?: unknown };
 
   const stored = await ctx.db
     .select({

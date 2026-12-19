@@ -1,11 +1,15 @@
-import { createHash } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 
 import { renderIndex, writeIndexFile, type IndexLine } from "../dream/index-file";
 import { INDEX_MAX_LINES, memoryIndexPath } from "../dream/paths";
 import type { ServerConfig } from "../mcp/config";
-import { createKnowledgeBackend, LocalKnowledgeBackend, type KnowledgeSearchResult } from "../mcp/knowledge";
+import {
+  createKnowledgeBackend,
+  knowledgeAccount,
+  LocalKnowledgeBackend,
+  type KnowledgeSearchResult,
+} from "../mcp/knowledge";
 import { repoKey } from "../sessions/repo-key";
 
 const firstSentence = (text: string) => /^.*?[.!?](?=\s|$)/s.exec(text.trim())?.[0] ?? text.trim();
@@ -46,7 +50,10 @@ export function writeTeamIndex(options: {
  * knowledge database.
  */
 export function refreshTeamIndexSafely(
-  config: Pick<ServerConfig, "localDbPath" | "workspaceId" | "repositoryId">,
+  config: Pick<
+    ServerConfig,
+    "localDbPath" | "workspaceId" | "repositoryId" | "mode" | "serverUrl" | "apiKey" | "installationCredential"
+  >,
   home = process.env.HOME ?? homedir(),
   cwd = process.cwd(),
 ) {
@@ -58,6 +65,13 @@ export function refreshTeamIndexSafely(
       workspaceId: config.workspaceId || "local",
     });
     try {
+      // A mirror bound to another account must not feed this account's sessions.
+      const account = config.mode === "remote" ? knowledgeAccount(config) : null;
+      const bound = account ? store.boundAccount() : null;
+      if (account && bound && bound !== account) {
+        rmSync(memoryIndexPath(home, repo, "team"), { force: true });
+        return null;
+      }
       return writeTeamIndex({ home, repo, repositoryId: config.repositoryId, store });
     } finally {
       store.close();
@@ -80,25 +94,7 @@ export async function syncKnowledgeMirror(
   config: ServerConfig,
 ): Promise<{ pushed: number; remaining: number; pulled: number } | null> {
   if (config.mode !== "remote" || !config.apiKey) return null;
-  // The server picks the workspace from the credential, not from config, so
-  // a mirror filled under one account must not be flushed or pulled under
-  // another.
-  const account = createHash("sha256")
-    .update(`${config.serverUrl}\0${config.apiKey}`)
-    .digest("hex")
-    .slice(0, 32);
-  const store = new LocalKnowledgeBackend({ dbPath: config.localDbPath, workspaceId: config.workspaceId || "local" });
-  let owned: boolean;
-  try {
-    owned = store.claimAccount(account);
-  } finally {
-    store.close();
-  }
-  if (!owned) {
-    throw new Error(
-      "The local knowledge mirror belongs to another server or API key; not syncing it. Set remote.workspaceId to a different value for this account.",
-    );
-  }
+  // Throws KnowledgeAccountMismatchError when the mirror belongs to another account.
   const backend = createKnowledgeBackend(config, "remote");
   try {
     const outbox = (await backend.syncPending?.()) ?? { synced: 0, remaining: 0 };

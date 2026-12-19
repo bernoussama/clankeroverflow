@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import {
   decideReplay,
@@ -207,6 +207,42 @@ export type ReviseKnowledgeInput = Omit<RememberKnowledgeInput, "evidence"> & {
   expectedRevision?: number;
   evidence?: KnowledgeEvidenceInput[];
 };
+
+/**
+ * What decides whether a revise with a reused operation id is a replay.
+ * Anchors hash the working tree, which may move between replays; the
+ * expected revision is a precondition, not content (the hosted router agrees).
+ */
+function reviseHashed(input: ReviseKnowledgeInput) {
+  const {
+    operationId: _operationId,
+    codeAnchors: _codeAnchors,
+    expectedRevision: _expectedRevision,
+    ...payload
+  } = input;
+  return payload;
+}
+
+/** Thrown when the local mirror belongs to another server or credential. */
+export class KnowledgeAccountMismatchError extends Error {
+  constructor() {
+    super(
+      "The local knowledge mirror belongs to another server or API key; not using it. Set remote.workspaceId to a different value for this account.",
+    );
+  }
+}
+
+/**
+ * Fingerprint of the server and credential a remote mirror belongs to (never
+ * the credential itself). Null without a credential: nothing can be bound.
+ */
+export function knowledgeAccount(
+  config: Pick<ServerConfig, "serverUrl" | "apiKey" | "installationCredential">,
+): string | null {
+  const credential = config.apiKey || config.installationCredential;
+  if (!credential) return null;
+  return createHash("sha256").update(`${config.serverUrl}\0${credential}`).digest("hex").slice(0, 32);
+}
 
 export type KnowledgeRevisionResult = {
   id: string;
@@ -965,8 +1001,18 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       .prepare("SELECT rowid FROM knowledge WHERE id = ? AND workspace_id = ?")
       .get(id, this.workspaceId) as { rowid: number } | undefined;
     if (!row) throw new Error("Knowledge item not found");
+    const remoteId = this.remoteIdFor(id);
     this.db.prepare("DELETE FROM knowledge_revision WHERE knowledge_id = ?").run(id);
     this.db.prepare("DELETE FROM knowledge_evidence WHERE knowledge_id = ?").run(id);
+    this.db.prepare("DELETE FROM knowledge_use WHERE knowledge_id = ?").run(id);
+    this.db.prepare("DELETE FROM knowledge_conflict WHERE knowledge_id = ?").run(id);
+    // Queued links are filed under their source; drop the ones pointing at this note too.
+    this.db
+      .prepare(
+        `DELETE FROM knowledge_pending_queue WHERE workspace_id = ? AND operation = 'link'
+           AND (json_extract(payload, '$.toKnowledgeId') IN (?, ?) OR json_extract(payload, '$.fromKnowledgeId') IN (?, ?))`,
+      )
+      .run(this.workspaceId, id, remoteId, id, remoteId);
     this.db
       .prepare("DELETE FROM knowledge_link WHERE from_knowledge_id = ? OR to_knowledge_id = ?")
       .run(id, id);
@@ -1141,13 +1187,21 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     // Anchors hash the working tree, which may move between replays of one
     // operation. expectedRevision is a precondition, not content: the hosted
     // path sets its own when mirroring, and a retry must still match.
-    const {
-      operationId: _operationId,
-      codeAnchors: _codeAnchors,
-      expectedRevision: _expectedRevision,
-      ...payload
-    } = input;
-    return this.withOperation(input.operationId, payload, () => this.reviseUncached(input));
+    return this.withOperation(input.operationId, reviseHashed(input), () => this.reviseUncached(input));
+  }
+
+  /**
+   * Record a hosted revision the mirror did not apply (it was not the next
+   * revision), so an offline retry of the same operation replays the hosted
+   * result instead of applying stale content on top of newer synced content.
+   */
+  recordHostedRevision(input: ReviseKnowledgeInput, result: KnowledgeRevisionResult) {
+    if (!input.operationId || !isOperationId(input.operationId)) return;
+    this.db
+      .prepare(
+        "INSERT OR IGNORE INTO knowledge_operations (operation_id, workspace_id, payload_hash, result_json, created_at) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(input.operationId, this.workspaceId, payloadHash(reviseHashed(input)), JSON.stringify(result), nowIso());
   }
 
   private async reviseUncached(input: ReviseKnowledgeInput): Promise<KnowledgeRevisionResult> {
@@ -1480,6 +1534,14 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
    * never overwritten by the header-only feed.
    */
   /** The last applied feed position for this workspace. */
+  /** The account this partition is bound to, or null when unbound. */
+  boundAccount(): string | null {
+    const row = this.db
+      .prepare("SELECT account FROM knowledge_sync_state WHERE workspace_id = ?")
+      .get(this.workspaceId) as { account: string | null } | undefined;
+    return row?.account ?? null;
+  }
+
   /**
    * Bind this partition's queue, mirror and feed cursor to one server account
    * (a fingerprint, never the credential). The first caller binds it; false
@@ -1755,6 +1817,9 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
   private readonly repositoryId?: string;
   private readonly mirror: LocalKnowledgeBackend;
 
+  /** Server + credential fingerprint; the mirror is bound to it on first write or successful call. */
+  private readonly account: string | null;
+
   constructor(config: ServerConfig) {
     this.trpc = createTrpcClient(config) as KnowledgeTrpcClient;
     this.repositoryId = config.repositoryId || undefined;
@@ -1764,6 +1829,26 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       repositoryId: this.repositoryId,
       installationId: config.installationId || undefined,
     });
+    this.account = knowledgeAccount(config);
+    // The server picks the workspace from the credential, not from config: a
+    // mirror filled or queued under one account is never read, queued into,
+    // flushed or pulled under another.
+    const bound = this.mirror.boundAccount();
+    if (this.account && bound && bound !== this.account) {
+      this.mirror.close();
+      throw new KnowledgeAccountMismatchError();
+    }
+  }
+
+  /** Bind the mirror to this account; called once the server answered or a write is queued. */
+  private bind() {
+    if (this.account) this.mirror.claimAccount(this.account);
+  }
+
+  /** Queue a write for the outbox; queued writes belong to the account that made them. */
+  private queue(...args: Parameters<LocalKnowledgeBackend["queuePending"]>) {
+    this.bind();
+    return this.mirror.queuePending(...args);
   }
 
   close() {
@@ -1818,6 +1903,7 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     };
     try {
       const result = await this.trpc.knowledge.remember.mutate(payload);
+      this.bind();
       const mirror = await this.mirror.remember({ ...input, originId, remoteId: result.id });
       this.mirror.setRemoteId(originId, result.id);
       return {
@@ -1828,7 +1914,7 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       };
     } catch (error) {
       const local = await this.mirror.remember({ ...input, originId });
-      this.mirror.queuePending("remember", payload, { knowledgeId: local.id, originId });
+      this.queue("remember", payload, { knowledgeId: local.id, originId });
       return {
         ...local,
         queued: true,
@@ -1852,6 +1938,7 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     let result: KnowledgeRevisionResult;
     try {
       result = await this.trpc.knowledge.revise.mutate(payload);
+      this.bind();
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       const localId = this.mirror.localIdFor(input.id);
@@ -1860,14 +1947,14 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       // a transport outage must not block a correction.
       try {
         const local = await this.mirror.revise({ ...input, id: localId });
-        this.mirror.queuePending("sync", payload, { knowledgeId: localId });
+        this.queue("sync", payload, { knowledgeId: localId });
         return {
           ...local,
           queued: true,
           warning: `Remote revision queued locally: ${reason}`,
         } as KnowledgeRevisionResult & { queued: boolean; warning: string };
       } catch {
-        this.mirror.queuePending("sync", payload, { knowledgeId: localId });
+        this.queue("sync", payload, { knowledgeId: localId });
         throw new Error(`Remote knowledge revision queued locally: ${reason}`);
       }
     }
@@ -1884,7 +1971,9 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         codeAnchors: result.codeAnchors ?? input.codeAnchors,
       });
     } catch {
-      // Not mirrored, or the mirror is at another revision.
+      // Not mirrored, or the mirror is at another revision: sync repairs it,
+      // and a retry of this operation must replay rather than apply.
+      this.mirror.recordHostedRevision({ ...input, id: this.mirror.localIdFor(input.id) }, result);
     }
     return result;
   }
@@ -1943,7 +2032,7 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     } catch {
       const localInput = { ...input, knowledgeId: this.mirror.localIdFor(input.knowledgeId) };
       const local = await this.mirror.recordUse(localInput);
-      this.mirror.queuePending("record_use", input, { knowledgeId: localInput.knowledgeId });
+      this.queue("record_use", input, { knowledgeId: localInput.knowledgeId });
       return {
         ...local,
         reuseRecommendation: {
@@ -1976,7 +2065,7 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     } catch {
       const localInput = { ...input, knowledgeId: this.mirror.localIdFor(input.knowledgeId) };
       const local = await this.mirror.reportConflict(localInput);
-      this.mirror.queuePending("report_conflict", input, { knowledgeId: localInput.knowledgeId });
+      this.queue("report_conflict", input, { knowledgeId: localInput.knowledgeId });
       return {
         ...local,
         reuseRecommendation: {
@@ -2007,7 +2096,7 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         toKnowledgeId: this.mirror.localIdFor(input.toKnowledgeId),
       };
       const local = await this.mirror.link(localInput);
-      this.mirror.queuePending("link", payload, { knowledgeId: localInput.fromKnowledgeId });
+      this.queue("link", payload, { knowledgeId: localInput.fromKnowledgeId });
       return local;
     });
   }
@@ -2021,6 +2110,7 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       cursor: input.cursor ?? (this.mirror.lastSyncSeq() > 0 ? String(this.mirror.lastSyncSeq()) : undefined),
       limit: input.limit ?? 50,
     });
+    this.bind();
     // The mirror is updated before the page is returned so callers can safely
     // checkpoint nextCursor knowing the local fallback has converged through
     // the same boundary.
