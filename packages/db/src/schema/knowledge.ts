@@ -94,7 +94,7 @@ export const knowledge = pgTable(
     title: text("title").notNull(),
     summary: text("summary"),
     currentRevision: integer("current_revision").notNull().default(1),
-    /** Sync feed position (plan §3.11); a trigger moves it on every update (migration 0015). */
+    /** Sync feed position (plan §3.11); reassigned at commit on every insert/update, so seq order is commit order (migration 0015). */
     seq: bigserial("seq", { mode: "number" }),
     /** Self-reported applicability: true blocks reuse without quarantining. */
     incompatible: boolean("incompatible").notNull().default(false),
