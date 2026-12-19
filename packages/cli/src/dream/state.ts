@@ -80,6 +80,8 @@ export type BatchSession = {
   title: string | null;
   branch: string | null;
   startedAt: string | null;
+  /** Session working directory; relative paths in its tool calls resolve against it. */
+  cwd: string | null;
 };
 
 export type Batch = {
@@ -159,7 +161,13 @@ export function nextBatch(
   const sessions: BatchSession[] = [];
   for (const id of new Set(messages.map((m) => m.sessionId))) {
     const row = sessionRows.get(id) as
-      | { harness: string; title: string | null; branch: string | null; started_at: string | null }
+      | {
+          harness: string;
+          title: string | null;
+          branch: string | null;
+          started_at: string | null;
+          cwd: string | null;
+        }
       | undefined;
     sessions.push({
       id,
@@ -167,6 +175,7 @@ export function nextBatch(
       title: row?.title ?? null,
       branch: row?.branch ?? null,
       startedAt: row?.started_at ?? null,
+      cwd: row?.cwd ?? null,
     });
   }
   return { repo, messages, sessions, toSeq: messages[messages.length - 1]!.ingestSeq, chars };

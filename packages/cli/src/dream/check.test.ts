@@ -19,7 +19,7 @@ const batch: Batch = {
       text: "Use --frozen-lockfile.",
     },
   ],
-  sessions: [{ id: "a", harness: "claude", title: null, branch: null, startedAt: null }],
+  sessions: [{ id: "a", harness: "claude", title: null, branch: null, startedAt: null, cwd: null }],
   toSeq: 1,
 } as Batch;
 

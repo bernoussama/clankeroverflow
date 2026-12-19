@@ -1,6 +1,14 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
-import { INDEX_MAX_BYTES, memoryIndexPath, type IndexLayer } from "../dream/paths";
+import Database from "better-sqlite3";
+
+import {
+  INDEX_MAX_BYTES,
+  memoryIndexPath,
+  personalKnowledgeDbPath,
+  type IndexLayer,
+} from "../dream/paths";
+import { anchorsChanged, parseAnchors } from "../mcp/code-anchors";
 import { repoKey } from "../sessions/repo-key";
 
 const HEADER =
@@ -30,16 +38,66 @@ function clipToBytes(text: string, max: number) {
 }
 
 /**
+ * Drop index lines (`... (mem:<id>)`) whose note is anchored to code that has
+ * changed since, checked in `cwd`'s checkout. Index files are written ahead
+ * of time (dream, background refresh); this keeps a fix from being injected
+ * after the code it fixed moved on. Only the listed notes are looked up. Any
+ * store error leaves the text as is.
+ */
+export function dropChangedNotes(text: string, dbPath: string, cwd: string): string {
+  if (!text || !existsSync(dbPath)) return text;
+  const idOf = (line: string) => /\(mem:([^)\s]+)\)\s*$/.exec(line)?.[1];
+  const lines = text.split("\n");
+  const ids = [...new Set(lines.map(idOf).filter((id): id is string => !!id))];
+  if (ids.length === 0) return text;
+  let db: Database.Database | undefined;
+  try {
+    db = new Database(dbPath, { readonly: true, fileMustExist: true });
+    const rows = db
+      .prepare(
+        `SELECT id, code_anchors FROM knowledge
+          WHERE code_anchors != '[]' AND id IN (SELECT value FROM json_each(?))`,
+      )
+      .all(JSON.stringify(ids)) as Array<{ id: string; code_anchors: string }>;
+    const changed = new Set(
+      rows.filter((row) => anchorsChanged(parseAnchors(row.code_anchors), cwd)).map((row) => row.id),
+    );
+    if (changed.size === 0) return text;
+    return lines
+      .filter((line) => {
+        const id = idOf(line);
+        return !id || !changed.has(id);
+      })
+      .join("\n")
+      .trim();
+  } catch {
+    return text;
+  } finally {
+    db?.close();
+  }
+}
+
+/**
  * SessionStart context for the repo containing `cwd`: the personal and team
  * index files under a short header, within INDEX_MAX_BYTES combined. Empty when
  * neither file exists. Reads two small files and runs one `git rev-parse`; no
  * network and no model.
  */
-export function readMemoryContext(home: string, cwd: string, repo = repoKey(cwd)): string {
+export function readMemoryContext(
+  home: string,
+  cwd: string,
+  repo = repoKey(cwd),
+  /** Local store behind the team index (config.localDbPath); its code-changed notes are dropped too. */
+  teamDbPath?: string,
+): string {
   if (!repo || !cwd) return "";
+  const team = read(memoryIndexPath(home, repo, "team"));
   const sections: Array<[IndexLayer, string]> = [
-    ["team", read(memoryIndexPath(home, repo, "team"))],
-    ["personal", read(memoryIndexPath(home, repo, "personal"))],
+    ["team", teamDbPath ? dropChangedNotes(team, teamDbPath, cwd) : team],
+    [
+      "personal",
+      dropChangedNotes(read(memoryIndexPath(home, repo, "personal")), personalKnowledgeDbPath(home), cwd),
+    ],
   ];
   const present = sections.filter(([, text]) => text);
   if (present.length === 0) return "";
