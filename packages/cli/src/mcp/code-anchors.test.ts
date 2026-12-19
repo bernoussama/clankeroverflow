@@ -141,6 +141,10 @@ describe("anchorFiles / anchorsChanged", () => {
     expect(remoteIdentity("ssh://git@github.com/acme/app.git")).toBe(id);
     expect(remoteIdentity("/srv/repos/app.git")).toBeNull();
     expect(remoteIdentity("file:///srv/repos/app.git")).toBeNull();
+    expect(remoteIdentity("file:/home/alice/app")).toBeNull();
+    // Only each scheme's own default port is dropped.
+    expect(remoteIdentity("ssh://git@git.acme.dev:22/acme/app")).toBe("git.acme.dev/acme/app");
+    expect(remoteIdentity("ssh://git@git.acme.dev:443/acme/app")).toBe("git.acme.dev:443/acme/app");
   });
 
   test("a changed hit loses three places; fresh hits win ties", () => {

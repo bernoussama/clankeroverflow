@@ -8,8 +8,9 @@
 -- row a fresh seq at commit time, under a transaction lock, so seq order is
 -- commit order. The lock is held only from that point to the end of the
 -- commit, and the holder touches only rows it already locked, so a waiter
--- cannot deadlock against it. All knowledge commits are serialized for that
--- short window.
+-- cannot deadlock against it. (SET CONSTRAINTS ... IMMEDIATE would fire it
+-- early and break that; nothing uses it.) All knowledge commits are
+-- serialized for that short window.
 DROP TRIGGER IF EXISTS knowledge_bump_seq ON "knowledge";
 --> statement-breakpoint
 DROP FUNCTION IF EXISTS knowledge_bump_seq();

@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, expect, test } from "vitest";
 
-import { runCodeStaleness } from "./code-staleness";
+import { alternateUrl, runCodeStaleness } from "./code-staleness";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -37,4 +37,10 @@ test("flags exactly the replayed fixes whose files changed later, per git", asyn
     changedReachable: { relevance: 1, default: 1 },
     freshReachable: { relevance: 2, default: 2 },
   });
+});
+
+test("the eval's other machine writes the same remote in the other syntax", () => {
+  expect(alternateUrl("https://github.com/acme/app")).toBe("git@github.com:acme/app");
+  expect(alternateUrl("git@github.com:acme/app")).toBe("https://github.com/acme/app");
+  expect(alternateUrl("ssh://git@github.com/acme/app")).toBe("https://github.com/acme/app");
 });

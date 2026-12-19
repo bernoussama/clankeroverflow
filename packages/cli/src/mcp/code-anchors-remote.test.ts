@@ -84,9 +84,17 @@ vi.mock("./trpc", () => ({
         },
       },
       search: { query: async () => (down(), server.item ? [server.item] : []) },
-      sync: {
-        query: async () => {
+      get: {
+        query: async (input: Record<string, unknown>) => {
           down();
+          server.calls.push({ op: "get", input });
+          return { item: { ...server.item, id: input.id }, content: null, evidence: [], links: [] };
+        },
+      },
+      sync: {
+        query: async (input: Record<string, unknown>) => {
+          down();
+          server.calls.push({ op: "sync", input });
           const page = server.pages.shift() ?? { items: [], hasMore: false };
           return { ...page, nextCursor: undefined };
         },
@@ -109,7 +117,7 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
 });
 
-const configAt = (dir: string) =>
+const configAt = (dir: string, overrides: Record<string, unknown> = {}) =>
   ({
     mode: "remote",
     serverUrl: "http://127.0.0.1:1",
@@ -118,6 +126,7 @@ const configAt = (dir: string) =>
     installationId: "agent",
     repositoryId: "",
     localDbPath: join(dir, "mirror.sqlite"),
+    ...overrides,
   }) as never;
 const backendAt = (dir: string) => createKnowledgeBackend(configAt(dir), "remote");
 /** The mirror database behind a remote backend at `dir`. */
@@ -255,4 +264,95 @@ test("sync pulls every feed page into the mirror, with anchors other machines sa
   writeFileSync(join(b, "db.ts"), "pool 99\n");
   expect(mirror.listForIndex({ limit: 10 })).toEqual([]);
   mirror.close();
+});
+
+const tempRoot = () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "clanker-remote-sync-")));
+  directories.push(root);
+  return root;
+};
+const feedNote = (id: string, seq: number, extra: Record<string, unknown> = {}) => ({
+  ...hostedNote,
+  id,
+  originId: id,
+  seq,
+  title: `Fix ${id}`,
+  codeAnchors: [],
+  ...extra,
+});
+
+test("the feed is pulled whole, and tombstones and incompatible flags reach the mirror", async () => {
+  const data = join(tempRoot(), "data");
+  server.pages = [{ items: [feedNote("n1", 1), feedNote("n2", 2)], hasMore: false }];
+  await syncKnowledgeMirror(configAt(data, { repositoryId: "repo-a" }));
+  // The cursor covers the whole workspace, so the feed is never filtered by repository.
+  expect(server.calls.find((call) => call.op === "sync")!.input).not.toHaveProperty("repositoryId");
+
+  const mirror = mirrorAt(data);
+  const n1 = mirror.localIdFor("n1");
+  mirror.queuePending("record_use", { knowledgeId: n1 }, { knowledgeId: n1 });
+  mirror.close();
+  server.pages = [
+    {
+      items: [
+        feedNote("n1", 3, { title: "", deletedAt: "2026-12-02T00:00:00.000Z" }),
+        feedNote("n2", 4, { incompatible: true }),
+      ],
+      hasMore: false,
+    },
+  ];
+  await syncKnowledgeMirror(configAt(data));
+  const after = mirrorAt(data);
+  // The hosted delete purged the body and the queued write, like a local delete.
+  expect(after.listPending()).toEqual([]);
+  await expect(after.get(n1)).rejects.toThrow();
+  expect(after.listForIndex({ limit: 10 })).toEqual([]);
+  after.close();
+});
+
+test("a replayed hosted revision does not overwrite newer synced content", async () => {
+  const data = join(tempRoot(), "data");
+  const backend = backendAt(data);
+  await backend.remember(fix);
+  // Another machine revised the note twice; this mirror synced revision 3.
+  server.pages = [{ items: [feedNote("remote-1", 5, { originId: undefined, title: "Pool v3", currentRevision: 3 })], hasMore: false }];
+  await backend.sync!({});
+  // A retry of an older hosted revise returns revision 2.
+  await backend.revise({ id: "remote-1", ...fix, title: "Pool v2" });
+  const mirror = mirrorAt(data);
+  expect(mirror.list()[0]).toMatchObject({ title: "Pool v3", currentRevision: 3 });
+  mirror.close();
+  backend.close?.();
+});
+
+test("a mirror filled under one API key is not synced under another", async () => {
+  const data = join(tempRoot(), "data");
+  await syncKnowledgeMirror(configAt(data));
+  await expect(syncKnowledgeMirror(configAt(data, { apiKey: "other" }))).rejects.toThrow(/another server or API key/);
+  expect(server.calls.filter((call) => call.op === "sync")).toHaveLength(1);
+});
+
+test("opening a synced note by its mirror id asks the server for its remote id", async () => {
+  const data = join(tempRoot(), "data");
+  server.pages = [{ items: [feedNote("n1", 1)], hasMore: false }];
+  await syncKnowledgeMirror(configAt(data));
+  const mirror = mirrorAt(data);
+  const localId = mirror.localIdFor("n1");
+  mirror.close();
+  expect(localId).not.toBe("n1");
+  const backend = backendAt(data);
+  await backend.get(localId);
+  expect(server.calls.find((call) => call.op === "get")!.input.id).toBe("n1");
+  backend.close?.();
+});
+
+test("only one flush can claim a queued write", () => {
+  const data = join(tempRoot(), "data");
+  const a = mirrorAt(data);
+  const b = mirrorAt(data);
+  const id = a.queuePending("remember", { title: "x" });
+  expect(a.claimPending(id)).toBe(true);
+  expect(b.claimPending(id)).toBe(false);
+  a.close();
+  b.close();
 });

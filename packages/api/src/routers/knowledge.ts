@@ -1192,6 +1192,7 @@ export const knowledgeRouter = router({
           updatedAt: schema.knowledge.updatedAt,
           deletedAt: schema.knowledge.deletedAt,
           codeAnchors: schema.knowledge.codeAnchors,
+          incompatible: schema.knowledge.incompatible,
         })
         .from(schema.knowledge)
         .where(

@@ -62,11 +62,13 @@ function files(repo: string, paths: string[], sha: string) {
   }
   return out;
 }
-/** The same remote in the other syntax: https://host/path <-> git@host:path. */
-function alternateUrl(url: string) {
+/** The same remote in the other syntax: https://host/path <-> git@host:path (ssh:// on port 22 -> https). */
+export function alternateUrl(url: string) {
   const https = /^https?:\/\/(?:[^@/]+@)?([^/:]+)\/(.+)$/.exec(url);
   if (https) return `git@${https[1]}:${https[2]}`;
-  const scp = /^(?:[^@/\s]+@)?([^:/\s]{2,}):(.+)$/.exec(url);
+  const ssh = /^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::22)?\/(.+)$/.exec(url);
+  if (ssh) return `https://${ssh[1]}/${ssh[2]}`;
+  const scp = /^(?:[^@/\s]+@)?([^:/\s]{2,}):(?!\/\/)(.+)$/.exec(url);
   return scp ? `https://${scp[1]}/${scp[2]}` : url;
 }
 

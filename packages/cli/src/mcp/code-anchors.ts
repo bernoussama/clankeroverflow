@@ -30,13 +30,21 @@ function git(dir: string, args: string[]): string | null {
 
 /** Hosts whose repository paths are case-insensitive, so case is folded there. */
 const CASE_INSENSITIVE_HOSTS = new Set(["github.com", "gitlab.com", "bitbucket.org"]);
-const DEFAULT_PORTS = new Set(["", "22", "80", "443"]);
+/** Ports dropped from the identity, per scheme: only the scheme's own default. */
+const DEFAULT_PORT: Record<string, string> = {
+  "ssh:": "22",
+  "git+ssh:": "22",
+  "ssh+git:": "22",
+  "git:": "9418",
+  "http:": "80",
+  "https:": "443",
+};
 
 function identity(host: string, port: string, path: string): string | null {
   const h = host.toLowerCase();
   const p = path.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "");
   if (!h || !p) return null;
-  const id = `${h}${DEFAULT_PORTS.has(port) ? "" : `:${port}`}/${CASE_INSENSITIVE_HOSTS.has(h) ? p.toLowerCase() : p}`;
+  const id = `${h}${port ? `:${port}` : ""}/${CASE_INSENSITIVE_HOSTS.has(h) ? p.toLowerCase() : p}`;
   return /^[a-z0-9.-]+(?::\d{1,5})?(?:\/[A-Za-z0-9._~+-]+)+$/.test(id) ? id : null;
 }
 
@@ -49,13 +57,14 @@ function identity(host: string, port: string, path: string): string | null {
 export function remoteIdentity(url: string): string | null {
   const trimmed = url.trim().replace(/\/+$/, "");
   if (/^[A-Za-z]:[\\/]/.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("\\")) return null;
+  if (/^file:/i.test(trimmed)) return null;
   // scp-like `[user@]host:path` (a one-letter "host" would be a Windows drive).
   const scp = /^(?:[^@/\s]+@)?([^:/\s]{2,}):(?!\/\/)(.+)$/.exec(trimmed);
   if (scp) return identity(scp[1]!, "", scp[2]!);
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === "file:") return null;
-    return identity(parsed.hostname, parsed.port, decodeURIComponent(parsed.pathname));
+    const port = parsed.port === DEFAULT_PORT[parsed.protocol] ? "" : parsed.port;
+    return identity(parsed.hostname, port, decodeURIComponent(parsed.pathname));
   } catch {
     return null;
   }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 
@@ -79,6 +80,25 @@ export async function syncKnowledgeMirror(
   config: ServerConfig,
 ): Promise<{ pushed: number; remaining: number; pulled: number } | null> {
   if (config.mode !== "remote" || !config.apiKey) return null;
+  // The server picks the workspace from the credential, not from config, so
+  // a mirror filled under one account must not be flushed or pulled under
+  // another.
+  const account = createHash("sha256")
+    .update(`${config.serverUrl}\0${config.apiKey}`)
+    .digest("hex")
+    .slice(0, 32);
+  const store = new LocalKnowledgeBackend({ dbPath: config.localDbPath, workspaceId: config.workspaceId || "local" });
+  let owned: boolean;
+  try {
+    owned = store.claimAccount(account);
+  } finally {
+    store.close();
+  }
+  if (!owned) {
+    throw new Error(
+      "The local knowledge mirror belongs to another server or API key; not syncing it. Set remote.workspaceId to a different value for this account.",
+    );
+  }
   const backend = createKnowledgeBackend(config, "remote");
   try {
     const outbox = (await backend.syncPending?.()) ?? { synced: 0, remaining: 0 };

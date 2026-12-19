@@ -566,13 +566,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     this.ledger = new EvidenceLedger(this.db);
     this.staleInFlightMs = config.staleInFlightMs ?? 60_000;
     this.checkoutDir = config.checkoutDir;
-    // An interrupted flush must be retryable after the next process starts.
-    // In-flight is a transient execution marker, not a terminal queue state.
-    this.db
-      .prepare(
-        "UPDATE knowledge_pending_queue SET status = 'pending', updated_at = ? WHERE workspace_id = ? AND status = 'in_flight'",
-      )
-      .run(nowIso(), this.workspaceId);
+    // In-flight claims are not reset here: another process may be flushing
+    // them right now. listPending reclaims claims once they are stale.
   }
 
   close() {
@@ -642,6 +637,22 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           ORDER BY created_at ASC`,
       )
       .all(this.workspaceId) as KnowledgePendingRecord[];
+  }
+
+  /**
+   * Atomically claim one queued write for this flush. False when another
+   * process (capture, `clanker sync`, an MCP server) claimed or finished it.
+   */
+  claimPending(id: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `UPDATE knowledge_pending_queue
+              SET status = 'in_flight', attempts = attempts + 1, last_error = NULL, updated_at = ?
+            WHERE id = ? AND workspace_id = ? AND status IN ('pending', 'failed')`,
+        )
+        .run(nowIso(), id, this.workspaceId).changes === 1
+    );
   }
 
   markPending(id: string, status: KnowledgePendingRecord["status"], error?: unknown) {
@@ -943,30 +954,31 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   async delete(id: string): Promise<{ id: string; deleted: true }> {
     // Purge content, revisions, evidence, links, and queued payloads; keep a
     // minimal tombstone so sync peers learn of the removal.
-    const write = this.db.transaction(() => {
-      const row = this.db
-        .prepare("SELECT rowid FROM knowledge WHERE id = ? AND workspace_id = ?")
-        .get(id, this.workspaceId) as { rowid: number } | undefined;
-      if (!row) throw new Error("Knowledge item not found");
-      this.db.prepare("DELETE FROM knowledge_revision WHERE knowledge_id = ?").run(id);
-      this.db.prepare("DELETE FROM knowledge_evidence WHERE knowledge_id = ?").run(id);
-      this.db
-        .prepare("DELETE FROM knowledge_link WHERE from_knowledge_id = ? OR to_knowledge_id = ?")
-        .run(id, id);
-      this.db.prepare("DELETE FROM knowledge_fts WHERE rowid = ?").run(row.rowid);
-      this.db
-        .prepare(
-          "DELETE FROM knowledge_pending_queue WHERE knowledge_id = ? AND workspace_id = ?",
-        )
-        .run(id, this.workspaceId);
-      this.db
-        .prepare(
-          "UPDATE knowledge SET title = '', summary = NULL, source_digest = '', code_anchors = '[]', deleted_at = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
-        )
-        .run(nowIso(), nowIso(), id, this.workspaceId);
-    });
+    const write = this.db.transaction(() => this.purge(id, nowIso()));
     write.immediate();
     return { id, deleted: true };
+  }
+
+  /** Reduce a note to a tombstone; call inside a transaction. Shared by delete and synced tombstones. */
+  private purge(id: string, deletedAt: string) {
+    const row = this.db
+      .prepare("SELECT rowid FROM knowledge WHERE id = ? AND workspace_id = ?")
+      .get(id, this.workspaceId) as { rowid: number } | undefined;
+    if (!row) throw new Error("Knowledge item not found");
+    this.db.prepare("DELETE FROM knowledge_revision WHERE knowledge_id = ?").run(id);
+    this.db.prepare("DELETE FROM knowledge_evidence WHERE knowledge_id = ?").run(id);
+    this.db
+      .prepare("DELETE FROM knowledge_link WHERE from_knowledge_id = ? OR to_knowledge_id = ?")
+      .run(id, id);
+    this.db.prepare("DELETE FROM knowledge_fts WHERE rowid = ?").run(row.rowid);
+    this.db
+      .prepare("DELETE FROM knowledge_pending_queue WHERE knowledge_id = ? AND workspace_id = ?")
+      .run(id, this.workspaceId);
+    this.db
+      .prepare(
+        "UPDATE knowledge SET title = '', summary = NULL, source_digest = '', code_anchors = '[]', deleted_at = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
+      )
+      .run(deletedAt, nowIso(), id, this.workspaceId);
   }
 
   async search(input: SearchKnowledgeInput): Promise<KnowledgeSearchResult[]> {
@@ -1126,8 +1138,15 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   }
 
   async revise(input: ReviseKnowledgeInput): Promise<KnowledgeRevisionResult> {
-    // Anchors hash the working tree, which may move between replays of one operation.
-    const { operationId: _operationId, codeAnchors: _codeAnchors, ...payload } = input;
+    // Anchors hash the working tree, which may move between replays of one
+    // operation. expectedRevision is a precondition, not content: the hosted
+    // path sets its own when mirroring, and a retry must still match.
+    const {
+      operationId: _operationId,
+      codeAnchors: _codeAnchors,
+      expectedRevision: _expectedRevision,
+      ...payload
+    } = input;
     return this.withOperation(input.operationId, payload, () => this.reviseUncached(input));
   }
 
@@ -1461,6 +1480,25 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
    * never overwritten by the header-only feed.
    */
   /** The last applied feed position for this workspace. */
+  /**
+   * Bind this partition's queue, mirror and feed cursor to one server account
+   * (a fingerprint, never the credential). The first caller binds it; false
+   * when it is already bound to another account, so queued writes and cached
+   * notes of one workspace never flush into or mix with another's.
+   */
+  claimAccount(account: string): boolean {
+    this.db
+      .prepare(
+        `INSERT INTO knowledge_sync_state (workspace_id, last_seq, updated_at, account) VALUES (?, 0, ?, ?)
+         ON CONFLICT(workspace_id) DO UPDATE SET account = COALESCE(knowledge_sync_state.account, excluded.account)`,
+      )
+      .run(this.workspaceId, nowIso(), account);
+    const row = this.db
+      .prepare("SELECT account FROM knowledge_sync_state WHERE workspace_id = ?")
+      .get(this.workspaceId) as { account: string | null };
+    return row.account === account;
+  }
+
   lastSyncSeq(): number {
     const row = this.db
       .prepare("SELECT last_seq FROM knowledge_sync_state WHERE workspace_id = ?")
@@ -1515,8 +1553,9 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
               `INSERT INTO knowledge
                  (id, origin_id, remote_id, workspace_id, scope, repository_id, kind, status,
                   title, summary, current_revision, source_digest, source_ref, source_validity,
-                  source_observed_at, source_valid_until, deleted_at, created_at, updated_at, code_anchors)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                  source_observed_at, source_valid_until, deleted_at, created_at, updated_at, code_anchors,
+                  incompatible)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               localId,
@@ -1539,6 +1578,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
               createdAt,
               updatedAt,
               item.deletedAt ? "[]" : (codeAnchors ?? "[]"),
+              item.incompatible ? 1 : 0,
             );
         } else {
           this.db
@@ -1548,7 +1588,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
                  kind = ?, status = ?, title = ?, summary = ?, current_revision = ?,
                  source_digest = ?, source_ref = ?, source_validity = ?, source_observed_at = ?,
                  source_valid_until = ?, deleted_at = ?, updated_at = ?,
-                 code_anchors = CASE WHEN ? IS NOT NULL THEN '[]' ELSE COALESCE(?, code_anchors) END
+                 code_anchors = CASE WHEN ? IS NOT NULL THEN '[]' ELSE COALESCE(?, code_anchors) END,
+                 incompatible = COALESCE(?, incompatible)
                WHERE id = ? AND workspace_id = ?`,
             )
             .run(
@@ -1570,9 +1611,17 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
               updatedAt,
               item.deletedAt ?? null,
               codeAnchors,
+              item.incompatible === undefined ? null : item.incompatible ? 1 : 0,
               localId,
               this.workspaceId,
             );
+        }
+
+        // A hosted delete purges the mirrored body, history and queued writes
+        // exactly as a local delete does; no revision or search entry is kept.
+        if (item.deletedAt) {
+          this.purge(localId, item.deletedAt);
+          continue;
         }
 
         const revision = this.db
@@ -1824,17 +1873,18 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     }
     // Apply the hosted revision to the mirror under the same operation id, with
     // the server's anchors, so the session index sees it now and an offline
-    // retry of this operation replays instead of re-anchoring. A note that is
-    // not mirrored yet arrives with the next sync.
+    // retry of this operation replays instead of re-anchoring. Only when it is
+    // the mirror's next revision: a replayed older revision must not land on
+    // top of newer synced content. Anything else is left to sync.
     try {
       await this.mirror.revise({
         ...input,
         id: this.mirror.localIdFor(input.id),
-        expectedRevision: undefined,
+        expectedRevision: result.revision - 1,
         codeAnchors: result.codeAnchors ?? input.codeAnchors,
       });
     } catch {
-      // Not mirrored, or the mirror is behind; sync repairs it.
+      // Not mirrored, or the mirror is at another revision.
     }
     return result;
   }
@@ -1862,8 +1912,9 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
   }
 
   get(id: string, includeHistory = true) {
+    // Team index entries carry mirror ids; the server knows the note by its remote id.
     return this.trpc.knowledge.get
-      .query({ id, includeHistory })
+      .query({ id: this.mirror.remoteIdFor(id), includeHistory })
       .then((detail) => ({ ...detail, item: this.markCodeChanged([detail.item])[0]! }))
       .catch(() => this.mirror.get(this.mirror.localIdFor(id), includeHistory));
   }
@@ -1961,13 +2012,13 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     });
   }
 
-  async sync(input: { cursor?: string; limit?: number; repositoryId?: string }) {
+  async sync(input: { cursor?: string; limit?: number }) {
     const result = await this.trpc.knowledge.sync.query({
-      ...input,
       // Resume from the last applied feed position unless the caller pins a
-      // cursor explicitly.
+      // cursor explicitly. The cursor covers the whole workspace, so the feed
+      // is never filtered by repository: a filtered page would move the cursor
+      // past other repositories' notes. Reads filter locally.
       cursor: input.cursor ?? (this.mirror.lastSyncSeq() > 0 ? String(this.mirror.lastSyncSeq()) : undefined),
-      repositoryId: input.repositoryId ?? this.repositoryId,
       limit: input.limit ?? 50,
     });
     // The mirror is updated before the page is returned so callers can safely
@@ -1986,8 +2037,10 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     });
     let synced = 0;
     const warnings: string[] = [];
+    let attempted = 0;
     for (const item of due) {
-      this.mirror.markPending(item.id, "in_flight");
+      if (!this.mirror.claimPending(item.id)) continue;
+      attempted += 1;
       try {
         const payload = JSON.parse(item.payload) as Record<string, unknown>;
         if (item.operation === "remember") {
@@ -2029,7 +2082,7 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       }
     }
     return {
-      attempted: due.length,
+      attempted,
       synced,
       remaining: this.mirror.listPending().length,
       warnings,
