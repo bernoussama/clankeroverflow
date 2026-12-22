@@ -3,14 +3,13 @@ import { join } from "node:path";
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 
-import { databaseReachable, git, startService, type Machine, type Service } from "./harness";
+import { git, startService, type Machine, type Service } from "./harness";
 
-const reachable = await databaseReachable();
 /** SYNC_SEEDS=5-40 runs a longer random soak. */
 const [firstSeed = 1, lastSeed = 4] = (process.env.SYNC_SEEDS ?? "1-4").split("-").map(Number);
 const seeds = Array.from({ length: lastSeed - firstSeed + 1 }, (_, i) => firstSeed + i);
 
-describe.skipIf(!reachable)("memory across machines", { timeout: 60_000 }, () => {
+describe("memory across machines", { timeout: 60_000 }, () => {
   let service: Service;
   let laptop: Machine;
   let desktop: Machine;
@@ -157,6 +156,28 @@ describe.skipIf(!reachable)("memory across machines", { timeout: 60_000 }, () =>
       { revision: 2, title: "v2", uses: 0 },
       { revision: 3, title: "v3", uses: 1 },
     ]);
+  });
+
+  test("starting an agent sends what was saved offline and fetches the rest", async () => {
+    const { id } = await (await desktop.agent()).remember("from the desktop");
+    laptop.offline();
+    await (await laptop.agent()).remember("from a plane");
+    laptop.online();
+    const agent = await laptop.agent(undefined, { process: true });
+    await expect
+      .poll(
+        () =>
+          laptop
+            .mirror()
+            .filter((note) => note.id)
+            .map((note) => note.title),
+        { timeout: 20_000 },
+      )
+      .toHaveLength(2);
+    expect(await (await desktop.agent()).search("plane")).toHaveLength(1);
+    laptop.offline();
+    expect((await (await laptop.agent()).get(id)).content).toBe("from the desktop");
+    expect((await agent.get(id)).content).toBe("from the desktop");
   });
 
   test("offline edits that conflict become one linked copy; neither text is lost", async () => {

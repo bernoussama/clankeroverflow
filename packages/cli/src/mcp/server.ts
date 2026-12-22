@@ -24,6 +24,7 @@ import { registerMemoryTools } from "./memory-tools";
 import { createKnowledgeBackend, type KnowledgeBackend } from "./knowledge.js";
 import { safeErrorMessage, sanitizeForLog } from "./sanitize.js";
 import { registerSessionTools } from "./session-tools.js";
+import { syncKnowledgeMirror } from "../memory/team-index";
 import { currentRepo, spawnCapture } from "../sessions/run.js";
 import { openSessionsDb } from "../sessions/store.js";
 
@@ -579,4 +580,11 @@ export async function startMcpServer() {
   logger.info("mcp_server_started", { transport: "stdio" });
   // Backfill in a separate process so the synchronous scan never blocks tool calls.
   spawnCapture(config);
+  // Send what was saved offline and fetch what others saved; tools work meanwhile.
+  syncKnowledgeMirror(config).then(
+    (result) => {
+      for (const warning of result?.warnings ?? []) logger.warn("memory_sync", { warning });
+    },
+    (error) => logger.warn("memory_sync_failed", { error: sanitizeForLog(error) }),
+  );
 }

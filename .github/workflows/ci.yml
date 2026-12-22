@@ -18,6 +18,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: clankeroverflow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -51,3 +65,8 @@ jobs:
         run: pnpm run build --filter=...[origin/${{ github.base_ref }}]
       - name: Test (affected)
         run: pnpm run test --filter=...[origin/${{ github.base_ref }}]
+      - name: Test sync and storage against Postgres
+        run: |
+          pnpm --filter @clankeroverflow/db run test:integration
+          pnpm --filter @clankeroverflow/api run test:contract
+          pnpm --filter @clankeroverflow/cli run test:sync

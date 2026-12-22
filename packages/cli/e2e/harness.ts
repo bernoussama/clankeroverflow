@@ -35,21 +35,6 @@ const baseUrl =
 const databaseUrl = (name: string) =>
   Object.assign(new URL(baseUrl), { pathname: `/${name}` }).href;
 
-export async function databaseReachable() {
-  const pool = new Pool({ connectionString: baseUrl, max: 1, connectionTimeoutMillis: 5_000 });
-  try {
-    await pool.query("SELECT 1");
-    return true;
-  } catch (error) {
-    // CI provides a database, so there a missing one is a failure, not a skip.
-    if (process.env.REQUIRE_DATABASE) throw error;
-    console.warn(`[sync e2e] database unreachable, skipping: ${String(error)}`);
-    return false;
-  } finally {
-    await pool.end();
-  }
-}
-
 export type Note = {
   item: {
     id: string;
