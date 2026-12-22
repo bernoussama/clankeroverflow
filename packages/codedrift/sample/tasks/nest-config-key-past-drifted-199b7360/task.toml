@@ -1,0 +1,31 @@
+schema_version = "1.4"
+artifacts = ["/answer/answer.json"]
+
+[task]
+name = "codedrift/nest-config-key-past-drifted-199b7360"
+description = "Answer a question about nestjs/nest when shared notes may predate a code change."
+keywords = ["memory", "code-drift", "config_key", "past", "drifted"]
+
+[metadata]
+repo = "nestjs/nest"
+kind = "config_key"
+mode = "past"
+scenario = "drifted"
+arm = "log-search"
+question_commit = "614d1ac7eacef022da050adba2408810a8a1b408"
+
+[agent]
+timeout_sec = 600.0
+# The answer is public on GitHub, so the agent may reach its model and nothing else.
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+
+[verifier]
+timeout_sec = 60.0
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 2048
+storage_mb = 10240

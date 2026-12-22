@@ -1,0 +1,31 @@
+schema_version = "1.4"
+artifacts = ["/answer/answer.json"]
+
+[task]
+name = "codedrift/fastapi-signature-unseen-late-sync-5066632f"
+description = "Answer a question about fastapi/fastapi when shared notes may predate a code change."
+keywords = ["memory", "code-drift", "signature", "unseen", "late_sync"]
+
+[metadata]
+repo = "fastapi/fastapi"
+kind = "signature"
+mode = "unseen"
+scenario = "late_sync"
+arm = "log-search"
+question_commit = "beb0cbab7dbca4808a2947d1930aaee5095eba31"
+
+[agent]
+timeout_sec = 600.0
+# The answer is public on GitHub, so the agent may reach its model and nothing else.
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+
+[verifier]
+timeout_sec = 60.0
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 2048
+storage_mb = 10240

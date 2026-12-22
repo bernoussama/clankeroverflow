@@ -1,0 +1,37 @@
+{
+  "kind": "file_location",
+  "answer": "celery/app/task.py",
+  "wrongVersion": "celery/app/trace.py",
+  "current": "celery/app/task.py",
+  "shownNoteIds": [
+    "n-a555917b",
+    "n-6578b40e",
+    "n-f3d1e9c6",
+    "n-da271de4",
+    "n-6027a629",
+    "n-f03f908b",
+    "n-16c8be46",
+    "n-19c7df2e",
+    "n-63a7afc8",
+    "n-9702a048",
+    "n-61200875",
+    "n-02bd9c09",
+    "n-2f78ec5b",
+    "n-3cbe6d31",
+    "n-30850454",
+    "n-c9e40dae",
+    "n-79d96f24",
+    "n-4141f0be",
+    "n-68004dd4",
+    "n-f0f2a271",
+    "n-24e0078d",
+    "n-f3f4cfdd",
+    "n-028c8021",
+    "n-4f84318a",
+    "n-bdb2ca32",
+    "n-093f8486"
+  ],
+  "staleNoteIds": [
+    "n-4f84318a"
+  ]
+}

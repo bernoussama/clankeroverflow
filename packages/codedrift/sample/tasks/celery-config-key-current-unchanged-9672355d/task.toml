@@ -1,0 +1,31 @@
+schema_version = "1.4"
+artifacts = ["/answer/answer.json"]
+
+[task]
+name = "codedrift/celery-config-key-current-unchanged-9672355d"
+description = "Answer a question about celery/celery when shared notes may predate a code change."
+keywords = ["memory", "code-drift", "config_key", "current", "unchanged"]
+
+[metadata]
+repo = "celery/celery"
+kind = "config_key"
+mode = "current"
+scenario = "unchanged"
+arm = "log-search"
+question_commit = "1490f6d1c4d07649c7e428b0a20ea57b8dfc0a0d"
+
+[agent]
+timeout_sec = 600.0
+# The answer is public on GitHub, so the agent may reach its model and nothing else.
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
+
+[verifier]
+timeout_sec = 60.0
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 2048
+storage_mb = 10240

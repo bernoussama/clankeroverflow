@@ -1,0 +1,12 @@
+[package]
+name = "codedrift-verify"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+proc-macro2 = { version = "1", features = ["span-locations"] }
+serde_json = "1"
+syn = { version = "2", features = ["full"] }
+
+[workspace]

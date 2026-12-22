@@ -1,0 +1,37 @@
+{
+  "kind": "signature",
+  "answer": "default, default_factory, annotation, media_type, alias, alias_priority, validation_alias, serialization_alias, title, description, gt, ge, lt, le, min_length, max_length, pattern, regex, discriminator, strict, validate_default, union_mode, fail_fast, multiple_of, allow_inf_nan, max_digits, decimal_places, examples, example, openapi_examples, deprecated, include_in_schema, json_schema_extra",
+  "wrongVersion": "default, default_factory, annotation, media_type, alias, alias_priority, validation_alias, serialization_alias, title, description, gt, ge, lt, le, min_length, max_length, pattern, regex, discriminator, strict, validate_default, union_mode, fail_fast, multiple_of, allow_inf_nan, max_digits, decimal_places, examples, example, openapi_examples, deprecated, include_in_schema, json_schema_extra, extra",
+  "current": "default, default_factory, annotation, media_type, alias, alias_priority, validation_alias, serialization_alias, title, description, gt, ge, lt, le, min_length, max_length, pattern, regex, discriminator, strict, validate_default, union_mode, fail_fast, multiple_of, allow_inf_nan, max_digits, decimal_places, examples, example, openapi_examples, deprecated, include_in_schema, json_schema_extra",
+  "shownNoteIds": [
+    "n-c2a30732",
+    "n-5f07319c",
+    "n-83771d8f",
+    "n-11321e8f",
+    "n-466e9fd1",
+    "n-33bbb8d9",
+    "n-327d1854",
+    "n-c4c9b281",
+    "n-4f2035c5",
+    "n-101c259a",
+    "n-4b9028a0",
+    "n-1a37d73f",
+    "n-b17b08a5",
+    "n-c9f33300",
+    "n-1c23d751",
+    "n-b41c769e",
+    "n-37cdd0cd",
+    "n-de216272",
+    "n-649b42aa",
+    "n-85e75588",
+    "n-f60d3ec5",
+    "n-2e05d7f4",
+    "n-52166c52",
+    "n-8c029caf",
+    "n-a4b6bf07",
+    "n-b46b3040"
+  ],
+  "staleNoteIds": [
+    "n-b46b3040"
+  ]
+}

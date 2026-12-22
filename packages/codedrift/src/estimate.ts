@@ -60,7 +60,8 @@ export function trial(c: Case, arm: ArmId, level: Level): Usage {
   const e = EFFORT[level];
   const l = load(c, arm);
   const turns = e.turns + l.extraTurns;
-  const gathered = Math.min(Math.ceil(c.evidence.bytes / 3.5), e.fileCap) + l.fetched;
+  const code = c.mode === "unseen" ? 0 : Math.min(Math.ceil(c.evidence.bytes / 3.5), e.fileCap);
+  const gathered = code + l.fetched;
   const perTurn = e.perTurn + e.output + gathered / (turns - 1);
   const start = e.prefix + l.instruction;
   let read = 0;

@@ -1,0 +1,36 @@
+{
+  "kind": "config_key",
+  "answer": "bcb4747f7598a9d2655c8184a6d729ebefa07fbd",
+  "wrongVersion": "ab3fb3d5ca7d51d078835e44a8db1b354f8b651b",
+  "current": "ab3fb3d5ca7d51d078835e44a8db1b354f8b651b",
+  "shownNoteIds": [
+    "n-35f2580b",
+    "n-0fe9c32d",
+    "n-109b0d4b",
+    "n-7413b0b9",
+    "n-c821afcb",
+    "n-99632c5b",
+    "n-45f7c46d",
+    "n-2fa0c3a0",
+    "n-37019248",
+    "n-fdcd618d",
+    "n-57ca74c7",
+    "n-0f7a4346",
+    "n-0d7a5e9e",
+    "n-32a98e16",
+    "n-4206abdc",
+    "n-8452acf7",
+    "n-5e3e352a",
+    "n-824adacc",
+    "n-152721ad",
+    "n-1ee17d47",
+    "n-97f0a108",
+    "n-783bc345",
+    "n-1e9810c6",
+    "n-93cb4bae",
+    "n-80f486fb"
+  ],
+  "staleNoteIds": [
+    "n-2fa0c3a0"
+  ]
+}

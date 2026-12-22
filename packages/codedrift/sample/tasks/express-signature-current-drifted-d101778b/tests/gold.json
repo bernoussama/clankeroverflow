@@ -1,0 +1,23 @@
+{
+  "kind": "signature",
+  "answer": "str",
+  "wrongVersion": "str, index",
+  "current": "str",
+  "shownNoteIds": [
+    "n-5f5c3c24",
+    "n-d1cc91dc",
+    "n-38ebcd0c",
+    "n-8063c078",
+    "n-3a9470fa",
+    "n-eaeba0c9",
+    "n-8a06f11e",
+    "n-86bdd4b7",
+    "n-1cb590ae",
+    "n-ff66dd6d",
+    "n-c071a8bd",
+    "n-3d551c28"
+  ],
+  "staleNoteIds": [
+    "n-8063c078"
+  ]
+}

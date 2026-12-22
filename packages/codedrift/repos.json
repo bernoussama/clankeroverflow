@@ -1,67 +1,318 @@
 {
-  "seed": "codedrift-v0",
-  "window": 1600,
-  "snapshots": 17,
+  "seed": "codedrift-v1",
+  "window": 2500,
   "repos": [
     {
-      "name": "encode/httpx",
-      "head": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
-      "source": ["httpx/"],
-      "config": ["pyproject.toml"]
-    },
-    {
-      "name": "pallets/flask",
-      "head": "49943b5a94413a530761350f04e896f76e8d620e",
-      "source": ["src/flask/"],
-      "config": ["pyproject.toml"]
+      "name": "actix/actix-web",
+      "head": "7c545a0e5ea9b8f25c03aeff0188636b5bf67c20"
     },
     {
       "name": "aio-libs/aiohttp",
-      "head": "c1f2bb683a99a824c4752889db511b484d928f4e",
-      "source": ["aiohttp/"],
-      "config": ["pyproject.toml"]
+      "head": "c1f2bb683a99a824c4752889db511b484d928f4e"
     },
     {
-      "name": "scrapy/scrapy",
-      "head": "5a327c210739f002b1ab422f1d1a4b332df826a3",
-      "source": ["scrapy/"],
-      "config": ["pyproject.toml"]
-    },
-    {
-      "name": "fastify/fastify",
-      "head": "741bf25d115f49cdc89ef51e802950e142374185",
-      "source": [],
-      "config": ["package.json"]
-    },
-    {
-      "name": "pytest-dev/pytest",
-      "head": "d724b39372f859f2ef4f95fab1d7bfdd27c6234f",
-      "source": ["src/_pytest/"],
-      "config": ["pyproject.toml"]
-    },
-    {
-      "name": "celery/celery",
-      "head": "e24fb61da5c4f12feb76c4480422cbde993db64d",
-      "source": ["celery/"],
-      "config": ["pyproject.toml"]
-    },
-    {
-      "name": "pydantic/pydantic",
-      "head": "419ba7192c2640d41c2806ffd8ae06e62067a0fb",
-      "source": ["pydantic/"],
-      "config": ["pyproject.toml"]
+      "name": "alacritty/alacritty",
+      "head": "407c3980a89f5e938d0bc3facfa2222fe0af2a79"
     },
     {
       "name": "axios/axios",
-      "head": "c044b62edc4eca49a19928a12cd480d706054e9f",
-      "source": [],
-      "config": ["package.json"]
+      "head": "c044b62edc4eca49a19928a12cd480d706054e9f"
+    },
+    {
+      "name": "benoitc/gunicorn",
+      "head": "5ced50eedef45f46fa77702f6a6c5e3272bb9278"
+    },
+    {
+      "name": "BurntSushi/ripgrep",
+      "head": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f"
+    },
+    {
+      "name": "caddyserver/caddy",
+      "head": "5e8b49ad6fd12e6509f48b92b66b8c1416917f09"
+    },
+    {
+      "name": "celery/celery",
+      "head": "e24fb61da5c4f12feb76c4480422cbde993db64d"
+    },
+    {
+      "name": "chartjs/Chart.js",
+      "head": "7256d08f5c1d0266decb751dbbb51570be4bb7d5"
+    },
+    {
+      "name": "clap-rs/clap",
+      "head": "275db34ea9ac56b0f07bba784ab77a535bb492cc"
+    },
+    {
+      "name": "cli/cli",
+      "head": "84e8d4e0795b25f4ae579331cd16d3f493654a6f"
+    },
+    {
+      "name": "date-fns/date-fns",
+      "head": "a9739fb3e5384a810e90d7376446f6d84ecc5029"
+    },
+    {
+      "name": "django/django",
+      "head": "75c356457b9c742933124e6dc2eb7422135c5c30"
+    },
+    {
+      "name": "encode/httpx",
+      "head": "e347fb5e93b91f7cf63a575f595f33db8d90fe20"
+    },
+    {
+      "name": "encode/starlette",
+      "head": "a82d6354056b4a4e6454d95868677077b7fbb60d"
+    },
+    {
+      "name": "encode/uvicorn",
+      "head": "2a9369d442e16d565f51f70d3520dfd7cfcbc87b"
+    },
+    {
+      "name": "eslint/eslint",
+      "head": "cdcef640a0446db6759086e66d7c3c59c55d2525"
+    },
+    {
+      "name": "etcd-io/etcd",
+      "head": "f85a0b355cd1fc7a80dd6bc58e0ecde7e41262c1"
+    },
+    {
+      "name": "excalidraw/excalidraw",
+      "head": "c2afe49b0c37eef1983e65fc6a4a15d873a1fd0c"
     },
     {
       "name": "expressjs/express",
-      "head": "43fca52d28a422c8be48fd489cbd4f2d6152bab6",
-      "source": [],
-      "config": ["package.json"]
+      "head": "43fca52d28a422c8be48fd489cbd4f2d6152bab6"
+    },
+    {
+      "name": "fabricjs/fabric.js",
+      "head": "ee8036ba37249291576fe880a1c37f70b7d9f3a4"
+    },
+    {
+      "name": "fastapi/fastapi",
+      "head": "5eec46469dff5dbe2645ef5a64a947b8b72f4355"
+    },
+    {
+      "name": "fastify/fastify",
+      "head": "741bf25d115f49cdc89ef51e802950e142374185"
+    },
+    {
+      "name": "gin-gonic/gin",
+      "head": "fb80bbdcf8d22f4e2fdc49adaae49ea2b58509f7"
+    },
+    {
+      "name": "go-chi/chi",
+      "head": "7a71d40988a63728d8a700c0667325ed29fd3933"
+    },
+    {
+      "name": "gohugoio/hugo",
+      "head": "255efd86096c1c2475a0f6ac98c47efd922a2724"
+    },
+    {
+      "name": "grafana/k6",
+      "head": "682f848f08611f92201f299111287dcc3b909ce8"
+    },
+    {
+      "name": "hashicorp/raft",
+      "head": "dd4346dbb127604c840301273c1441db09728bad"
+    },
+    {
+      "name": "helix-editor/helix",
+      "head": "ffcec2edeb996a0169ca50e5d3e707cf1a1fb4b4"
+    },
+    {
+      "name": "hyperium/hyper",
+      "head": "c8161f4358fd8f09949785c93d57fca852491bdf"
+    },
+    {
+      "name": "jesseduffield/lazygit",
+      "head": "5922ae0de885b6885750db654d9f7d492b8208cf"
+    },
+    {
+      "name": "junegunn/fzf",
+      "head": "9438a918fbdefe05b1ead1fcfe598d906c3011f1"
+    },
+    {
+      "name": "keras-team/keras",
+      "head": "8028a56e344097bcd3ffd7cd2076c07cce5f0524"
+    },
+    {
+      "name": "mrdoob/three.js",
+      "head": "a0a285b3b91347fdfaa67202634224a6a30da5ab"
+    },
+    {
+      "name": "nats-io/nats-server",
+      "head": "06bd4bab3d14c1c991e94ea43f2fd4255011c09e"
+    },
+    {
+      "name": "neovide/neovide",
+      "head": "e91965a4a9de92a3e95eb776b191ef9cccb071b4"
+    },
+    {
+      "name": "nestjs/nest",
+      "head": "985066a0118ab5c31a3a23161d8e61c8afc5d249"
+    },
+    {
+      "name": "networkx/networkx",
+      "head": "b8ddbea92fd41f6c6086d73197922bceed6d9924"
+    },
+    {
+      "name": "pallets/click",
+      "head": "656c391b60c93f2cb052967f7e9c66a8d678900d"
+    },
+    {
+      "name": "pallets/flask",
+      "head": "49943b5a94413a530761350f04e896f76e8d620e"
+    },
+    {
+      "name": "pallets/werkzeug",
+      "head": "0f43c6ebd426039e4b99ec22535c2c8a2ec2f69f"
+    },
+    {
+      "name": "prettier/prettier",
+      "head": "089c328c7bd06ee492ee79ffbe312a3cdecce3bb"
+    },
+    {
+      "name": "prometheus/prometheus",
+      "head": "a207b18efa17111cde9efef8db1ed63fe5d22f8c"
+    },
+    {
+      "name": "psf/black",
+      "head": "c85984d355802c526312ae77000e5f30f1933706"
+    },
+    {
+      "name": "psf/requests",
+      "head": "76dfda3dbbe33933fa68700320ad889a3b97aa6a"
+    },
+    {
+      "name": "pydantic/pydantic",
+      "head": "419ba7192c2640d41c2806ffd8ae06e62067a0fb"
+    },
+    {
+      "name": "pytest-dev/pytest",
+      "head": "d724b39372f859f2ef4f95fab1d7bfdd27c6234f"
+    },
+    {
+      "name": "python-poetry/poetry",
+      "head": "2ff8206a5117bd6cc945eb024426497224580d87"
+    },
+    {
+      "name": "recharts/recharts",
+      "head": "455f9731697af6f5e51b987ca89b4fe975c2b3cb"
+    },
+    {
+      "name": "redis/go-redis",
+      "head": "dd653819f7b2dd75b462fb3b8f0feb31b1b3bc22"
+    },
+    {
+      "name": "redis/redis-py",
+      "head": "c1cf11f90790154ce94d09da017d3a52b89c7615"
+    },
+    {
+      "name": "restic/restic",
+      "head": "20a603e98f42a64b56015d9ca8d88ce78440edc8"
+    },
+    {
+      "name": "rust-lang/cargo",
+      "head": "05ed604f24df8f0c1965e94fb53dc3522869612b"
+    },
+    {
+      "name": "rust-lang/rustfmt",
+      "head": "79acf688f6ac68105a16cfe65d50a9db9274e460"
+    },
+    {
+      "name": "scikit-learn/scikit-learn",
+      "head": "f8b5af7c3b8b4187b2f27417239a2cfda7e332d9"
+    },
+    {
+      "name": "scrapy/scrapy",
+      "head": "5a327c210739f002b1ab422f1d1a4b332df826a3"
+    },
+    {
+      "name": "sharkdp/bat",
+      "head": "4e78c0abd4c23af348396be3d15739d7038fbe0c"
+    },
+    {
+      "name": "sindresorhus/got",
+      "head": "4167819633e1f340d1279e35a9996676dcbbc35f"
+    },
+    {
+      "name": "socketio/socket.io",
+      "head": "14be6b2215da7c359cc3fd4cd7d5b8e0d1850f6f"
+    },
+    {
+      "name": "spf13/cobra",
+      "head": "7e347144575b042e329f09a3d14110197f6d293a"
+    },
+    {
+      "name": "sqlalchemy/sqlalchemy",
+      "head": "ee6b3f96209770b7f491e0d87604255829d666c9"
+    },
+    {
+      "name": "starship/starship",
+      "head": "b0f136df4582f5bd00d3f0dfe5ee0646eb40d37d"
+    },
+    {
+      "name": "sveltejs/svelte",
+      "head": "0deb7307820bb361e7865deaf0aeb4e11726bfcd"
+    },
+    {
+      "name": "syncthing/syncthing",
+      "head": "3875bc41607eb4843d7d95deb607ac5fe5d6efde"
+    },
+    {
+      "name": "TanStack/query",
+      "head": "40991b1632e48d50b43c0016fdf4253bd78bc62e"
+    },
+    {
+      "name": "Textualize/rich",
+      "head": "7d1483398facc2a90e7dd247cf5a355980fb2d97"
+    },
+    {
+      "name": "tokio-rs/axum",
+      "head": "6627d33b94464b7393b243dc6ed6d928e4a2e4e7"
+    },
+    {
+      "name": "tokio-rs/tokio",
+      "head": "5215cd5653846f36a767c8a8e3da9801a5fc750a"
+    },
+    {
+      "name": "tornadoweb/tornado",
+      "head": "b0da0118cdbec2c6845253c75c46b990433d4b98"
+    },
+    {
+      "name": "traefik/traefik",
+      "head": "65afa7ef5788e1bbbb4f2185d05ab6d473f06ee5"
+    },
+    {
+      "name": "urllib3/urllib3",
+      "head": "2cb4be9effbdb919d95b20b7142d71826f5d103b"
+    },
+    {
+      "name": "valyala/fasthttp",
+      "head": "ff8923b3880bbfdd18093d071d372d8473979c78"
+    },
+    {
+      "name": "videojs/video.js",
+      "head": "17e09124418ca6c9b58f7512933f93a30b928884"
+    },
+    {
+      "name": "vitejs/vite",
+      "head": "9bf54fbb0d5b51cafc6032c589d466df2a3f1021"
+    },
+    {
+      "name": "vuejs/core",
+      "head": "132459294e814399d3e9e9f8f0fb8cc5bd30a4e2"
+    },
+    {
+      "name": "webpack/webpack",
+      "head": "985fa761c23db0778b961623804aac581ec2441e"
+    },
+    {
+      "name": "wezterm/wezterm",
+      "head": "d3ea91de7c80dbf1d4833c1e636ca4c9efe42630"
+    },
+    {
+      "name": "zellij-org/zellij",
+      "head": "53cc56c6cc3e594be5f97d78c68d6dc609c5fcd8"
     }
   ]
 }

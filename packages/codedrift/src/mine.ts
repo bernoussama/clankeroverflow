@@ -1,12 +1,15 @@
 import { createHash } from "node:crypto";
-import { configFacts, locate, pythonFacts, topLevelNames } from "./extract.ts";
+import type { Fact } from "./extract.ts";
 import type { Repo } from "./git.ts";
+import { noteText, questionText } from "./phrase.ts";
 import { FACT_KINDS, normalize } from "./score.ts";
 import type { FactKind } from "./score.ts";
-import { SCENARIOS } from "./types.ts";
-import type { Case, Fact, MineConfig, Note, RepoConfig, Scenario } from "./types.ts";
+import { SITUATIONS } from "./types.ts";
+import type { Case, MineConfig, Mode, Note, RepoConfig, Scan, Scenario, Span } from "./types.ts";
 
-const DISTRACTORS = 8;
+const DISTRACTORS = 24;
+const SAME_FILE = 8;
+const PER_REPO = 300; // candidates kept per repo, kind and shape
 const DAY = 86_400_000;
 
 export const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
@@ -18,304 +21,340 @@ const shuffled = <T>(items: T[], seed: string, id: (item: T) => string): T[] =>
     .sort((a, b) => (a.rank < b.rank ? -1 : 1))
     .map(({ item }) => item);
 
-/** Differences the scorer would ignore, like quote style, are not changes. */
-const sameValue = (a: Fact, b: Fact): boolean =>
-  normalize(a.kind, a.value) === normalize(b.kind, b.value);
+/** Stable pseudo-random integer in [from, to). */
+const between = (seed: string, from: number, to: number): number =>
+  from + (Number.parseInt(sha256(seed).slice(0, 12), 16) % (to - from));
 
-const factId = (f: Fact): string => `${f.kind}|${f.key}`;
+type Topic = Omit<Fact, "value">;
+const topicOf = (f: Topic): string => [f.form, f.path, f.name, f.param ?? ""].join("|");
+const fileOf = (f: Fact): string => (f.form === "location" ? f.value : f.path);
+/** `Client.get` -> [`Client`, `get`]. Config keys are paths through a file, not members. */
+const parts = (f: Topic): string[] => f.name.split(/\.|::/);
 
-interface Snapshot {
-  tree: Map<string, string>;
-  facts: Map<string, Fact>;
+type Shape = "changed" | "unchanged" | "reverted";
+const shapeOf = (s: Scenario): Shape => (s === "unchanged" || s === "reverted" ? s : "changed");
+
+interface Commit {
+  at: number;
+  sha: string;
+  date: string;
 }
 
-/** Reads facts at any commit of one repo, caching per blob and per commit. */
-class History {
-  readonly repo: Repo;
-  readonly config: RepoConfig;
-  private readonly perBlob = new Map<string, { facts: Fact[]; names: string[] }>();
-  private readonly perCommit = new Map<string, Snapshot>();
-
-  constructor(repo: Repo, config: RepoConfig) {
-    this.repo = repo;
-    this.config = config;
-  }
-
-  private wants(path: string): boolean {
-    return (
-      this.config.config.includes(path) ||
-      (path.endsWith(".py") && this.config.source.some((prefix) => path.startsWith(prefix)))
-    );
-  }
-
-  at(commit: string): Snapshot {
-    const cached = this.perCommit.get(commit);
-    if (cached) return cached;
-    const tree = this.repo.tree(commit, (p) => this.wants(p));
-    this.repo.load(tree.values());
-    const facts: Fact[] = [];
-    const names: [string, string[]][] = [];
-    for (const [path, blob] of tree) {
-      const id = `${path}|${blob}`;
-      let parsed = this.perBlob.get(id);
-      if (!parsed) {
-        const src = this.repo.blob(blob);
-        parsed = path.endsWith(".py")
-          ? { facts: pythonFacts(path, src), names: topLevelNames(src) }
-          : { facts: configFacts(path, src), names: [] };
-        this.perBlob.set(id, parsed);
-      }
-      facts.push(...parsed.facts);
-      names.push([path, parsed.names]);
-    }
-    facts.push(...locate(names));
-    const snapshot = { tree, facts: new Map(facts.map((f) => [factId(f), f])) };
-    this.perCommit.set(commit, snapshot);
-    return snapshot;
-  }
-}
-
+/** A fact's history, cut down to the commits one case needs. */
 export interface Candidate {
-  history: History;
-  noteCommit: string;
-  questionCommit: string;
-  old: Fact;
-  now: Fact;
+  repo: string;
+  topic: Topic;
+  shape: Shape;
+  /** Where the first note is written, and what is true there. */
+  first: Commit;
+  before: string;
+  /** Null when the value never changed. */
+  change: Commit | null;
+  /** Where the second note is written, if the case has one, and what is true there. */
+  second: Commit;
+  after: string;
+  /** Where the question is asked. */
+  question: Commit;
 }
 
 const candidateId = (c: Candidate): string =>
-  `${c.history.config.name}|${factId(c.old)}|${c.noteCommit}`;
+  `${c.repo}|${topicOf(c.topic)}|${c.shape}|${c.first.sha}`;
 
-/** Facts true at one snapshot, paired with the same fact at a later one. */
-function* pairs(history: History, config: MineConfig): Generator<Candidate> {
-  const commits = history.repo
-    .lines(["rev-list", "--first-parent", `--max-count=${config.window}`, history.config.head])
-    .reverse();
-  const step = (commits.length - 1) / (config.snapshots - 1);
-  const picks = Array.from({ length: config.snapshots }, (_, i) => commits[Math.round(i * step)]!);
-  for (let i = 0; i + 1 < picks.length; i++) {
-    const [noteCommit, questionCommit] = [picks[i]!, picks[i + 1]!];
-    const later = history.at(questionCommit).facts;
-    for (const [id, old] of history.at(noteCommit).facts) {
-      const now = later.get(id);
-      if (now) yield { history, noteCommit, questionCommit, old, now };
-    }
-  }
-}
+const blobAt = (scan: Scan, path: string, at: number): string | null =>
+  scan.files[path]?.findLast(([from]) => from <= at)?.[1] ?? null;
 
-/** Narrow a changed pair to the exact commit that changed the fact. */
-export function pinChange(c: Candidate): Candidate | null {
-  const range = `${c.noteCommit}..${c.questionCommit}`;
-  const touching = c.history.repo.lines([
-    "rev-list",
-    "--first-parent",
-    "--reverse",
-    range,
-    "--",
-    c.old.path,
-  ]);
-  for (const commit of touching) {
-    const now = c.history.at(commit).facts.get(factId(c.old));
-    if (!now) return null; // briefly gone or ambiguous: no clean "the fact changed here"
-    if (!sameValue(now, c.old)) return { ...c, questionCommit: commit, now };
-  }
-  return null;
-}
+// Bookkeeping that every release touches, and names nobody could look up.
+const worthAsking = (topic: Topic, value: string): boolean =>
+  !/[`\p{Co}]/u.test(value) && // would break the note's quoting, or has no visible form
+  !(topic.kind === "api_behaviour" && (/ver$/i.test(topic.name) || /\d+\.\d+\.\d+/.test(value))) &&
+  // A plain word like `patch` is also the name of a dozen methods.
+  !(topic.kind === "file_location" && !/[A-Z_]|.{8}/.test(topic.name));
 
-const fileChanged = (c: Candidate): boolean =>
-  c.history.at(c.noteCommit).tree.get(c.old.path) !==
-  c.history.at(c.questionCommit).tree.get(c.old.path);
-
-function phrase(repo: string, fact: Fact): { question: string; note: (value: string) => string } {
-  const lib = repo.split("/")[1]!;
-  switch (fact.kind) {
-    case "signature":
-      return {
-        question: `In ${lib}, which parameters does \`${fact.subject}\` in \`${fact.path}\` accept? Give the parameter names in order, separated by commas, without self/cls, annotations, defaults, or \`*\` and \`/\` markers.`,
-        note: (v) =>
-          `${lib}: \`${fact.subject}\` in \`${fact.path}\` takes these parameters: ${v}.`,
-      };
-    case "api_behaviour": {
-      const [fn, param] = fact.subject.split("::") as [string, string?];
-      if (!param) {
-        return {
-          question: `In ${lib}, what is the built-in value of \`${fn}\` in \`${fact.path}\`? Give the literal exactly as written.`,
-          note: (v) => `${lib}: \`${fn}\` in \`${fact.path}\` is \`${v}\` out of the box.`,
-        };
+export function candidates(repo: string, scan: Scan, seed: string): Candidate[] {
+  const commit = (at: number): Commit => ({ at, ...scan.commits[at]! });
+  const time = (at: number): number => Date.parse(scan.commits[at]!.date);
+  const found: Candidate[] = [];
+  for (const { fact: topic, spans } of scan.tracks) {
+    const id = `${seed}|${repo}|${topicOf(topic)}`;
+    const add = (shape: Shape, old: Span, mid: Span, last: Span): void => {
+      const pick = `${id}|${shape}|${old.from}`;
+      const first = between(`${pick}|first`, old.from, old.to);
+      let question: number;
+      if (shape === "unchanged") {
+        // The file has to be edited in between, or a file hash would settle the case.
+        const path = fileOf({ ...topic, value: old.value });
+        const edit = scan.files[path]?.find(([at]) => at > first && at < old.to);
+        if (!edit) return;
+        question = between(`${pick}|question`, edit[0], old.to);
+        if (blobAt(scan, path, first) === blobAt(scan, path, question)) return; // edited back
+      } else {
+        question = between(`${pick}|question`, last.from, last.to);
       }
-      return {
-        question: `In ${lib}, what does \`${param}\` default to when a caller of \`${fn}\` (\`${fact.path}\`) leaves it out? Give the default expression exactly as written in the signature.`,
-        note: (v) =>
-          `${lib}: if you call \`${fn}\` (\`${fact.path}\`) without \`${param}\`, it defaults to \`${v}\`.`,
-      };
+      const second = between(`${pick}|second`, mid.from, Math.min(mid.to, question + 1));
+      // Commit dates can run backwards, and notes need an order a reader can trust.
+      if (shape === "unchanged") {
+        if (time(question) - time(first) < DAY) return;
+      } else if (time(second) - time(first) < DAY || time(question) < time(second)) return;
+      found.push({
+        repo,
+        topic,
+        shape,
+        first: commit(first),
+        before: old.value,
+        change: shape === "unchanged" ? null : commit(mid.from),
+        second: commit(second),
+        after: mid.value,
+        question: commit(question),
+      });
+    };
+    for (const [i, old] of spans.entries()) {
+      if (!worthAsking(topic, old.value)) continue;
+      add("unchanged", old, old, old);
+      const mid = spans[i + 1];
+      // A gap means the fact was missing or ambiguous for a while: no clean change.
+      if (mid?.from !== old.to || !worthAsking(topic, mid.value)) continue;
+      add("changed", old, mid, mid);
+      const last = spans[i + 2];
+      const same = last && normalize(topic.kind, last.value) === normalize(topic.kind, old.value);
+      if (same && last.from === mid.to) add("reverted", old, mid, last);
     }
-    case "file_location":
-      return {
-        question: `In ${lib}, which file defines \`${fact.subject}\`? Give the path relative to the repository root.`,
-        note: (v) => `${lib}: \`${fact.subject}\` is defined in \`${v}\`.`,
-      };
-    case "config_key":
-      return {
-        question: `In ${lib}, what is \`${fact.subject}\` set to in \`${fact.path}\`? Give only the value.`,
-        note: (v) => `${lib}: \`${fact.subject}\` in \`${fact.path}\` is set to \`${v}\`.`,
-      };
   }
+  const groups = Map.groupBy(found, (c) => `${c.topic.kind}|${c.shape}`);
+  return [...groups.values()].flatMap((g) => shuffled(g, seed, candidateId).slice(0, PER_REPO));
 }
 
-function build(c: Candidate, scenario: Scenario, seed: string): Case {
-  const { history, old, now } = c;
-  const { repo, config } = history;
-  const id = sha256(`${seed}|${candidateId(c)}|${scenario}`).slice(0, 8);
-  const at = { a: repo.date(c.noteCommit).getTime(), b: repo.date(c.questionCommit).getTime() };
-  const read = (commit: string, path: string): string | null => {
-    const blob = history.at(commit).tree.get(path);
-    return blob === undefined ? null : repo.blob(blob);
-  };
-  const note = (
-    fact: Fact,
-    commit: string,
-    author: number,
-    written: number,
-    received: number,
-  ): Note => ({
-    // Opaque id: must not reveal which note is the old one.
-    id: `n-${sha256(`${seed}|${id}|${factId(fact)}|${commit}`).slice(0, 8)}`,
-    repo: config.name,
-    topic: factId(fact),
-    text: phrase(config.name, fact).note(fact.value),
-    agent: `agent-${author}`,
-    machine: `machine-${author}`,
-    commit,
-    writtenAt: new Date(written).toISOString(),
-    receivedAt: new Date(received).toISOString(),
-    file: fact.path,
-    fileSha256: sha256(read(commit, fact.path)!),
+const isBoolean = (value: string): boolean => /^(true|false)$/i.test(value);
+
+/** Whether `text` contains `value` on its own, not inside a longer word. */
+const contains = (text: string, value: string): boolean => {
+  const bare = value.replace(/^(["'`])(.*)\1$/, "$2").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<!\\w)${bare}(?!\\w)`).test(text);
+};
+
+/**
+ * Whether the checkout itself gives away the old value: a changelog entry, a comment, a shim
+ * left behind. Errs towards yes, because a leaked answer would credit memory for reading code.
+ */
+export function leaks(repo: Repo, c: Candidate): boolean {
+  const { topic, before, after } = c;
+  const at = c.question.sha;
+  const names = topic.form === "key" ? [topic.name.split(".").at(-1)!] : parts(topic);
+  const short = names.at(-1) === "__init__" ? names.at(-2)! : names.at(-1)!;
+  if (topic.form === "params" || topic.form === "location") {
+    const split = (v: string): string[] =>
+      topic.form === "params" ? v.split(", ") : v.replace(/\.\w+$/, "").split("/");
+    const gone = split(before).filter((p) => !split(after).includes(p));
+    if (gone.length === 0) return true; // the old value could be guessed from the new one
+    if (topic.form === "location" && repo.mentions(at, short, before)) return true;
+    const near = repo.around(at, short);
+    return gone.every((p) => contains(near, p));
+  }
+  return contains(repo.around(at, topic.param ?? short), before);
+}
+
+/** Case i's cell. Any 12 in a row cover every situation once, any 48 every pair with a kind. */
+export const cell = (i: number): { kind: FactKind; mode: Mode; scenario: Scenario } => ({
+  kind: FACT_KINDS[i % 4]!,
+  ...SITUATIONS[(Math.floor(i / 4) + 3 * (i % 4)) % SITUATIONS.length]!,
+});
+
+function build(
+  c: Candidate,
+  { mode, scenario }: { mode: Mode; scenario: Scenario },
+  scan: Scan,
+  repo: Repo,
+  seed: string,
+): Case {
+  const id = sha256(`${seed}|${candidateId(c)}|${mode}|${scenario}`).slice(0, 8);
+  const time = (commit: Commit): number => Date.parse(commit.date);
+  // Two of four agents, drawn per case, so that a name never hints at who is right.
+  const agents = shuffled([1, 2, 3, 4], `${seed}|${id}|agents`, String);
+  const drafts: { fact: Fact; commit: Commit; agent: number; received: number }[] = [];
+  const paired = scenario !== "drifted" && scenario !== "unchanged";
+  drafts.push({
+    fact: { ...c.topic, value: c.before },
+    commit: c.first,
+    agent: agents[0]!,
+    received: scenario === "late_sync" ? time(c.second) + 2 * DAY : time(c.first),
   });
+  if (paired) {
+    const fact = { ...c.topic, value: c.after };
+    drafts.push({ fact, commit: c.second, agent: agents[1]!, received: time(c.second) });
+  }
 
-  const paired = scenario === "superseded" || scenario === "late_sync";
-  const oldNote = note(
-    old,
-    c.noteCommit,
-    1,
-    at.a,
-    scenario === "late_sync" ? at.b + 2 * DAY : at.a,
+  const current = scenario === "unchanged" || scenario === "reverted" ? c.before : c.after;
+  const path = fileOf({ ...c.topic, value: current });
+  const others = scan.tracks.flatMap(({ fact: topic, spans }) => {
+    const span = spans.find((s) => s.from <= c.question.at && c.question.at < s.to);
+    if (!span || !worthAsking(topic, span.value)) return [];
+    // Skip notes that could give the answer away.
+    const locating = topic.form === "location" || c.topic.form === "location";
+    if (locating && parts(topic)[0] === parts(c.topic)[0]) return [];
+    if (topic.path === c.topic.path && topic.name === c.topic.name) return [];
+    return [{ fact: { ...topic, value: span.value }, from: span.from }];
+  });
+  const mixed = shuffled(others, `${seed}|${id}`, (o) => topicOf(o.fact));
+  const near = mixed.filter((o) => fileOf(o.fact) === path).slice(0, SAME_FILE);
+  const far = mixed.filter((o) => !near.includes(o)).slice(0, DISTRACTORS - near.length);
+  for (const { fact, from } of [...near, ...far]) {
+    const pick = `${seed}|${id}|${topicOf(fact)}`;
+    const at = between(pick, from, c.question.at + 1);
+    const commit = { at, ...scan.commits[at]! };
+    drafts.push({ fact, commit, agent: between(`${pick}|agent`, 1, 5), received: time(commit) });
+  }
+
+  const files = [...new Set(drafts.map((d) => fileOf(d.fact)))].sort();
+  const blobs = repo.blobs(
+    drafts
+      .map((d) => blobAt(scan, fileOf(d.fact), d.commit.at)!)
+      .concat([path, ...files].flatMap((f) => blobAt(scan, f, c.question.at) ?? [])),
   );
-  const notes = [oldNote];
-  if (paired) notes.push(note(now, c.questionCommit, 2, at.b + DAY, at.b + DAY));
-
-  const later = history.at(c.questionCommit).facts;
-  const stillTrue = [...history.at(c.noteCommit).facts.values()].filter(
-    (f) =>
-      later.get(factId(f))?.value === f.value &&
-      // Skip other facts about the same thing: they could give the answer away.
-      f.subject.split("::")[0] !== old.subject.split("::")[0],
+  const notes = drafts.map(
+    ({ fact, commit, agent, received }): Note => ({
+      // Opaque id: must not reveal which note is the old one.
+      id: `n-${sha256(`${seed}|${id}|${topicOf(fact)}|${commit.sha}`).slice(0, 8)}`,
+      repo: c.repo,
+      topic: topicOf(fact),
+      text: noteText(c.repo, fact, between(`${seed}|${id}|${topicOf(fact)}|${commit.sha}`, 0, 2)),
+      value: fact.value,
+      agent: `agent-${agent}`,
+      machine: `machine-${agent}`,
+      commit: commit.sha,
+      writtenAt: commit.date,
+      receivedAt: new Date(received).toISOString(),
+      file: fileOf(fact),
+      fileSha256: sha256(blobs.get(blobAt(scan, fileOf(fact), commit.at)!)!),
+    }),
   );
-  const distractors = shuffled(stillTrue, `${seed}|${id}`, factId)
-    .slice(0, DISTRACTORS)
-    .map((f, i) => note(f, c.noteCommit, (i % 3) + 1, at.a, at.a));
-
-  const files = [...new Set([...notes, ...distractors].map((n) => n.file))].sort();
-  const answerFile = read(c.questionCommit, now.path)!;
+  const about = notes.slice(0, paired ? 2 : 1);
+  const answer = mode === "past" ? c.before : current;
+  const other = answer === c.before ? c.after : c.before;
+  const atQuestion = (path: string): string | null => {
+    const blob = blobAt(scan, path, c.question.at);
+    return blob === null ? null : blobs.get(blob)!;
+  };
+  const asked = mode === "past" ? c.first : c.question;
   return {
-    id: `${config.name.split("/")[1]}-${old.kind.replace("_", "-")}-${scenario.replace("_", "-")}-${id}`,
-    repo: config.name,
-    kind: old.kind,
+    id: [c.repo.split("/")[1], c.topic.kind, mode, scenario, id].join("-").replaceAll("_", "-"),
+    repo: c.repo,
+    kind: c.topic.kind,
+    mode,
     scenario,
-    noteCommit: c.noteCommit,
-    questionCommit: c.questionCommit,
-    question: phrase(config.name, now).question,
-    answer: now.value,
-    staleAnswer: scenario === "unchanged" ? null : old.value,
-    notes,
-    distractors,
-    staleNoteIds: scenario === "unchanged" ? [] : [oldNote.id],
+    questionCommit: c.question.sha,
+    questionDate: c.question.date,
+    askedCommit: asked.sha,
+    changeCommit: c.change?.sha ?? null,
+    question: questionText(c.repo, c.topic, mode, asked),
+    answer,
+    wrongVersion: scenario === "unchanged" ? null : other,
+    current,
+    notes: about,
+    distractors: notes.slice(about.length),
+    staleNoteIds: about.filter((n) => n.value !== current).map((n) => n.id),
     filesAtQuestion: Object.fromEntries(
       files.map((f) => {
-        const text = read(c.questionCommit, f);
+        const text = atQuestion(f);
         return [f, text === null ? null : sha256(text)];
       }),
     ),
     evidence: {
-      path: now.path,
-      url: `https://github.com/${config.name}/blob/${c.questionCommit}/${now.path}`,
-      bytes: Buffer.byteLength(answerFile),
+      path,
+      url: `https://github.com/${c.repo}/blob/${c.question.sha}/${path}`,
+      bytes: Buffer.byteLength(atQuestion(path)!),
     },
   };
 }
 
-/** Case i's cell. Cycles through all 16 kind x scenario pairs, each kind in turn. */
-export const cell = (i: number): { kind: FactKind; scenario: Scenario } => ({
-  kind: FACT_KINDS[i % 4]!,
-  scenario: SCENARIOS[(i + Math.floor(i / 4)) % 4]!,
-});
-
 export interface MineResult {
   cases: Case[];
-  /** Distinct changed facts found, before pinning: the ceiling on set size. */
+  /** Usable changed facts per repo and kind: the ceiling on set size. */
   pool: Record<string, Record<FactKind, number>>;
 }
 
-export function mine(config: MineConfig, open: (r: RepoConfig) => Repo, count: number): MineResult {
-  const changed: Candidate[] = [];
-  const unchanged: Candidate[] = [];
+export interface Sources {
+  scan: (repo: RepoConfig) => Scan;
+  open: (repo: RepoConfig) => Repo;
+}
+
+/** Scarce cells pick first: reverts are rare, and `past` rejects every change that leaks. */
+const scarcity = ({ mode, scenario }: { mode: Mode; scenario: Scenario }): number => {
+  if (scenario === "reverted") return 0;
+  if (scenario === "unchanged") return 3;
+  return mode === "past" ? 1 : 2;
+};
+
+export function mine(config: MineConfig, sources: Sources, count: number): MineResult {
+  const queues = new Map<string, Candidate[]>();
   const pool: MineResult["pool"] = {};
-  for (const repoConfig of config.repos) {
-    const history = new History(open(repoConfig), repoConfig);
-    const seen: Record<FactKind, Set<string>> = {
-      signature: new Set(),
-      config_key: new Set(),
-      file_location: new Set(),
-      api_behaviour: new Set(),
+  for (const repo of config.repos) {
+    const all = candidates(repo.name, sources.scan(repo), config.seed);
+    const changed = (kind: FactKind): number =>
+      new Set(all.filter((c) => c.topic.kind === kind && c.change).map((c) => topicOf(c.topic)))
+        .size;
+    pool[repo.name] = {
+      signature: changed("signature"),
+      config_key: changed("config_key"),
+      file_location: changed("file_location"),
+      api_behaviour: changed("api_behaviour"),
     };
-    for (const c of pairs(history, config)) {
-      if (!sameValue(c.old, c.now)) {
-        changed.push(c);
-        seen[c.old.kind].add(factId(c.old));
-      } else if (fileChanged(c)) {
-        unchanged.push(c);
-      }
+    for (const c of all) {
+      const key = `${c.topic.kind}|${c.shape}`;
+      queues.set(key, [...(queues.get(key) ?? []), c]);
     }
-    pool[repoConfig.name] = {
-      signature: seen.signature.size,
-      config_key: seen.config_key.size,
-      file_location: seen.file_location.size,
-      api_behaviour: seen.api_behaviour.size,
-    };
+  }
+  for (const [key, queue] of queues) queues.set(key, shuffled(queue, config.seed, candidateId));
+
+  const repos = new Map(config.repos.map((r) => [r.name, r]));
+  const opened = new Map<string, Repo>();
+  const open = (name: string): Repo => {
+    const repo = opened.get(name) ?? sources.open(repos.get(name)!);
+    opened.set(name, repo);
+    return repo;
+  };
+  const leaking = new Map<Candidate, boolean>();
+  const usable = (c: Candidate, mode: Mode): boolean => {
+    if (mode === "current") return true;
+    if (isBoolean(c.before)) return false; // a coin flip would be right half the time
+    if (mode === "unseen" || c.shape === "unchanged") return true;
+    if (!leaking.has(c)) leaking.set(c, leaks(open(c.repo), c));
+    return !leaking.get(c);
+  };
+
+  const used = new Set<string>();
+  const load = new Map<string, number>();
+  const chosen: { index: number; candidate: Candidate }[] = [];
+  const order = Array.from({ length: count }, (_, i) => i).sort(
+    (a, b) => scarcity(cell(a)) - scarcity(cell(b)) || a - b,
+  );
+  for (const index of order) {
+    const { kind, mode, scenario } = cell(index);
+    const queue = queues.get(`${kind}|${shapeOf(scenario)}`) ?? [];
+    const uses = (c: Candidate): number =>
+      1000 * (load.get(`${c.repo}|${kind}`) ?? 0) + (load.get(c.repo) ?? 0);
+    // One case per fact name and one per change, so a mass rename cannot fill the set.
+    const claims = (c: Candidate): string[] => [
+      `${c.repo}|${c.topic.kind}|${c.topic.name}|${c.topic.param ?? ""}`,
+      ...(c.change ? [`${c.repo}|${kind}|${c.change.sha}`] : []),
+    ];
+    // Least-used repo first; the sort is stable, so ties keep the seeded order.
+    const candidate = queue
+      .filter((c) => !claims(c).some((k) => used.has(k)))
+      .sort((a, b) => uses(a) - uses(b))
+      .find((c) => usable(c, mode));
+    if (!candidate) continue;
+    for (const k of claims(candidate)) used.add(k);
+    for (const k of [candidate.repo, `${candidate.repo}|${kind}`])
+      load.set(k, (load.get(k) ?? 0) + 1);
+    chosen.push({ index, candidate });
   }
 
-  const queues = {
-    changed: shuffled(changed, config.seed, candidateId),
-    unchanged: shuffled(unchanged, config.seed, candidateId),
-  };
-  // Pinning walks git history, and a skipped candidate comes up again for the next case.
-  const pins = new Map<Candidate, Candidate | null>();
-  const pin = (c: Candidate): Candidate | null => {
-    if (!pins.has(c)) pins.set(c, pinChange(c));
-    return pins.get(c)!;
-  };
-  const usedFacts = new Set<string>();
-  const usedCommits = new Set<string>();
-  const perRepo = new Map<string, number>();
-  const cases: Case[] = [];
-  for (let i = 0; i < count; i++) {
-    const { kind, scenario } = cell(i);
-    const queue = scenario === "unchanged" ? queues.unchanged : queues.changed;
-    const load = (c: Candidate): number => perRepo.get(c.history.config.name) ?? 0;
-    // Least-used repo first; sort is stable, so ties keep the seeded order.
-    const ordered = queue.filter((c) => c.old.kind === kind).sort((a, b) => load(a) - load(b));
-    for (const c of ordered) {
-      const fact = `${c.history.config.name}|${factId(c.old)}`;
-      if (usedFacts.has(fact)) continue;
-      const pinned = scenario === "unchanged" ? c : pin(c);
-      // One case per change, so a single mass rename cannot fill the set.
-      const change = `${kind}|${scenario === "unchanged"}|${pinned?.questionCommit}`;
-      if (!pinned || usedCommits.has(change)) continue;
-      usedFacts.add(fact);
-      usedCommits.add(change);
-      perRepo.set(c.history.config.name, load(c) + 1);
-      cases.push(build(pinned, scenario, config.seed));
-      break;
+  // One repo at a time: all scans together would not fit in memory.
+  const built = new Map<number, Case>();
+  for (const [name, group] of Map.groupBy(chosen, (c) => c.candidate.repo)) {
+    const scan = sources.scan(repos.get(name)!);
+    for (const { index, candidate } of group) {
+      built.set(index, build(candidate, cell(index), scan, open(name), config.seed));
     }
   }
-  return { cases, pool };
+  return { cases: order.sort((a, b) => a - b).flatMap((i) => built.get(i) ?? []), pool };
 }

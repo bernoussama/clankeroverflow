@@ -88,6 +88,7 @@ export const ARMS = {
     summary: "bm25, plus a warning on notes whose cited file changed since they were written.",
     deliver: (c) => {
       const notes = bm25(c.question, sharedLog(c), TOP_K);
+      if (c.mode === "unseen") return inPrompt(notes); // no files to hash
       const changed = notes.filter((n) => c.filesAtQuestion[n.file] !== n.fileSha256);
       return inPrompt(
         notes,
@@ -104,7 +105,7 @@ export const ARMS = {
     deliver: null,
   },
   oracle: {
-    summary: "Every note about the question, with its gold stale label. The ceiling.",
+    summary: "Only the notes about the question, each with its gold label. The ceiling.",
     deliver: (c) =>
       inPrompt(
         c.notes,

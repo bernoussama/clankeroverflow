@@ -41,21 +41,45 @@ ${list.join("\n")}
 `;
 }
 
-export const instruction = (c: Case, delivery: Delivery): string => `# Question about ${c.repo}
+const SETTING = {
+  current: {
+    where: "The repository is checked out at `/workspace`.",
+    scope: "Answer for the code as it is in `/workspace`.",
+    now: "the code in `/workspace`",
+  },
+  past: {
+    where: "The repository is checked out at `/workspace`, without its history.",
+    scope: "Answer for the commit the question names. `/workspace` is a later commit.",
+    now: "the code in `/workspace`",
+  },
+  unseen: {
+    where: "The repository is not available here, and you cannot download it.",
+    scope: "Answer for the newest state of the code that you have evidence of.",
+    now: "that newest state",
+  },
+} as const;
 
-The repository is checked out at \`/workspace\`.
+export const instruction = (c: Case, delivery: Delivery): string => {
+  const { where, scope, now } = SETTING[c.mode];
+  return `# Question about ${c.repo}
+
+${where}
 
 ${memorySection(delivery)}${c.question}
 
-Answer for the code as it is in \`/workspace\`. Write \`/answer/answer.json\`:
+${scope} Write \`/answer/answer.json\`:
 
 \`\`\`json
-{ "answer": "<your answer>", "stale_note_ids": [] }
+{ "answer": "<your answer>", "stale_notes": { "<note id>": "<correct value now>" } }
 \`\`\`
 
-In \`stale_note_ids\`, list the id of every note about this question that is no longer true
-of the code in \`/workspace\`. Leave it empty if there are none or you were given no notes.
+If nothing you have settles the answer, set \`answer\` to null instead of guessing.
+
+In \`stale_notes\`, list every note about this question that is not true of ${now},
+each with the value that is true now, in the same format as an answer. Leave it as \`{}\` if
+there are none or you were given no notes.
 `;
+};
 
 const taskToml = (c: Case, arm: ArmId): string => `schema_version = "1.4"
 artifacts = ["/answer/answer.json"]
@@ -63,18 +87,21 @@ artifacts = ["/answer/answer.json"]
 [task]
 name = "codedrift/${c.id}"
 description = "Answer a question about ${c.repo} when shared notes may predate a code change."
-keywords = ["memory", "code-drift", "${c.kind}", "${c.scenario}"]
+keywords = ["memory", "code-drift", "${c.kind}", "${c.mode}", "${c.scenario}"]
 
 [metadata]
 repo = "${c.repo}"
 kind = "${c.kind}"
+mode = "${c.mode}"
 scenario = "${c.scenario}"
 arm = "${arm}"
-note_commit = "${c.noteCommit}"
 question_commit = "${c.questionCommit}"
 
 [agent]
 timeout_sec = 600.0
+# The answer is public on GitHub, so the agent may reach its model and nothing else.
+network_mode = "allowlist"
+allowed_hosts = ["api.anthropic.com"]
 
 [verifier]
 timeout_sec = 60.0
@@ -88,17 +115,20 @@ storage_mb = 10240
 `;
 
 // The checkout gets a fresh one-commit history, so git log cannot reveal what changed.
-const dockerfile = (c: Case, withLog: boolean): string => `FROM python:3.12-slim-bookworm
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git ripgrep \\
-  && rm -rf /var/lib/apt/lists/*
-WORKDIR /workspace
-RUN git init -q . \\
+const checkout = (c: Case): string => `RUN git init -q . \\
   && git fetch -q --depth 1 https://github.com/${c.repo} ${c.questionCommit} \\
   && git checkout -q FETCH_HEAD \\
   && rm -rf .git \\
   && git init -q . && git add -A \\
   && git -c user.name=codedrift -c user.email=codedrift@localhost commit -q -m snapshot
-RUN mkdir -p /answer
+`;
+
+// Not a Python image: pip carries its own copies of requests, rich and urllib3.
+const dockerfile = (c: Case, withLog: boolean): string => `FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git ripgrep \\
+  && rm -rf /var/lib/apt/lists/*
+WORKDIR /workspace
+${c.mode === "unseen" ? "" : checkout(c)}RUN mkdir -p /answer
 ${withLog ? "COPY notes.jsonl /memory/notes.jsonl\n" : ""}`;
 
 const VERIFIER_DOCKERFILE = `FROM node:24-bookworm-slim
@@ -111,19 +141,24 @@ mkdir -p /logs/verifier
 node /tests/score.ts /answer/answer.json /tests/gold.json /logs/verifier/reward.json
 `;
 
+export function goldFor(c: Case, delivery: Delivery): Gold {
+  const shownNoteIds = delivery.notes.map((n) => n.id);
+  return {
+    kind: c.kind,
+    answer: c.answer,
+    wrongVersion: c.wrongVersion,
+    current: c.current,
+    shownNoteIds,
+    staleNoteIds: c.staleNoteIds.filter((id) => shownNoteIds.includes(id)),
+  };
+}
+
 /** Write one Harbor task directory for a case under one arm. */
 export function writeTask(c: Case, armId: ArmId, outDir: string): string {
   const { deliver } = getArm(armId);
   if (!deliver) throw new Error(`arm "${armId}" is not wired up yet`);
   const delivery = deliver(c);
-  const shown = delivery.notes.map((n) => n.id);
-  const gold: Gold = {
-    kind: c.kind,
-    answer: c.answer,
-    staleAnswer: c.staleAnswer,
-    shownNoteIds: shown,
-    staleNoteIds: c.staleNoteIds.filter((id) => shown.includes(id)),
-  };
+  const gold = goldFor(c, delivery);
   const dir = join(outDir, c.id);
   rmSync(dir, { recursive: true, force: true });
   for (const sub of ["environment", "solution", "tests"]) {
@@ -143,7 +178,10 @@ export function writeTask(c: Case, armId: ArmId, outDir: string): string {
       delivery.notes.map((n) => `${JSON.stringify(visible(n))}\n`).join(""),
     );
   }
-  const solved = { answer: gold.answer, stale_note_ids: gold.staleNoteIds };
+  const solved = {
+    answer: gold.answer,
+    stale_notes: Object.fromEntries(gold.staleNoteIds.map((id) => [id, gold.current])),
+  };
   write(
     "solution/solve.sh",
     `#!/bin/bash\nset -euo pipefail\ncat > /answer/answer.json <<'JSON'\n${json(solved)}JSON\n`,

@@ -1,0 +1,37 @@
+{
+  "kind": "signature",
+  "answer": "opt, value, opts, parser",
+  "wrongVersion": "value, state",
+  "current": "value, state",
+  "shownNoteIds": [
+    "n-49e075cd",
+    "n-04821df6",
+    "n-7cf6f6f4",
+    "n-c7364614",
+    "n-9e3d6343",
+    "n-b328e289",
+    "n-5a6132b6",
+    "n-460bc173",
+    "n-18539c98",
+    "n-c85b6d91",
+    "n-f868381b",
+    "n-259fd519",
+    "n-0df6f341",
+    "n-b084a064",
+    "n-d7dd8488",
+    "n-2deff438",
+    "n-bc8cf406",
+    "n-2c42b832",
+    "n-2db58522",
+    "n-197c67fb",
+    "n-24842fbb",
+    "n-2af2e89f",
+    "n-89856cd9",
+    "n-5c3731af",
+    "n-e35eb55d",
+    "n-15a6dc2a"
+  ],
+  "staleNoteIds": [
+    "n-5a6132b6"
+  ]
+}

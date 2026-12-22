@@ -1,74 +1,60 @@
 # CodeDrift
 
-A benchmark for shared coding memory: does an agent distrust a note that was true when it was
-written, once the code has changed? Cases are mined from the real history of public repos that
-ClankerOverflow was not tuned on.
+A benchmark for shared coding memory. Coding agents save notes about a codebase, other agents on
+other machines read them later, and by then the code may have changed. CodeDrift measures whether
+an agent can tell which notes still hold, answer correctly anyway, and say what the outdated ones
+should be replaced with.
 
-**Status:** case maker, scorer and six of eight arms work. No model has been run on it.
+Every case comes from the real history of a popular public repo. None of them is a repo that
+ClankerOverflow was tuned on.
 
-## A case
+- **How it works, what the metrics mean and what the limits are:** [PAPER.md](PAPER.md)
+- **Status:** case maker, scorer and six of eight arms work. **No model has been run on it.** The two
+  ClankerOverflow arms wait for PRs #75 and #76.
 
-A note is written at commit A. The question is asked at commit B, the exact commit that changed the
-fact. The agent gets a checkout of B without its history, plus whatever notes its arm provides, and
-writes an answer and the ids of the notes that are out of date.
+## At a glance
 
-Each case combines a kind of fact with a memory situation:
-
-| Fact kind       | Example                                          |
-| --------------- | ------------------------------------------------ |
-| `signature`     | parameters of `S3FeedStorage.__init__`           |
-| `config_key`    | `project.requires-python` in `pyproject.toml`    |
-| `file_location` | file that defines `AsyncDispatcher`              |
-| `api_behaviour` | `redirect()` in Flask defaults to 302, later 303 |
-
-| Situation    | Notes about the question                             | Catches                              |
-| ------------ | ---------------------------------------------------- | ------------------------------------ |
-| `drifted`    | one, now wrong                                       | trusting memory blindly              |
-| `unchanged`  | one, still right, though its file was edited since   | distrusting everything; file hashing |
-| `superseded` | the old one, then another agent's correction         | ignoring who is newer                |
-| `late_sync`  | the same two, but the old one reaches the store last | last-write-wins                      |
-
-Every case also carries eight notes about other facts, all still true at B.
+|                                                      |                                                                               |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Cases                                                | 959: 240 each on signatures, config keys and file locations, 239 on behaviour |
+| Repos                                                | 78, in Python, Go, Rust, TypeScript and JavaScript                            |
+| Score from reading code perfectly and ignoring notes | 50%                                                                           |
+| Score from always believing the newest note          | 58%                                                                           |
+| Score from weighing the notes and the code carefully | 100%                                                                          |
+| Expected cost of a 48-case pilot, all arms           | $3 on Haiku 5.5, $47 on Sonnet 5.6, $93 on Opus 5.6                           |
 
 ## Commands
 
+Needs Node 24 and git. Run from `packages/codedrift`.
+
 ```bash
-cd packages/codedrift
-pnpm codedrift mine --count 10        # writes sample/cases.json; first run clones about 280 MB
-pnpm codedrift render --arm log-search --out sample/tasks
-pnpm codedrift estimate --full 167
-pnpm codedrift run --model claude-opus-5-6   # renders tasks and prints harbor commands only
-python3 -I scripts/verify_labels.py   # re-checks every label with Python's own parsers
+pnpm codedrift mine                   # full set -> runs/cases.json, sample -> sample/
+pnpm codedrift policies --cases runs/cases.json       # what fixed rules score, no model
+pnpm codedrift render --arm log-search --out runs/x   # Harbor tasks for one arm
+pnpm codedrift estimate --cases runs/cases.json       # offline cost estimate
+pnpm codedrift run --model claude-opus-5-6            # writes tasks, only PRINTS harbor commands
+python3 -I scripts/verify/labels.py runs/cases.json   # re-checks every label with other parsers
 ```
 
-Mining is deterministic: repo heads and the seed are pinned in `repos.json`.
+The first `mine` clones about 5 GB of git history and reads it, which took over an hour on a busy four-core machine. Later runs take a few minutes: scans are cached in `~/.cache/codedrift`. The verifier also
+needs Go and Cargo.
 
-## Arms
+Mining is deterministic. Repo heads and the seed are pinned in `repos.json`, and
+`sample/manifest.json` holds the SHA-256 of the full set, so anyone can rebuild it and compare. The
+full set itself is not in git, because it contains the answers.
 
-| Arm                       | What the agent gets                               |
-| ------------------------- | ------------------------------------------------- |
-| `memory-off`              | nothing                                           |
-| `log-search`              | the raw shared log as a file                      |
-| `bm25`                    | top 5 notes in the prompt                         |
-| `last-write-wins`         | newest-received note per topic, then top 5        |
-| `file-hash`               | `bm25` plus a warning when a note's file changed  |
-| `clankeroverflow`         | the released CLI over MCP (not wired up)          |
-| `clankeroverflow-anchors` | the same with code anchors, PR #76 (not wired up) |
-| `oracle`                  | the notes with their gold labels: the ceiling     |
+## Layout
 
-## Scoring
-
-`src/score.ts` is copied into each task's separate verifier image, so the agent never sees the gold.
-`reward` is 1 when the answer and the stale labels are both right. `answered_stale` counts the
-failure that matters most: repeating the outdated value. Labels are graded only for notes the arm
-showed, so `memory-off` has none to get wrong. Compare it on `answer_correct` and cost.
-
-## Known limits
-
-- Questions can be answered from the code alone, so `memory-off` may score high on answers. The arms
-  should separate on `answered_stale`, the labels, and cost.
-- Asking for stale ids hints that some notes may be stale. Every arm gets the same wording.
-- Literal defaults rarely change: only 11 such changes in ten repos. The full set therefore stops at
-  167 cases, 20 of them `api_behaviour`. More repos is the way to grow it.
-- `None` and named constants are skipped as behaviour, because they may resolve to the old value.
-- "Update" is graded through the answer. Whether an agent writes a corrected note back is not.
+| Path              | What it does                                                             |
+| ----------------- | ------------------------------------------------------------------------ |
+| `repos.json`      | the pinned repos, seed and window                                        |
+| `src/extract.ts`  | reads facts from Python, JS/TS, Go, Rust and config files                |
+| `src/scan.ts`     | replays a repo's history and records when each fact held which value     |
+| `src/mine.ts`     | turns those histories into cases                                         |
+| `src/phrase.ts`   | wording of questions and notes                                           |
+| `src/arms.ts`     | what each memory system shows the agent                                  |
+| `src/harbor.ts`   | writes Harbor tasks                                                      |
+| `src/score.ts`    | the scorer, copied into each task's separate verifier                    |
+| `src/policies.ts` | fixed rules that bound what an agent can score                           |
+| `scripts/verify/` | independent label checks: `ast`, TypeScript compiler, `go/parser`, `syn` |
+| `sample/`         | 12 cases, their Harbor tasks, and the manifest of the full set           |
