@@ -60,7 +60,7 @@ describe("knowledge sync defect reproductions", () => {
 
   test("an empty page still names the workspace the credential reached", async () => {
     const chain: Record<string, unknown> = { limit: async () => [] };
-    for (const step of ["from", "where", "orderBy"]) chain[step] = () => chain;
+    for (const step of ["from", "leftJoin", "where", "orderBy"]) chain[step] = () => chain;
     const caller = createCaller({
       auth: null,
       db: { select: () => chain },

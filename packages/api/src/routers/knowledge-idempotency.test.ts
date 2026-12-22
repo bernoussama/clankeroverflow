@@ -38,13 +38,15 @@ function fakeDb() {
 
   function insertChain(table: string) {
     const chain = {
-      values: async (values: unknown) => {
+      values: (values: unknown) => {
         inserts.push({ table, values });
         if (table === "knowledge_operation") {
           operations.push(values as Record<string, unknown>);
         }
-        return { id: "generated" };
+        return chain;
       },
+      onConflictDoNothing: () => chain,
+      returning: async () => [{ id: "generated" }],
       then: (resolve: (value: unknown) => unknown) => resolve(undefined),
     };
     return chain;
@@ -59,27 +61,7 @@ function fakeDb() {
       },
     }),
     insert: (table: unknown) => insertChain((table as { __name?: string }).__name ?? "unknown"),
-    update: () => {
-      const chain = {
-        set: () => chain,
-        where: async () => [{}],
-        returning: async () => [{}],
-        then: (resolve: (value: unknown) => unknown) => resolve([{}]),
-      };
-      return chain;
-    },
-    transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
-      fn({
-        insert: (table: unknown) => insertChain((table as { __name?: string }).__name ?? "unknown"),
-        update: () => {
-          const chain = {
-            set: () => chain,
-            where: async () => [{}],
-            then: (resolve: (value: unknown) => unknown) => resolve([{}]),
-          };
-          return chain;
-        },
-      }),
+    transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(db),
     execute: async () => undefined,
   };
 

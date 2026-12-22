@@ -76,9 +76,9 @@ export async function createContext({ context }: CreateContextOptions) {
 
   const apiKey = (verifiedApiKey?.valid ? verifiedApiKey.key : null) as VerifiedApiKey | null;
   const installationId = apiKey?.id ?? null;
-  // Authority comes from the server-side credential binding (API key) or the
-  // user's own workspace (session) — never from client input, and there is no
-  // fallback workspace. Procedures reject requests without a workspace.
+  // Authority comes from membership: the workspace an API key is bound to, or
+  // the session user's own — never from client input, and there is no fallback
+  // workspace. Procedures reject requests without a workspace.
   let workspaceId: string | undefined;
   if (apiKey) {
     workspaceId = await resolveApiKeyWorkspaceId(db, apiKey.id);
