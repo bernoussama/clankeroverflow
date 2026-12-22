@@ -108,27 +108,24 @@ export async function gatherKnowledgeDoctor(
     const db = openLocalDb(config.localDbPath);
     try {
       const ledgerTable = db
-        .prepare(
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'evidence_ledger'",
-        )
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'evidence_ledger'")
         .get();
       evidenceOk = Boolean(ledgerTable);
-      knowledgeRows = (
-        db.prepare("SELECT COUNT(*) AS n FROM knowledge").get() as { n: number }
-      ).n;
-      lastSeq = (
-        db
-          .prepare(
-            "SELECT COALESCE(last_seq, 0) AS s FROM knowledge_sync_state WHERE workspace_id = ?",
-          )
-          .get(config.workspaceId || "local") as { s: number } | undefined
-      )?.s ?? 0;
+      knowledgeRows = (db.prepare("SELECT COUNT(*) AS n FROM knowledge").get() as { n: number }).n;
+      lastSeq =
+        (
+          db
+            .prepare(
+              "SELECT COALESCE(last_seq, 0) AS s FROM knowledge_sync_state WHERE workspace_id = ?",
+            )
+            .get(config.workspaceId || "local") as { s: number } | undefined
+        )?.s ?? 0;
       const queue = db
-        .prepare(
-          "SELECT status, COUNT(*) AS n FROM knowledge_pending_queue GROUP BY status",
-        )
+        .prepare("SELECT status, COUNT(*) AS n FROM knowledge_pending_queue GROUP BY status")
         .all() as Array<{ status: string; n: number }>;
-      pendingOps = queue.filter((row) => row.status === "pending" || row.status === "in_flight").reduce((t, r) => t + r.n, 0);
+      pendingOps = queue
+        .filter((row) => row.status === "pending" || row.status === "in_flight")
+        .reduce((t, r) => t + r.n, 0);
       failedOps = queue.filter((row) => row.status === "failed").reduce((t, r) => t + r.n, 0);
     } finally {
       db.close();

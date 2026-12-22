@@ -30,12 +30,7 @@ export const LIFECYCLE_STATES = [
 export type LifecycleState = (typeof LIFECYCLE_STATES)[number];
 
 /** Publication dimension: where the row stands relative to the team workspace. */
-export const PUBLICATION_STATES = [
-  "local",
-  "queued",
-  "accepted",
-  "rejected",
-] as const;
+export const PUBLICATION_STATES = ["local", "queued", "accepted", "rejected"] as const;
 export type PublicationState = (typeof PUBLICATION_STATES)[number];
 
 /** Storage status enum values mapped into the lifecycle dimension. */
@@ -84,7 +79,10 @@ export type FreshnessInput = {
 export function isStale(input: FreshnessInput, now: Date = new Date()): boolean {
   if (input.sourceValidity === "stale" || input.sourceValidity === "invalid") return true;
   if (input.sourceValidUntil == null) return false;
-  const until = input.sourceValidUntil instanceof Date ? input.sourceValidUntil : new Date(input.sourceValidUntil);
+  const until =
+    input.sourceValidUntil instanceof Date
+      ? input.sourceValidUntil
+      : new Date(input.sourceValidUntil);
   return until.getTime() < now.getTime();
 }
 

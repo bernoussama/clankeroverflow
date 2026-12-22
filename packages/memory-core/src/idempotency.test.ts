@@ -1,11 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import {
-  decideReplay,
-  canonicalize,
-  isOperationId,
-  payloadHash,
-} from "./idempotency";
+import { decideReplay, canonicalize, isOperationId, payloadHash } from "./idempotency";
 
 describe("operation idempotency", () => {
   test("canonicalization is key-order and undefined-insensitive", () => {

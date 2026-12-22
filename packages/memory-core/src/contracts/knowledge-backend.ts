@@ -25,7 +25,9 @@ export type ContractRecommendation = "supported" | "candidate" | "blocked" | "re
 
 export type KnowledgeContractAdapter = {
   remember(input: ContractRememberInput): Promise<{ id: string; revision: number }>;
-  revise(input: ContractRememberInput & { reviseId: string }): Promise<{ id: string; revision: number }>;
+  revise(
+    input: ContractRememberInput & { reviseId: string },
+  ): Promise<{ id: string; revision: number }>;
   retract(id: string): Promise<void>;
   remove(id: string): Promise<void>;
   search(query: string, options?: { repositoryId?: string }): Promise<Array<{ id: string }>>;
@@ -35,7 +37,9 @@ export type KnowledgeContractAdapter = {
   getRecommendation(id: string): Promise<ContractRecommendation | null>;
 };
 
-export async function runKnowledgeBackendContract(adapter: KnowledgeContractAdapter): Promise<void> {
+export async function runKnowledgeBackendContract(
+  adapter: KnowledgeContractAdapter,
+): Promise<void> {
   // --- capture is queryable immediately -----------------------------------
   const item = await adapter.remember({
     kind: "fact",
@@ -53,11 +57,7 @@ export async function runKnowledgeBackendContract(adapter: KnowledgeContractAdap
   // Reordered terms must retrieve the item through the fused lists, not
   // merely recency.
   const reordered = await adapter.search("readiness runner contract");
-  assert.equal(
-    reordered[0]?.id,
-    item.id,
-    "a reordered query must rank the matching item first",
-  );
+  assert.equal(reordered[0]?.id, item.id, "a reordered query must rank the matching item first");
 
   // --- concurrent-style revision requires the current revision ------------
   const revised = await adapter.revise({

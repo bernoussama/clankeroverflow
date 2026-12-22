@@ -371,14 +371,14 @@ function initializeKnowledgeSchema(db: LocalDb) {
   addColumn(db, "knowledge_pending_queue", "workspace_id", "TEXT NOT NULL DEFAULT 'default'");
 }
 
-
 /**
  * SQLite cannot alter a CHECK constraint: when a database predates the
  * `retracted` lifecycle status, rebuild the two knowledge tables in place,
  * copying every row (plan §3.6 retract semantics).
  */
 function migrateKnowledgeEnums(db: LocalDb) {
-  const statuses = "('provisional', 'verified', 'needs_revalidation', 'disputed', 'superseded', 'reverted', 'retracted', 'legacy')";
+  const statuses =
+    "('provisional', 'verified', 'needs_revalidation', 'disputed', 'superseded', 'reverted', 'retracted', 'legacy')";
   const kinds = "('fix', 'fact', 'decision', 'runbook', 'entity')";
   const needsRebuild = (table: string, column: string, mustInclude: string) => {
     const row = db
@@ -390,7 +390,10 @@ function migrateKnowledgeEnums(db: LocalDb) {
   // Rebuild the child table before its parent: renaming the parent rewrites
   // the child's foreign key to the old table's new name. Foreign key
   // enforcement stays off for the duration of either rebuild.
-  if (needsRebuild("knowledge_revision", "status", "'retracted'") || needsRebuild("knowledge_revision", "kind", "'fix'")) {
+  if (
+    needsRebuild("knowledge_revision", "status", "'retracted'") ||
+    needsRebuild("knowledge_revision", "kind", "'fix'")
+  ) {
     db.pragma("foreign_keys = OFF");
     // Without legacy_alter_table, RENAME rewrites other tables' references
     // to the renamed table, which would repoint the child's foreign key at
@@ -456,7 +459,10 @@ function migrateKnowledgeEnums(db: LocalDb) {
     }
   }
 
-  if (needsRebuild("knowledge", "status", "'retracted'") || needsRebuild("knowledge", "kind", "'fix'")) {
+  if (
+    needsRebuild("knowledge", "status", "'retracted'") ||
+    needsRebuild("knowledge", "kind", "'fix'")
+  ) {
     db.pragma("foreign_keys = OFF");
     // Without legacy_alter_table, RENAME rewrites other tables' references
     // to the renamed table, which would repoint the child's foreign key at

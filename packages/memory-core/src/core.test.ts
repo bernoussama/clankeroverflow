@@ -113,7 +113,10 @@ describe("evidence", () => {
       /another session/,
     );
     expect(() =>
-      resolveEvidence([event.id], { sessionId: "session-1" }, () => ({ ...event, truncated: true })),
+      resolveEvidence([event.id], { sessionId: "session-1" }, () => ({
+        ...event,
+        truncated: true,
+      })),
     ).toThrow(/truncated/);
   });
 

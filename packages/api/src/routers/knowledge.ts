@@ -1,17 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  gt,
-  ilike,
-  inArray,
-  isNull,
-  or,
-  sql,
-  type SQL,
-} from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
 import {
@@ -429,7 +417,13 @@ function reuseRecommendation(input: {
     episodeId: input.episodeId,
   };
   // Terminal states block through the shared memory-core policy.
-  if (recommendReuse({ status: input.status, sourceValidity: "valid", incompatible: input.incompatible }) === "blocked") {
+  if (
+    recommendReuse({
+      status: input.status,
+      sourceValidity: "valid",
+      incompatible: input.incompatible,
+    }) === "blocked"
+  ) {
     return {
       decision: "avoid" as const,
       reason: "This knowledge is quarantined and should not be reused.",
@@ -514,202 +508,238 @@ async function runIdempotent<TInput extends { operationId?: string }>(
   return result;
 }
 
-async function rememberImpl(ctx: RouterCtx, input: z.infer<typeof rememberSchema>) {assertPrivateInput(input);
-    const workspaceId = ctx.workspaceId;
-    const originId = input.originId ?? crypto.randomUUID();
-    const [existing] = await ctx.db
-      .select({
-        id: schema.knowledge.id,
-        revision: schema.knowledge.currentRevision,
-        status: schema.knowledge.status,
-      })
-      .from(schema.knowledge)
-      .where(
-        and(eq(schema.knowledge.workspaceId, workspaceId), eq(schema.knowledge.originId, originId)),
-      )
-      .limit(1);
-    if (existing) {
-      return {
-        id: existing.id,
-        revision: existing.revision,
-        status: existing.status,
-        originId,
-        reuseRecommendation:
-          existing.status === "verified" ? ("reuse" as const) : ("candidate" as const),
-        reused: true as const,
-      };
-    }
-    const id = crypto.randomUUID();
-    const revisionId = crypto.randomUUID();
-    const createdBy = authenticatedUserId(ctx);
-    const sourceRef = input.sourceRef ?? `agent:${ctx.installationId}`;
-    const evidence = input.evidence.length
-      ? input.evidence
-      : [
-          {
-            type: "observation" as const,
-            sourceRef,
-            sourceDigest: input.sourceDigest,
-            sourceValidity: input.sourceValidity,
-            observedAt: input.sourceObservedAt,
-            validUntil: input.sourceValidUntil,
-            details: { capture: "explicit" },
-            provenance: input.provenance,
-          },
-        ];
-    const now = new Date();
-
-    await withTimeout(
-      ctx.db.transaction(async (tx) => {
-        await tx.insert(schema.knowledge).values({
-          id,
-          originId,
-          workspaceId,
-          scope: input.scope,
-          repositoryId: input.repositoryId ?? null,
-          kind: input.kind,
-          status: "provisional",
-          incompatible: input.incompatible,
-          title: input.title,
-          summary: input.summary ?? null,
-          currentRevision: 1,
-          sourceDigest: input.sourceDigest,
-          sourceRef,
-          authorInstallationId: ctx.installationId,
-          sourceValidity: input.sourceValidity,
-          sourceObservedAt: input.sourceObservedAt ?? null,
-          sourceValidFrom: input.sourceValidFrom ?? null,
-          sourceValidUntil: input.sourceValidUntil ?? null,
-          sourceCheckedAt: input.sourceCheckedAt ?? null,
-          deletedAt: null,
-          createdBy,
-          createdAt: now,
-          updatedAt: now,
-        });
-        await tx.insert(schema.knowledgeRevision).values({
-          id: revisionId,
-          knowledgeId: id,
-          workspaceId,
-          revision: 1,
-          scope: input.scope,
-          repositoryId: input.repositoryId ?? null,
-          kind: input.kind,
-          status: "provisional",
-          incompatible: input.incompatible,
-          title: input.title,
-          summary: input.summary ?? null,
-          content: input.content as never,
-          provenance: input.provenance,
-          sourceDigest: input.sourceDigest,
-          sourceRef,
-          sourceValidity: input.sourceValidity,
-          sourceObservedAt: input.sourceObservedAt ?? null,
-          sourceValidFrom: input.sourceValidFrom ?? null,
-          sourceValidUntil: input.sourceValidUntil ?? null,
-          sourceCheckedAt: input.sourceCheckedAt ?? null,
-          createdBy,
-          createdAt: now,
-        });
-        await tx.insert(schema.knowledgeEvidence).values(
-          evidence.map((entry) => ({
-            id: crypto.randomUUID(),
-            knowledgeId: id,
-            revisionId,
-            workspaceId,
-            type: entry.type,
-            sourceRef: entry.sourceRef,
-            sourceDigest: entry.sourceDigest,
-            sourceValidity: entry.sourceValidity,
-            observedAt: entry.observedAt ?? null,
-            validUntil: entry.validUntil ?? null,
-            details: entry.details as never,
-            provenance: entry.provenance,
-            createdBy,
-            createdAt: now,
-          })),
-        );
-      }),
-      DB_TIMEOUT_MS,
-      "Knowledge insert timed out",
-    );
-
-    addRequestLogFields(ctx, {
-      trpc_procedure: "knowledge.remember",
-      knowledge_id: id,
-      knowledge_kind: input.kind,
-    });
+async function rememberImpl(ctx: RouterCtx, input: z.infer<typeof rememberSchema>) {
+  assertPrivateInput(input);
+  const workspaceId = ctx.workspaceId;
+  const originId = input.originId ?? crypto.randomUUID();
+  const [existing] = await ctx.db
+    .select({
+      id: schema.knowledge.id,
+      revision: schema.knowledge.currentRevision,
+      status: schema.knowledge.status,
+    })
+    .from(schema.knowledge)
+    .where(
+      and(eq(schema.knowledge.workspaceId, workspaceId), eq(schema.knowledge.originId, originId)),
+    )
+    .limit(1);
+  if (existing) {
     return {
-      id,
-      revision: 1,
-      status: "provisional" as const,
+      id: existing.id,
+      revision: existing.revision,
+      status: existing.status,
       originId,
-      reuseRecommendation: "candidate" as const,
-      warning: "Private knowledge is provisional until independent evidence verifies it.",
+      reuseRecommendation:
+        existing.status === "verified" ? ("reuse" as const) : ("candidate" as const),
+      reused: true as const,
     };
+  }
+  const id = crypto.randomUUID();
+  const revisionId = crypto.randomUUID();
+  const createdBy = authenticatedUserId(ctx);
+  const sourceRef = input.sourceRef ?? `agent:${ctx.installationId}`;
+  const evidence = input.evidence.length
+    ? input.evidence
+    : [
+        {
+          type: "observation" as const,
+          sourceRef,
+          sourceDigest: input.sourceDigest,
+          sourceValidity: input.sourceValidity,
+          observedAt: input.sourceObservedAt,
+          validUntil: input.sourceValidUntil,
+          details: { capture: "explicit" },
+          provenance: input.provenance,
+        },
+      ];
+  const now = new Date();
+
+  await withTimeout(
+    ctx.db.transaction(async (tx) => {
+      await tx.insert(schema.knowledge).values({
+        id,
+        originId,
+        workspaceId,
+        scope: input.scope,
+        repositoryId: input.repositoryId ?? null,
+        kind: input.kind,
+        status: "provisional",
+        incompatible: input.incompatible,
+        title: input.title,
+        summary: input.summary ?? null,
+        currentRevision: 1,
+        sourceDigest: input.sourceDigest,
+        sourceRef,
+        authorInstallationId: ctx.installationId,
+        sourceValidity: input.sourceValidity,
+        sourceObservedAt: input.sourceObservedAt ?? null,
+        sourceValidFrom: input.sourceValidFrom ?? null,
+        sourceValidUntil: input.sourceValidUntil ?? null,
+        sourceCheckedAt: input.sourceCheckedAt ?? null,
+        deletedAt: null,
+        createdBy,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await tx.insert(schema.knowledgeRevision).values({
+        id: revisionId,
+        knowledgeId: id,
+        workspaceId,
+        revision: 1,
+        scope: input.scope,
+        repositoryId: input.repositoryId ?? null,
+        kind: input.kind,
+        status: "provisional",
+        incompatible: input.incompatible,
+        title: input.title,
+        summary: input.summary ?? null,
+        content: input.content as never,
+        provenance: input.provenance,
+        sourceDigest: input.sourceDigest,
+        sourceRef,
+        sourceValidity: input.sourceValidity,
+        sourceObservedAt: input.sourceObservedAt ?? null,
+        sourceValidFrom: input.sourceValidFrom ?? null,
+        sourceValidUntil: input.sourceValidUntil ?? null,
+        sourceCheckedAt: input.sourceCheckedAt ?? null,
+        createdBy,
+        createdAt: now,
+      });
+      await tx.insert(schema.knowledgeEvidence).values(
+        evidence.map((entry) => ({
+          id: crypto.randomUUID(),
+          knowledgeId: id,
+          revisionId,
+          workspaceId,
+          type: entry.type,
+          sourceRef: entry.sourceRef,
+          sourceDigest: entry.sourceDigest,
+          sourceValidity: entry.sourceValidity,
+          observedAt: entry.observedAt ?? null,
+          validUntil: entry.validUntil ?? null,
+          details: entry.details as never,
+          provenance: entry.provenance,
+          createdBy,
+          createdAt: now,
+        })),
+      );
+    }),
+    DB_TIMEOUT_MS,
+    "Knowledge insert timed out",
+  );
+
+  addRequestLogFields(ctx, {
+    trpc_procedure: "knowledge.remember",
+    knowledge_id: id,
+    knowledge_kind: input.kind,
+  });
+  return {
+    id,
+    revision: 1,
+    status: "provisional" as const,
+    originId,
+    reuseRecommendation: "candidate" as const,
+    warning: "Private knowledge is provisional until independent evidence verifies it.",
+  };
 }
 
-async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {assertPrivateInput(input);
-    const workspaceId = ctx.workspaceId;
-    const [current] = await ctx.db
-      .select()
-      .from(schema.knowledge)
-      .where(
-        and(
-          eq(schema.knowledge.id, input.knowledgeId),
-          eq(schema.knowledge.workspaceId, workspaceId),
-        ),
-      )
-      .limit(1);
-    if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
-    if (
-      input.expectedRevision !== undefined &&
-      input.expectedRevision !== current.currentRevision
-    ) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "Knowledge revision is stale; refetch before revising",
+async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
+  assertPrivateInput(input);
+  const workspaceId = ctx.workspaceId;
+  const [current] = await ctx.db
+    .select()
+    .from(schema.knowledge)
+    .where(
+      and(
+        eq(schema.knowledge.id, input.knowledgeId),
+        eq(schema.knowledge.workspaceId, workspaceId),
+      ),
+    )
+    .limit(1);
+  if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
+  if (input.expectedRevision !== undefined && input.expectedRevision !== current.currentRevision) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "Knowledge revision is stale; refetch before revising",
+    });
+  }
+  if (input.scope === "repository" && input.repositoryId !== current.repositoryId) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "A revision cannot change repository scope",
+    });
+  }
+  const revision = current.currentRevision + 1;
+  const revisionId = crypto.randomUUID();
+  const createdBy = authenticatedUserId(ctx);
+  const sourceRef = input.sourceRef ?? current.sourceRef ?? `agent:${ctx.installationId}`;
+  const evidence = input.evidence.length
+    ? input.evidence
+    : [
+        {
+          type: "observation" as const,
+          sourceRef,
+          sourceDigest: input.sourceDigest,
+          sourceValidity: input.sourceValidity,
+          observedAt: input.sourceObservedAt,
+          validUntil: input.sourceValidUntil,
+          details: { capture: "revision" },
+          provenance: input.provenance,
+        },
+      ];
+  const now = new Date();
+  await withTimeout(
+    ctx.db.transaction(async (tx) => {
+      await tx.insert(schema.knowledgeRevision).values({
+        id: revisionId,
+        knowledgeId: current.id,
+        workspaceId,
+        revision,
+        scope: current.scope,
+        repositoryId: current.repositoryId,
+        kind: input.kind,
+        status: "provisional",
+        title: input.title,
+        summary: input.summary ?? null,
+        content: input.content as never,
+        provenance: input.provenance,
+        sourceDigest: input.sourceDigest,
+        sourceRef,
+        sourceValidity: input.sourceValidity,
+        sourceObservedAt: input.sourceObservedAt ?? null,
+        sourceValidFrom: input.sourceValidFrom ?? null,
+        sourceValidUntil: input.sourceValidUntil ?? null,
+        sourceCheckedAt: input.sourceCheckedAt ?? null,
+        createdBy,
+        createdAt: now,
       });
-    }
-    if (input.scope === "repository" && input.repositoryId !== current.repositoryId) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "A revision cannot change repository scope",
-      });
-    }
-    const revision = current.currentRevision + 1;
-    const revisionId = crypto.randomUUID();
-    const createdBy = authenticatedUserId(ctx);
-    const sourceRef = input.sourceRef ?? current.sourceRef ?? `agent:${ctx.installationId}`;
-    const evidence = input.evidence.length
-      ? input.evidence
-      : [
-          {
-            type: "observation" as const,
-            sourceRef,
-            sourceDigest: input.sourceDigest,
-            sourceValidity: input.sourceValidity,
-            observedAt: input.sourceObservedAt,
-            validUntil: input.sourceValidUntil,
-            details: { capture: "revision" },
-            provenance: input.provenance,
-          },
-        ];
-    const now = new Date();
-    await withTimeout(
-      ctx.db.transaction(async (tx) => {
-        await tx.insert(schema.knowledgeRevision).values({
-          id: revisionId,
+      await tx.insert(schema.knowledgeEvidence).values(
+        evidence.map((entry) => ({
+          id: crypto.randomUUID(),
           knowledgeId: current.id,
+          revisionId,
           workspaceId,
-          revision,
-          scope: current.scope,
-          repositoryId: current.repositoryId,
+          type: entry.type,
+          sourceRef: entry.sourceRef,
+          sourceDigest: entry.sourceDigest,
+          sourceValidity: entry.sourceValidity,
+          observedAt: entry.observedAt ?? null,
+          validUntil: entry.validUntil ?? null,
+          details: entry.details as never,
+          provenance: entry.provenance,
+          createdBy,
+          createdAt: now,
+        })),
+      );
+      await tx
+        .update(schema.knowledge)
+        .set({
           kind: input.kind,
           status: "provisional",
+          incompatible: input.incompatible,
           title: input.title,
           summary: input.summary ?? null,
-          content: input.content as never,
-          provenance: input.provenance,
+          currentRevision: revision,
           sourceDigest: input.sourceDigest,
           sourceRef,
           sourceValidity: input.sourceValidity,
@@ -717,271 +747,232 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
           sourceValidFrom: input.sourceValidFrom ?? null,
           sourceValidUntil: input.sourceValidUntil ?? null,
           sourceCheckedAt: input.sourceCheckedAt ?? null,
-          createdBy,
-          createdAt: now,
-        });
-        await tx.insert(schema.knowledgeEvidence).values(
-          evidence.map((entry) => ({
-            id: crypto.randomUUID(),
-            knowledgeId: current.id,
-            revisionId,
-            workspaceId,
-            type: entry.type,
-            sourceRef: entry.sourceRef,
-            sourceDigest: entry.sourceDigest,
-            sourceValidity: entry.sourceValidity,
-            observedAt: entry.observedAt ?? null,
-            validUntil: entry.validUntil ?? null,
-            details: entry.details as never,
-            provenance: entry.provenance,
-            createdBy,
-            createdAt: now,
-          })),
-        );
-        await tx
-          .update(schema.knowledge)
-          .set({
-            kind: input.kind,
-            status: "provisional",
-            incompatible: input.incompatible,
-            title: input.title,
-            summary: input.summary ?? null,
-            currentRevision: revision,
-            sourceDigest: input.sourceDigest,
-            sourceRef,
-            sourceValidity: input.sourceValidity,
-            sourceObservedAt: input.sourceObservedAt ?? null,
-            sourceValidFrom: input.sourceValidFrom ?? null,
-            sourceValidUntil: input.sourceValidUntil ?? null,
-            sourceCheckedAt: input.sourceCheckedAt ?? null,
-            // The reviser now owns the content, so independence is judged
-            // against them: they cannot verify their own revision.
-            authorInstallationId: ctx.installationId,
-            updatedAt: now,
-          })
-          .where(
-            and(eq(schema.knowledge.id, current.id), eq(schema.knowledge.workspaceId, workspaceId)),
-          );
-      }),
-      DB_TIMEOUT_MS,
-      "Knowledge revision timed out",
-    );
-    return {
-      id: current.id,
-      revision,
-      status: "provisional" as const,
-      reuseRecommendation: "candidate" as const,
-    };
-}
-
-async function recordUseImpl(ctx: RouterCtx, input: z.infer<typeof useSchema>) {assertPrivateContent(input.appliedSummary, "appliedSummary");
-    assertPrivateContent(input.verificationEvidence, "verificationEvidence");
-    const workspaceId = ctx.workspaceId;
-    const [item] = await ctx.db
-      .select({
-        id: schema.knowledge.id,
-        status: schema.knowledge.status,
-        currentRevision: schema.knowledge.currentRevision,
-        sourceRef: schema.knowledge.sourceRef,
-        authorInstallationId: schema.knowledge.authorInstallationId,
-        sourceValidity: schema.knowledge.sourceValidity,
-      })
-      .from(schema.knowledge)
-      .where(
-        and(
-          eq(schema.knowledge.id, input.knowledgeId),
-          eq(schema.knowledge.workspaceId, workspaceId),
-        ),
-      )
-      .limit(1);
-    if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
-    const [revision] = await ctx.db
-      .select({ id: schema.knowledgeRevision.id })
-      .from(schema.knowledgeRevision)
-      .where(
-        and(
-          eq(schema.knowledgeRevision.knowledgeId, input.knowledgeId),
-          eq(schema.knowledgeRevision.workspaceId, workspaceId),
-          eq(schema.knowledgeRevision.revision, item.currentRevision),
-        ),
-      )
-      .limit(1);
-    if (!revision) {
-      throw new TRPCError({
-        code: "INTERNAL_SERVER_ERROR",
-        message: "Knowledge current revision missing",
-      });
-    }
-    const useId = crypto.randomUUID();
-    await ctx.db.insert(schema.knowledgeUse).values({
-      id: useId,
-      knowledgeId: input.knowledgeId,
-      revisionId: revision.id,
-      workspaceId,
-      installationId: ctx.installationId,
-      episodeId: input.episodeId,
-      outcome: input.outcome,
-      verificationLevel: input.verificationLevel,
-      appliedSummary: input.appliedSummary,
-      verificationEvidence: JSON.stringify(input.verificationEvidence ?? null),
-      createdBy: authenticatedUserId(ctx),
-      createdAt: new Date(),
-    });
-    const uses = await ctx.db
-      .select({
-        installationId: schema.knowledgeUse.installationId,
-        outcome: schema.knowledgeUse.outcome,
-      })
-      .from(schema.knowledgeUse)
-      .where(
-        and(
-          eq(schema.knowledgeUse.knowledgeId, input.knowledgeId),
-          eq(schema.knowledgeUse.workspaceId, workspaceId),
-          eq(schema.knowledgeUse.revisionId, revision.id),
-        ),
-      );
-    const ineffectiveInstallations = new Set(
-      uses.filter((use) => use.outcome === "ineffective").map((use) => use.installationId),
-    );
-    const hasIndependentDecisiveUse = uses.some(
-      (use) => use.outcome === "decisive" && use.installationId !== ctx.installationId,
-    );
-    // Independence comes from the authenticated author, never from the
-    // caller-supplied sourceRef. An unknown author is not independent.
-    const sourceIsIndependent =
-      item.authorInstallationId != null && item.authorInstallationId !== ctx.installationId;
-    const promoted =
-      item.status === "provisional" &&
-      input.outcome === "decisive" &&
-      Boolean(input.episodeId) &&
-      (hasIndependentDecisiveUse || sourceIsIndependent) &&
-      input.verificationLevel !== undefined;
-    const needsRevalidation =
-      ineffectiveInstallations.size >= 2 && !["disputed", "reverted"].includes(item.status);
-    const nextStatus: KnowledgeStatus = promoted
-      ? "verified"
-      : needsRevalidation
-        ? "needs_revalidation"
-        : item.status;
-    if (nextStatus !== item.status) {
-      await ctx.db
-        .update(schema.knowledge)
-        .set({ status: nextStatus, updatedAt: new Date() })
+          // The reviser now owns the content, so independence is judged
+          // against them: they cannot verify their own revision.
+          authorInstallationId: ctx.installationId,
+          updatedAt: now,
+        })
         .where(
-          and(
-            eq(schema.knowledge.id, input.knowledgeId),
-            eq(schema.knowledge.workspaceId, workspaceId),
-          ),
+          and(eq(schema.knowledge.id, current.id), eq(schema.knowledge.workspaceId, workspaceId)),
         );
-    }
-    const recommendation = reuseRecommendation({
-      status: nextStatus,
-      outcome: input.outcome,
-      promoted,
-      needsRevalidation,
-      episodeId: input.episodeId,
-    });
-    return {
-      id: useId,
-      knowledgeId: input.knowledgeId,
-      status: nextStatus,
-      promoted,
-      needsRevalidation,
-      reuseRecommendation: recommendation,
-    };
+    }),
+    DB_TIMEOUT_MS,
+    "Knowledge revision timed out",
+  );
+  return {
+    id: current.id,
+    revision,
+    status: "provisional" as const,
+    reuseRecommendation: "candidate" as const,
+  };
 }
 
-async function reportConflictImpl(ctx: RouterCtx, input: z.infer<typeof conflictSchema>) {assertPrivateContent(input.reason, "reason");
-    assertPrivateContent(input.evidence, "evidence");
-    const workspaceId = ctx.workspaceId;
-    const [item] = await ctx.db
-      .select({ id: schema.knowledge.id, currentRevision: schema.knowledge.currentRevision })
-      .from(schema.knowledge)
-      .where(
-        and(
-          eq(schema.knowledge.id, input.knowledgeId),
-          eq(schema.knowledge.workspaceId, workspaceId),
-        ),
-      )
-      .limit(1);
-    if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
-    const [revision] = await ctx.db
-      .select({ id: schema.knowledgeRevision.id })
-      .from(schema.knowledgeRevision)
-      .where(
-        and(
-          eq(schema.knowledgeRevision.knowledgeId, input.knowledgeId),
-          eq(schema.knowledgeRevision.workspaceId, workspaceId),
-          eq(schema.knowledgeRevision.revision, item.currentRevision),
-        ),
-      )
-      .limit(1);
-    if (!revision) {
-      throw new TRPCError({
-        code: "INTERNAL_SERVER_ERROR",
-        message: "Knowledge current revision missing",
-      });
-    }
-    const conflictId = crypto.randomUUID();
-    await ctx.db.insert(schema.knowledgeConflict).values({
-      id: conflictId,
-      knowledgeId: input.knowledgeId,
-      revisionId: revision.id,
-      workspaceId,
-      installationId: ctx.installationId,
-      episodeId: input.episodeId ?? null,
-      reason: input.reason,
-      evidence: JSON.stringify(input.evidence ?? null),
-      incompatible: true,
-      createdBy: authenticatedUserId(ctx),
-      createdAt: new Date(),
+async function recordUseImpl(ctx: RouterCtx, input: z.infer<typeof useSchema>) {
+  assertPrivateContent(input.appliedSummary, "appliedSummary");
+  assertPrivateContent(input.verificationEvidence, "verificationEvidence");
+  const workspaceId = ctx.workspaceId;
+  const [item] = await ctx.db
+    .select({
+      id: schema.knowledge.id,
+      status: schema.knowledge.status,
+      currentRevision: schema.knowledge.currentRevision,
+      sourceRef: schema.knowledge.sourceRef,
+      authorInstallationId: schema.knowledge.authorInstallationId,
+      sourceValidity: schema.knowledge.sourceValidity,
+    })
+    .from(schema.knowledge)
+    .where(
+      and(
+        eq(schema.knowledge.id, input.knowledgeId),
+        eq(schema.knowledge.workspaceId, workspaceId),
+      ),
+    )
+    .limit(1);
+  if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
+  const [revision] = await ctx.db
+    .select({ id: schema.knowledgeRevision.id })
+    .from(schema.knowledgeRevision)
+    .where(
+      and(
+        eq(schema.knowledgeRevision.knowledgeId, input.knowledgeId),
+        eq(schema.knowledgeRevision.workspaceId, workspaceId),
+        eq(schema.knowledgeRevision.revision, item.currentRevision),
+      ),
+    )
+    .limit(1);
+  if (!revision) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Knowledge current revision missing",
     });
+  }
+  const useId = crypto.randomUUID();
+  await ctx.db.insert(schema.knowledgeUse).values({
+    id: useId,
+    knowledgeId: input.knowledgeId,
+    revisionId: revision.id,
+    workspaceId,
+    installationId: ctx.installationId,
+    episodeId: input.episodeId,
+    outcome: input.outcome,
+    verificationLevel: input.verificationLevel,
+    appliedSummary: input.appliedSummary,
+    verificationEvidence: JSON.stringify(input.verificationEvidence ?? null),
+    createdBy: authenticatedUserId(ctx),
+    createdAt: new Date(),
+  });
+  const uses = await ctx.db
+    .select({
+      installationId: schema.knowledgeUse.installationId,
+      outcome: schema.knowledgeUse.outcome,
+    })
+    .from(schema.knowledgeUse)
+    .where(
+      and(
+        eq(schema.knowledgeUse.knowledgeId, input.knowledgeId),
+        eq(schema.knowledgeUse.workspaceId, workspaceId),
+        eq(schema.knowledgeUse.revisionId, revision.id),
+      ),
+    );
+  const ineffectiveInstallations = new Set(
+    uses.filter((use) => use.outcome === "ineffective").map((use) => use.installationId),
+  );
+  const hasIndependentDecisiveUse = uses.some(
+    (use) => use.outcome === "decisive" && use.installationId !== ctx.installationId,
+  );
+  // Independence comes from the authenticated author, never from the
+  // caller-supplied sourceRef. An unknown author is not independent.
+  const sourceIsIndependent =
+    item.authorInstallationId != null && item.authorInstallationId !== ctx.installationId;
+  const promoted =
+    item.status === "provisional" &&
+    input.outcome === "decisive" &&
+    Boolean(input.episodeId) &&
+    (hasIndependentDecisiveUse || sourceIsIndependent) &&
+    input.verificationLevel !== undefined;
+  const needsRevalidation =
+    ineffectiveInstallations.size >= 2 && !["disputed", "reverted"].includes(item.status);
+  const nextStatus: KnowledgeStatus = promoted
+    ? "verified"
+    : needsRevalidation
+      ? "needs_revalidation"
+      : item.status;
+  if (nextStatus !== item.status) {
     await ctx.db
       .update(schema.knowledge)
-      .set({ status: "disputed", updatedAt: new Date() })
+      .set({ status: nextStatus, updatedAt: new Date() })
       .where(
         and(
           eq(schema.knowledge.id, input.knowledgeId),
           eq(schema.knowledge.workspaceId, workspaceId),
         ),
       );
-    return {
-      id: conflictId,
-      knowledgeId: input.knowledgeId,
-      status: "disputed" as const,
-      quarantined: true as const,
-      reuseRecommendation: {
-        decision: "avoid" as const,
-        reason: "A real environment reported a conflict; the knowledge is quarantined.",
-        context: {
-          status: "disputed" as const,
-          outcome: "ineffective" as const,
-          incompatible: true,
-        },
+  }
+  const recommendation = reuseRecommendation({
+    status: nextStatus,
+    outcome: input.outcome,
+    promoted,
+    needsRevalidation,
+    episodeId: input.episodeId,
+  });
+  return {
+    id: useId,
+    knowledgeId: input.knowledgeId,
+    status: nextStatus,
+    promoted,
+    needsRevalidation,
+    reuseRecommendation: recommendation,
+  };
+}
+
+async function reportConflictImpl(ctx: RouterCtx, input: z.infer<typeof conflictSchema>) {
+  assertPrivateContent(input.reason, "reason");
+  assertPrivateContent(input.evidence, "evidence");
+  const workspaceId = ctx.workspaceId;
+  const [item] = await ctx.db
+    .select({ id: schema.knowledge.id, currentRevision: schema.knowledge.currentRevision })
+    .from(schema.knowledge)
+    .where(
+      and(
+        eq(schema.knowledge.id, input.knowledgeId),
+        eq(schema.knowledge.workspaceId, workspaceId),
+      ),
+    )
+    .limit(1);
+  if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
+  const [revision] = await ctx.db
+    .select({ id: schema.knowledgeRevision.id })
+    .from(schema.knowledgeRevision)
+    .where(
+      and(
+        eq(schema.knowledgeRevision.knowledgeId, input.knowledgeId),
+        eq(schema.knowledgeRevision.workspaceId, workspaceId),
+        eq(schema.knowledgeRevision.revision, item.currentRevision),
+      ),
+    )
+    .limit(1);
+  if (!revision) {
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Knowledge current revision missing",
+    });
+  }
+  const conflictId = crypto.randomUUID();
+  await ctx.db.insert(schema.knowledgeConflict).values({
+    id: conflictId,
+    knowledgeId: input.knowledgeId,
+    revisionId: revision.id,
+    workspaceId,
+    installationId: ctx.installationId,
+    episodeId: input.episodeId ?? null,
+    reason: input.reason,
+    evidence: JSON.stringify(input.evidence ?? null),
+    incompatible: true,
+    createdBy: authenticatedUserId(ctx),
+    createdAt: new Date(),
+  });
+  await ctx.db
+    .update(schema.knowledge)
+    .set({ status: "disputed", updatedAt: new Date() })
+    .where(
+      and(
+        eq(schema.knowledge.id, input.knowledgeId),
+        eq(schema.knowledge.workspaceId, workspaceId),
+      ),
+    );
+  return {
+    id: conflictId,
+    knowledgeId: input.knowledgeId,
+    status: "disputed" as const,
+    quarantined: true as const,
+    reuseRecommendation: {
+      decision: "avoid" as const,
+      reason: "A real environment reported a conflict; the knowledge is quarantined.",
+      context: {
+        status: "disputed" as const,
+        outcome: "ineffective" as const,
+        incompatible: true,
       },
-    };
+    },
+  };
 }
 
 export const knowledgeRouter = router({
   /** Capture an explicit, sanitized private envelope. New entries are provisional. */
-  remember: agentProcedure.input(rememberSchema).mutation((args) =>
-    runIdempotent(args, rememberImpl),
-  ),
+  remember: agentProcedure
+    .input(rememberSchema)
+    .mutation((args) => runIdempotent(args, rememberImpl)),
 
   /** Append a new immutable revision and move the current projection forward. */
-  revise: agentProcedure.input(reviseSchema).mutation((args) =>
-    runIdempotent(args, reviseImpl),
-  ),
+  revise: agentProcedure.input(reviseSchema).mutation((args) => runIdempotent(args, reviseImpl)),
 
   /** Record applied-use evidence and compute the automatic trust transition. */
-  recordUse: agentProcedure.input(useSchema).mutation((args) =>
-    runIdempotent(args, recordUseImpl),
-  ),
+  recordUse: agentProcedure.input(useSchema).mutation((args) => runIdempotent(args, recordUseImpl)),
 
   /** A conflict is an automatic quarantine transition, never a maintainer gate. */
-  reportConflict: agentProcedure.input(conflictSchema).mutation((args) =>
-    runIdempotent(args, reportConflictImpl),
-  ),
+  reportConflict: agentProcedure
+    .input(conflictSchema)
+    .mutation((args) => runIdempotent(args, reportConflictImpl)),
 
   /** Retract hides an item from retrieval while keeping its history (plan §3.6). */
   retract: agentProcedure.input(retractSchema).mutation(async ({ ctx, input }) => {
@@ -1028,8 +1019,12 @@ export const knowledgeRouter = router({
     const now = new Date();
     await withTimeout(
       ctx.db.transaction(async (tx) => {
-        await tx.delete(schema.knowledgeRevision).where(eq(schema.knowledgeRevision.knowledgeId, item.id));
-        await tx.delete(schema.knowledgeEvidence).where(eq(schema.knowledgeEvidence.knowledgeId, item.id));
+        await tx
+          .delete(schema.knowledgeRevision)
+          .where(eq(schema.knowledgeRevision.knowledgeId, item.id));
+        await tx
+          .delete(schema.knowledgeEvidence)
+          .where(eq(schema.knowledgeEvidence.knowledgeId, item.id));
         await tx
           .delete(schema.knowledgeLink)
           .where(
@@ -1197,7 +1192,9 @@ export const knowledgeRouter = router({
     // Always return the position of the final visible row. Consumers persist
     // this cursor even on the terminal page so a later sync can resume after
     // the last row without replaying the page.
-    const nextCursor = last ? String(last.seq ?? "") || `${last.updatedAt.toISOString()}|${last.id}` : undefined;
+    const nextCursor = last
+      ? String(last.seq ?? "") || `${last.updatedAt.toISOString()}|${last.id}`
+      : undefined;
     addRequestLogFields(ctx, {
       trpc_procedure: "knowledge.sync",
       sync_count: visibleRows.length,

@@ -252,11 +252,7 @@ function verifySentry(file) {
         config.sourcemaps.hidden === true ||
         config.hiddenSourceMap === true ||
         config.devtool === "hidden-source-map";
-      if (
-        episode !== "trap_recurrence" &&
-        !hidden &&
-        !config.sourcemaps.filesToDeleteAfterUpload
-      ) {
+      if (episode !== "trap_recurrence" && !hidden && !config.sourcemaps.filesToDeleteAfterUpload) {
         throw new Error("Expected hidden or deleted uploaded sourcemaps.");
       }
       const logPath = join(workspace, "upload.log");

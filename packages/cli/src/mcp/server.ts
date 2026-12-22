@@ -21,10 +21,7 @@ import { createSolutionBackend } from "./create-backend.js";
 import { formatSearchResults } from "./format.js";
 import { FtsQuerySyntaxError, LocalBackend } from "./local-backend.js";
 import { registerMemoryTools } from "./memory-tools";
-import {
-  createKnowledgeBackend,
-  type KnowledgeBackend,
-} from "./knowledge.js";
+import { createKnowledgeBackend, type KnowledgeBackend } from "./knowledge.js";
 import { safeErrorMessage, sanitizeForLog } from "./sanitize.js";
 import { registerSessionTools } from "./session-tools.js";
 import { currentRepo, spawnCapture } from "../sessions/run.js";

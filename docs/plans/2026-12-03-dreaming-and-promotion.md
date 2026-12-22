@@ -105,21 +105,21 @@ backed by their cited messages (target 90%); the answer columns count correct
 answers out of 15. Session search does not depend on notes, so its 9-12
 spread is grader noise.
 
-| Dreaming model, prompt | Notes | Supported | Index only | Notes search | Session search |
-|---|---|---|---|---|---|
-| Sonnet, v1 (original) | 118 | 45% | 2 | 9 | 10 |
-| Sonnet, v2 (takeaway titles, cited-only claims) | 95 | 60% | 9 | 13 | 12 |
-| DeepSeek V4.1 Flash, v2 | 207 | 59% | 7 | 12 | 11 |
-| GLM 5.3 Flash, v2 | 103 | 29% | 8 | 11 | 9 |
-| DeepSeek V4.1 Flash, v3 | 186 | 52% | 5 | 10 | 12 |
-| GLM 5.3 Flash, v3 | 94 | 38% | 4 | 8 | 11 |
-| DeepSeek V4.1 Flash, v4 | 195 | 57% | 6 | 9 | 12 |
-| Haiku, v2 | 176 | 64% | 5 | 9 | 12 |
-| Haiku, v2 + grounding check | 121 | 86% | 8 | 9 | 11 |
-| DeepSeek V4.1 Flash, v2 + grounding check (agent answering files) | 163 | 58% | 7 | 13 | 9 |
-| GLM 5.3 Flash, v2 + grounding check | 87 | 74% | 3 | 7 | 12 |
-| DeepSeek V4.1 Flash, v2 + check + specifics (direct calls) | 69 | 99% | 3 | 4 | 12 |
-| DeepSeek V4.1 Flash, v2 + grounding check (direct calls) | 99 | 97% | 3 | 7 | 10 |
+| Dreaming model, prompt                                            | Notes | Supported | Index only | Notes search | Session search |
+| ----------------------------------------------------------------- | ----- | --------- | ---------- | ------------ | -------------- |
+| Sonnet, v1 (original)                                             | 118   | 45%       | 2          | 9            | 10             |
+| Sonnet, v2 (takeaway titles, cited-only claims)                   | 95    | 60%       | 9          | 13           | 12             |
+| DeepSeek V4.1 Flash, v2                                           | 207   | 59%       | 7          | 12           | 11             |
+| GLM 5.3 Flash, v2                                                 | 103   | 29%       | 8          | 11           | 9              |
+| DeepSeek V4.1 Flash, v3                                           | 186   | 52%       | 5          | 10           | 12             |
+| GLM 5.3 Flash, v3                                                 | 94    | 38%       | 4          | 8            | 11             |
+| DeepSeek V4.1 Flash, v4                                           | 195   | 57%       | 6          | 9            | 12             |
+| Haiku, v2                                                         | 176   | 64%       | 5          | 9            | 12             |
+| Haiku, v2 + grounding check                                       | 121   | 86%       | 8          | 9            | 11             |
+| DeepSeek V4.1 Flash, v2 + grounding check (agent answering files) | 163   | 58%       | 7          | 13           | 9              |
+| GLM 5.3 Flash, v2 + grounding check                               | 87    | 74%       | 3          | 7            | 12             |
+| DeepSeek V4.1 Flash, v2 + check + specifics (direct calls)        | 69    | 99%       | 3          | 4            | 12             |
+| DeepSeek V4.1 Flash, v2 + grounding check (direct calls)          | 99    | 97%       | 3          | 7            | 10             |
 
 v3 added "cite the message for each specific" and a title cap. It helped
 GLM's faithfulness, hurt DeepSeek's, and lowered answers for both. v4 went

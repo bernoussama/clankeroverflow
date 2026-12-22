@@ -60,7 +60,9 @@ describe.skipIf(!reachable)("knowledge backend contract (Postgres)", () => {
     // A deployment seeds one workspace; the contract provisions its own,
     // plus the user the installation credential belongs to.
     workspaceId = `ws_${createHash("sha256").update(testDatabaseName).digest("hex").slice(0, 12)}`;
-    await db.insert(schema.workspace).values({ id: workspaceId, slug: testDatabaseName, name: testDatabaseName });
+    await db
+      .insert(schema.workspace)
+      .values({ id: workspaceId, slug: testDatabaseName, name: testDatabaseName });
     await db.insert(schema.user).values({
       id: "user-contract",
       name: "Contract Runner",

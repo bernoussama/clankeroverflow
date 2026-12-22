@@ -2,10 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-const knowledgePageSource = readFileSync(
-  new URL("./knowledge-page.tsx", import.meta.url),
-  "utf8",
-);
+const knowledgePageSource = readFileSync(new URL("./knowledge-page.tsx", import.meta.url), "utf8");
 
 describe("knowledge management page", () => {
   it("uses the shared design-system utilities", () => {

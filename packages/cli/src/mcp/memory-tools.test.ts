@@ -32,7 +32,10 @@ describe("memory tool surface", () => {
   async function harness() {
     const configDir = mkdtempSync(join(tmpdir(), "clanker-memory-tools-"));
     directories.push(configDir);
-    const config = resolveConfig({}, { configPath: join(configDir, "config.json"), home: configDir });
+    const config = resolveConfig(
+      {},
+      { configPath: join(configDir, "config.json"), home: configDir },
+    );
     const server = createMcpServer(config);
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "memory-tools-test", version: "1.0.0" });
@@ -76,10 +79,15 @@ describe("memory tool surface", () => {
       expect((replay.structuredContent as { id: string }).id).toBe(rememberedContent.id);
 
       // Retrieval surfaces it with a recommendation.
-      const search = await h.callTool("search_memory", { query: "preview port collides", limit: 5 });
-      const items = (search.structuredContent as {
-        items: Array<{ id: string; reuseRecommendation: string }>;
-      }).items;
+      const search = await h.callTool("search_memory", {
+        query: "preview port collides",
+        limit: 5,
+      });
+      const items = (
+        search.structuredContent as {
+          items: Array<{ id: string; reuseRecommendation: string }>;
+        }
+      ).items;
       expect(items.some((item) => item.id === rememberedContent.id)).toBe(true);
 
       // Correction: a guarded revision.

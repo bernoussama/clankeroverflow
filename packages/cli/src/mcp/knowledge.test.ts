@@ -178,7 +178,10 @@ describe("local private knowledge backend", () => {
         verificationEvidence: "test:x",
         installationId,
       });
-    await expect(useBy("agent-b")).resolves.toMatchObject({ status: "provisional", promoted: false });
+    await expect(useBy("agent-b")).resolves.toMatchObject({
+      status: "provisional",
+      promoted: false,
+    });
     await expect(useBy("agent-a")).resolves.toMatchObject({ status: "verified", promoted: true });
     reviserB.close();
     authorA.close();
@@ -389,9 +392,9 @@ describe("local private knowledge backend", () => {
     });
 
     // Word order does not matter for the index.
-    await expect(
-      local.search({ query: "CI port in use already", limit: 5 }),
-    ).resolves.toHaveLength(1);
+    await expect(local.search({ query: "CI port in use already", limit: 5 })).resolves.toHaveLength(
+      1,
+    );
     // Error-code identifiers in any subset match.
     await expect(local.search({ query: "EADDRINUSE", limit: 5 })).resolves.toHaveLength(1);
     // FTS syntax characters in a query stay literal text (never SQL): the
