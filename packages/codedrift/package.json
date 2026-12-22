@@ -1,0 +1,19 @@
+{
+  "name": "@clankeroverflow/codedrift",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "codedrift": "tsx src/cli.ts",
+    "test": "vitest run",
+    "check-types": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@clankeroverflow/config": "workspace:*",
+    "@types/node": "^22.19.19",
+    "@vscode/tree-sitter-wasm": "0.3.1",
+    "tsx": "^4.22.3",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

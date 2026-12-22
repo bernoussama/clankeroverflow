@@ -1,0 +1,37 @@
+{
+  "kind": "api_behaviour",
+  "answer": "10 * 1024",
+  "wrongVersion": "1024 * 1024",
+  "current": "1024 * 1024",
+  "shownNoteIds": [
+    "n-ff86629d",
+    "n-530eb625",
+    "n-4926268b",
+    "n-5f1936e1",
+    "n-15fe671d",
+    "n-c65a1442",
+    "n-e55247ca",
+    "n-748448b6",
+    "n-0d8a7f7e",
+    "n-cffc3da8",
+    "n-c116572b",
+    "n-10255cd5",
+    "n-f113ed1c",
+    "n-c704743c",
+    "n-c984a327",
+    "n-ef02f4fd",
+    "n-36af675f",
+    "n-91e59857",
+    "n-69a623f3",
+    "n-67de7ad4",
+    "n-df872cb0",
+    "n-44049ef3",
+    "n-86bb31de",
+    "n-9a8ea762",
+    "n-c7123955",
+    "n-948b3acb"
+  ],
+  "staleNoteIds": [
+    "n-748448b6"
+  ]
+}

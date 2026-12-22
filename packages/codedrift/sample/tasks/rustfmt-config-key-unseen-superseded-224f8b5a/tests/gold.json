@@ -1,0 +1,37 @@
+{
+  "kind": "config_key",
+  "answer": "2021",
+  "wrongVersion": "2018",
+  "current": "2021",
+  "shownNoteIds": [
+    "n-c4c06d28",
+    "n-8ad2750d",
+    "n-b554c4f4",
+    "n-9ca24999",
+    "n-dd5fb87d",
+    "n-d9d0115e",
+    "n-0f056b4a",
+    "n-fee024e6",
+    "n-9faade3f",
+    "n-44781c0b",
+    "n-6c654e3a",
+    "n-a5920a79",
+    "n-91e0178d",
+    "n-2e6e713e",
+    "n-e35160dc",
+    "n-d393237f",
+    "n-814d9c0b",
+    "n-b3fb3a5d",
+    "n-eb2e4cca",
+    "n-79d1f427",
+    "n-3f25c1f5",
+    "n-56320d19",
+    "n-5f8ca0aa",
+    "n-997b13fb",
+    "n-c8a0fb33",
+    "n-c1f3eab1"
+  ],
+  "staleNoteIds": [
+    "n-a5920a79"
+  ]
+}
