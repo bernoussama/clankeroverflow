@@ -22,6 +22,7 @@ function git(dir: string, args: string[]): string | null {
       execFileSync("git", ["-C", dir, ...args], {
         stdio: ["ignore", "pipe", "ignore"],
         timeout: 5000,
+        maxBuffer: 64 * 1024 * 1024,
       })
         .toString()
         .trim() || null
@@ -43,8 +44,17 @@ const DEFAULT_PORT: Record<string, string> = {
   "https:": "443",
 };
 
-function identity(host: string, port: string, path: string): string | null {
-  const h = host.toLowerCase();
+/** SSH-over-HTTPS endpoints that serve the same repositories as the main host. */
+const ALTERNATE_SSH_HOSTS: Record<string, string> = {
+  "ssh.github.com": "github.com",
+  "altssh.gitlab.com": "gitlab.com",
+  "altssh.bitbucket.org": "bitbucket.org",
+};
+
+function identity(host: string, givenPort: string, path: string): string | null {
+  const main = ALTERNATE_SSH_HOSTS[host.toLowerCase()];
+  const h = main ?? host.toLowerCase();
+  const port = main ? "" : givenPort;
   const p = path
     .replace(/^\/+/, "")
     .replace(/\/+$/, "")
@@ -88,14 +98,73 @@ function localIdentity(root: string): string | null {
   return `local:${createHash("sha256").update(`${hostname()}\0${key}`).digest("hex").slice(0, 16)}`;
 }
 
-const checkouts = new Map<string, { root: string | null; repo: string | null }>();
+/**
+ * `url` with an SSH host alias from this machine's ssh config
+ * (`git@github-work:acme/app`) replaced by the real host. The alias means
+ * nothing elsewhere. Only dotless hosts can be aliases worth asking about;
+ * `ssh -G` only prints configuration, it does not connect.
+ */
+function resolveSshAlias(url: string): string {
+  const match = /^((?:ssh:\/\/)?(?:[^@/\s]+@)?)([A-Za-z0-9][\w-]+)([:/].*)$/.exec(url);
+  if (!match || (!url.startsWith("ssh://") && !match[3]!.startsWith(":"))) return url;
+  if (match[3]!.startsWith("://")) return url;
+  try {
+    const config = execFileSync("ssh", ["-G", match[2]!], {
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2000,
+    }).toString();
+    const host = /^hostname (\S+)$/m.exec(config)?.[1];
+    return host ? `${match[1]}${host}${match[3]}` : url;
+  } catch {
+    return url;
+  }
+}
 
 /**
- * Git toplevel (realpath) of `dir` and its repository identity: the origin
- * remote's identity, else a machine-local one. Nulls outside git. Memoized
- * per directory for the life of the process.
+ * Identities of every remote of the checkout, origin first. Each remote counts
+ * as configured and as git rewrites it (`url.<base>.insteadOf`), since either
+ * form may be the one other machines see.
  */
-export function checkoutOf(dir: string) {
+function remoteIdentities(root: string): string[] {
+  const configured = git(root, ["config", "--get-regexp", "^remote\\..*\\.url$"]);
+  if (!configured) return [];
+  const remotes: { name: string; url: string }[] = [];
+  for (const line of configured.split("\n")) {
+    const match = /^remote\.(.+)\.url (.+)$/.exec(line);
+    if (match) remotes.push({ name: match[1]!, url: match[2]! });
+  }
+  for (const line of (git(root, ["remote", "-v"]) ?? "").split("\n")) {
+    const match = /^(\S+)\t(.+) \(fetch\)/.exec(line);
+    if (match) remotes.push({ name: match[1]!, url: match[2]! });
+  }
+  const ids = remotes
+    .sort((a, b) => Number(b.name === "origin") - Number(a.name === "origin"))
+    .flatMap(({ name, url }) =>
+      [resolveSshAlias(url), url].flatMap((form) => {
+        const id = remoteIdentity(form);
+        return id ? [{ origin: name === "origin", id }] : [];
+      }),
+    )
+    // A dotless host (`gh:acme/app`) is likely a local shorthand: prefer a real one.
+    .sort(
+      (a, b) =>
+        Number(b.origin) - Number(a.origin) ||
+        Number(/^[^/]*\./.test(b.id)) - Number(/^[^/]*\./.test(a.id)),
+    );
+  return [...new Set(ids.map((entry) => entry.id))];
+}
+
+type Checkout = { root: string | null; repo: string | null; repos: ReadonlySet<string> };
+const checkouts = new Map<string, Checkout>();
+
+/**
+ * Git toplevel (realpath) of `dir`, the identity new anchors are saved under
+ * (`repo`: origin's, else another remote's, else a machine-local one), and
+ * every identity this checkout answers to (`repos`), so a fork with an
+ * `upstream` remote matches notes saved in upstream. Nulls outside git.
+ * Memoized per directory for the life of the process.
+ */
+export function checkoutOf(dir: string): Checkout {
   const cached = checkouts.get(dir);
   if (cached) return cached;
   const top = git(dir, ["rev-parse", "--show-toplevel"]);
@@ -105,25 +174,31 @@ export function checkoutOf(dir: string) {
   } catch {
     root = null;
   }
-  let repo: string | null = null;
-  if (root) {
-    const origin = git(root, ["config", "--get", "remote.origin.url"]);
-    repo = (origin && remoteIdentity(origin)) || localIdentity(root);
-  }
-  const entry = { root, repo };
+  // The local identity stays valid after a remote is added.
+  const local = root ? localIdentity(root) : null;
+  const ids = root ? [...remoteIdentities(root), ...(local ? [local] : [])] : [];
+  const entry = { root, repo: ids[0] ?? null, repos: new Set(ids) };
   checkouts.set(dir, entry);
   return entry;
 }
 
-type HashEntry = { ino: number; ctimeMs: number; mtimeMs: number; size: number; sha256: string };
+type FileContent = {
+  sha256: string;
+  /** Git blob ids this content can have: as is, and with CRLF line endings stored as LF. */
+  blobs: string[];
+};
+type HashEntry = { ino: number; ctimeMs: number; mtimeMs: number; size: number } & FileContent;
 const hashes = new Map<string, HashEntry>();
 
+const blobId = (content: Buffer) =>
+  createHash("sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
+
 /**
- * sha256 of a regular file (symlinks followed); null when missing, not a file,
+ * Hashes of a regular file (symlinks followed); null when missing, not a file,
  * or too large. Memoized on inode, ctime, mtime and size: ctime moves on any
  * write, even one that restores an old mtime.
  */
-function hashFile(path: string): string | null {
+function hashFile(path: string): FileContent | null {
   let stat;
   try {
     stat = statSync(path);
@@ -139,10 +214,14 @@ function hashFile(path: string): string | null {
     cached.mtimeMs === stat.mtimeMs &&
     cached.size === stat.size
   )
-    return cached.sha256;
-  let sha256: string;
+    return cached;
+  let content: FileContent;
   try {
-    sha256 = createHash("sha256").update(readFileSync(path)).digest("hex");
+    const bytes = readFileSync(path);
+    const blobs = [blobId(bytes)];
+    if (bytes.includes("\r\n"))
+      blobs.push(blobId(Buffer.from(bytes.toString("latin1").replaceAll("\r\n", "\n"), "latin1")));
+    content = { sha256: createHash("sha256").update(bytes).digest("hex"), blobs };
   } catch {
     return null;
   }
@@ -155,10 +234,55 @@ function hashFile(path: string): string | null {
       ctimeMs: stat.ctimeMs,
       mtimeMs: stat.mtimeMs,
       size: stat.size,
-      sha256,
+      ...content,
     });
   }
-  return sha256;
+  return content;
+}
+
+/** Same bytes, or the same file as git stores it (another line-ending setting). */
+function hasContent(file: string, anchor: CodeAnchor): boolean {
+  const content = hashFile(file);
+  if (!content) return false;
+  return (
+    content.sha256 === anchor.sha256 || (!!anchor.blob && content.blobs.includes(anchor.blob))
+  );
+}
+
+const EMPTY_BLOB = blobId(Buffer.alloc(0));
+const trackedBlobs = new Map<string, { stamp: string; paths: Map<string, string[]> }>();
+
+/** Tracked paths by blob id; re-read only when git's index file changed. */
+function trackedPaths(root: string, blob: string): string[] {
+  const index = git(root, ["rev-parse", "--git-path", "index"]);
+  if (!index) return [];
+  let stamp: string;
+  try {
+    const stat = statSync(resolve(root, index));
+    stamp = `${stat.ino}:${stat.ctimeMs}:${stat.size}`;
+  } catch {
+    return [];
+  }
+  let entry = trackedBlobs.get(root);
+  if (entry?.stamp !== stamp) {
+    const paths = new Map<string, string[]>();
+    for (const line of (git(root, ["ls-files", "-s", "-z"]) ?? "").split("\0")) {
+      const match = /^100\d{3} ([0-9a-f]{40}) 0\t([\s\S]+)$/.exec(line);
+      if (match) paths.set(match[1]!, [...(paths.get(match[1]!) ?? []), match[2]!]);
+    }
+    entry = { stamp, paths };
+    trackedBlobs.set(root, entry);
+  }
+  return entry.paths.get(blob) ?? [];
+}
+
+/** The anchored file is gone from its path, but the same content is tracked elsewhere. */
+function wasMoved(root: string, anchor: CodeAnchor): boolean {
+  if (!anchor.blob || anchor.blob === EMPTY_BLOB) return false;
+  return trackedPaths(root, anchor.blob).some((path) => {
+    const file = containedFile(root, path);
+    return file !== null && hasContent(file, anchor);
+  });
 }
 
 const inside = (root: string, path: string) => {
@@ -203,27 +327,35 @@ export function anchorFiles(paths: readonly string[], base: string): CodeAnchor[
     // Stored with "/" so the same anchor matches on every platform.
     const path = relative(root, file).split(sep).join("/");
     if (!containedFile(root, path) || out.some((a) => a.path === path)) continue;
-    const sha256 = hashFile(file);
-    if (sha256 === null) continue;
-    out.push({ repo, path, sha256 });
+    const content = hashFile(file);
+    if (content === null) continue;
+    out.push({ repo, path, sha256: content.sha256 });
   }
-  return out;
+  // Git's own id, so the checkout's line-ending and other filters are applied.
+  const blobs = out.length
+    ? git(root, ["hash-object", "--", ...out.map((a) => a.path)])?.split("\n")
+    : undefined;
+  if (blobs?.length !== out.length || !blobs.every((blob) => /^[0-9a-f]{40}$/.test(blob)))
+    return out;
+  return out.map((anchor, i) => ({ ...anchor, blob: blobs[i]! }));
 }
 
 /**
  * True when any anchor of the repository `cwd` is in has different content
- * in `cwd`'s checkout, or is missing there. Anchors work across machines and
- * worktrees because they name the repository, not a directory. Anchors of
- * other repositories cannot be checked here and are ignored.
+ * in `cwd`'s checkout, or is gone from it. A file that only moved, or was
+ * checked out with other line endings, did not change. Anchors work across
+ * machines and worktrees because they name the repository, not a directory.
+ * Anchors of other repositories cannot be checked here and are ignored.
  */
 export function anchorsChanged(anchors: readonly CodeAnchor[], cwd = process.cwd()): boolean {
   if (anchors.length === 0) return false;
-  const { root, repo } = checkoutOf(cwd);
-  if (!root || !repo || !existsSync(root)) return false;
+  const { root, repos } = checkoutOf(cwd);
+  if (!root || !existsSync(root)) return false;
   return anchors.some((anchor) => {
-    if (anchor.repo !== repo) return false;
+    if (!repos.has(anchor.repo)) return false;
     const file = containedFile(root, anchor.path);
-    return file === null || hashFile(file) !== anchor.sha256;
+    if (file) return !hasContent(file, anchor);
+    return existsSync(join(root, anchor.path)) || !wasMoved(root, anchor);
   });
 }
 

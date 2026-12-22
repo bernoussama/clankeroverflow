@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -67,6 +68,67 @@ function setup() {
   };
 }
 
+/** Another machine's clone of `repo`, with its own remotes and git settings. */
+function cloneOf(repo: string, remotes: Record<string, string>, ...config: string[]) {
+  const clone = join(realpathSync(mkdtempSync(join(tmpdir(), "clanker-anchor-clone-"))), "app");
+  directories.push(join(clone, ".."));
+  execFileSync("git", ["clone", "-q", ...config.flatMap((c) => ["-c", c]), repo, clone]);
+  git(clone, "remote", "remove", "origin");
+  for (const [name, url] of Object.entries(remotes)) git(clone, "remote", "add", name, url);
+  return clone;
+}
+
+describe("anchors on another machine's clone", () => {
+  test("a CRLF checkout of the same commit is not a change, in either direction", () => {
+    const { repo, origin } = setup();
+    const windows = cloneOf(repo, { origin }, "core.autocrlf=true");
+    const file = join(windows, "src", "db.ts");
+    expect(readFileSync(file, "utf8")).toContain("\r\n");
+    const saved = anchorFiles(["src/db.ts"], repo);
+    const savedOnWindows = anchorFiles(["src/db.ts"], windows);
+    expect(savedOnWindows[0]!.sha256).not.toBe(saved[0]!.sha256);
+    expect(savedOnWindows[0]!.blob).toBe(saved[0]!.blob);
+    expect(anchorsChanged(saved, windows)).toBe(false);
+    expect(anchorsChanged(savedOnWindows, repo)).toBe(false);
+    writeFileSync(file, "export const pool = 11;\r\n");
+    expect(anchorsChanged(saved, windows)).toBe(true);
+  });
+
+  test("a file that only moved is not a change; moved and edited, or deleted, is", () => {
+    const { repo, origin } = setup();
+    const clone = cloneOf(repo, { origin });
+    const saved = anchorFiles(["src/db.ts"], repo);
+    git(clone, "mv", "src/db.ts", "pool.ts");
+    expect(anchorsChanged(saved, clone)).toBe(false);
+    writeFileSync(join(clone, "pool.ts"), "export const pool = 11;\n");
+    expect(anchorsChanged(saved, clone)).toBe(true);
+    git(clone, "rm", "-qf", "pool.ts");
+    expect(anchorsChanged(saved, clone)).toBe(true);
+  });
+
+  test("a fork with an upstream remote matches notes saved in upstream", () => {
+    const { repo, origin, identity } = setup();
+    const fork = cloneOf(repo, { upstream: origin, origin: "git@github.com:someone/fork.git" });
+    expect(anchorFiles(["src/db.ts"], fork)[0]!.repo).toBe("github.com/someone/fork");
+    writeFileSync(join(fork, "src", "db.ts"), "export const pool = 11;\n");
+    expect(anchorsChanged(anchorFiles(["src/db.ts"], repo), fork)).toBe(true);
+    const upstreamOnly = cloneOf(repo, { upstream: origin });
+    expect(anchorFiles(["src/db.ts"], upstreamOnly)[0]!.repo).toBe(identity);
+  });
+
+  test("a url shorthand from git config resolves to the real repository", () => {
+    const { repo, origin, identity } = setup();
+    const short = origin.replace("https://github.com/", "gh:");
+    const clone = cloneOf(repo, { origin: short });
+    git(clone, "config", "url.https://github.com/.insteadOf", "gh:");
+    expect(anchorFiles(["src/db.ts"], clone)[0]!.repo).toBe(identity);
+  });
+
+  test("GitHub's SSH-over-HTTPS host is the same repository", () => {
+    expect(remoteIdentity("ssh://git@ssh.github.com:443/acme/app.git")).toBe("github.com/acme/app");
+  });
+});
+
 describe("anchorFiles / anchorsChanged", () => {
   test("anchors files inside the base checkout only, and skips missing ones", () => {
     const { repo, data, identity } = setup();
@@ -83,7 +145,14 @@ describe("anchorFiles / anchorsChanged", () => {
       repo,
     );
     // No machine path anywhere: repository identity plus a repo-relative path.
-    expect(anchors).toEqual([{ repo: identity, path: "src/db.ts", sha256: expect.any(String) }]);
+    expect(anchors).toEqual([
+      {
+        repo: identity,
+        path: "src/db.ts",
+        sha256: expect.any(String),
+        blob: expect.stringMatching(/^[0-9a-f]{40}$/),
+      },
+    ]);
     expect(anchorFiles(["outside.ts"], data)).toEqual([]);
   });
 

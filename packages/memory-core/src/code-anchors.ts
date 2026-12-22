@@ -5,9 +5,11 @@ export const MAX_CODE_ANCHORS = 20;
 
 /**
  * A file a memory depends on, in a form any machine with the same repository
- * can check: `repo` is the repository identity (normalized origin remote, or
+ * can check: `repo` is the repository identity (normalized remote URL, or
  * `local:<hash>` for a repo without one), `path` is relative to the repo
- * root, `sha256` is the file content at save time. Never an absolute path.
+ * root, `sha256` is the file content at save time, `blob` is its git blob id
+ * (same for every line-ending setting, and findable after a rename). Never an
+ * absolute path.
  * Stored and synced with the note; staleness is computed by whoever has the
  * code checked out.
  */
@@ -26,6 +28,10 @@ export const codeAnchorSchema = z.object({
     message: "must be a repository-relative path",
   }),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  blob: z
+    .string()
+    .regex(/^[0-9a-f]{40}$/)
+    .optional(),
 });
 
 export type CodeAnchor = z.infer<typeof codeAnchorSchema>;
