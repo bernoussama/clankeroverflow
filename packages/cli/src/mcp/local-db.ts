@@ -371,6 +371,8 @@ function initializeKnowledgeSchema(db: LocalDb) {
   addColumn(db, "knowledge_pending_queue", "workspace_id", "TEXT NOT NULL DEFAULT 'default'");
   // JSON CodeAnchor[] (code-anchors.ts): files the note depends on. Local only.
   addColumn(db, "knowledge", "code_anchors", "TEXT NOT NULL DEFAULT '[]'");
+  // 'retract' or 'delete' while the server may still hold a copy it was not told about.
+  addColumn(db, "knowledge", "withdrawn_op", "TEXT");
   // Fingerprint of the server and credential a remote mirror belongs to.
   addColumn(db, "knowledge_sync_state", "account", "TEXT");
   // Server URL and the workspace id it reported; outlives key rotation.

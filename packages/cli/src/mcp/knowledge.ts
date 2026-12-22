@@ -60,6 +60,7 @@ export type KnowledgeStatus =
   | "disputed"
   | "superseded"
   | "reverted"
+  | "retracted"
   | "legacy";
 
 export type KnowledgeEvidenceInput = {
@@ -222,6 +223,11 @@ function reviseHashed(input: ReviseKnowledgeInput) {
   } = input;
   return payload;
 }
+
+type WithdrawOp = "retract" | "delete";
+
+/** A note withdrawn here before its hosted copy was known; the server still has to be told. */
+type UnsettledWithdrawal = { op: WithdrawOp; originId: string; remoteId: string };
 
 /** Thrown when the local mirror belongs to another hosted workspace, or cannot be shown to match. */
 export class KnowledgeAccountMismatchError extends Error {
@@ -806,9 +812,30 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   setRemoteId(originId: string, remoteId: string) {
     this.db
       .prepare(
-        "UPDATE knowledge SET remote_id = ?, updated_at = ? WHERE origin_id = ? AND workspace_id = ?",
+        "UPDATE knowledge SET remote_id = ?, withdrawn_op = NULL, updated_at = ? WHERE origin_id = ? AND workspace_id = ?",
       )
       .run(remoteId, nowIso(), originId, this.workspaceId);
+  }
+
+  /**
+   * Record that a queued note was published. Returns the pending withdrawal
+   * instead when the note was retracted or deleted while the write was out.
+   */
+  markPublished(originId: string, remoteId: string): UnsettledWithdrawal | null {
+    const mark = this.db.transaction(() => {
+      const op = this.withdrawnOp(originId);
+      if (op) return { op, originId, remoteId };
+      this.setRemoteId(originId, remoteId);
+      return null;
+    });
+    return mark.immediate();
+  }
+
+  private withdrawnOp(originId: string): WithdrawOp | null {
+    const row = this.db
+      .prepare("SELECT withdrawn_op FROM knowledge WHERE origin_id = ? AND workspace_id = ?")
+      .get(originId, this.workspaceId) as { withdrawn_op: WithdrawOp | null } | undefined;
+    return row?.withdrawn_op ?? null;
   }
 
   remoteIdFor(id: string) {
@@ -818,15 +845,33 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     return row?.remote_id ?? id;
   }
 
-  /** True for a note saved here whose hosted copy is not known (still queued). */
-  isUnpublished(id: string): boolean {
-    return (
-      this.db
+  /**
+   * Withdraw a note whose hosted copy is not known, with its queued writes.
+   * An earlier attempt may still have reached the server (lost response, or
+   * another process sending it now), so the withdrawal is remembered and
+   * applied there if the note turns up. False when the note has a hosted copy
+   * or is not here.
+   */
+  withdrawUnpublished(id: string, op: WithdrawOp): boolean {
+    const write = this.db.transaction(() => {
+      const row = this.db
         .prepare(
           "SELECT 1 FROM knowledge WHERE id = ? AND workspace_id = ? AND remote_id IS NULL AND deleted_at IS NULL",
         )
-        .get(id, this.workspaceId) !== undefined
-    );
+        .get(id, this.workspaceId);
+      if (!row) return false;
+      if (op === "delete") this.purge(id, nowIso());
+      this.discardPending(id);
+      this.db
+        .prepare(
+          `UPDATE knowledge SET withdrawn_op = ?, updated_at = ?,
+                  status = CASE WHEN ? = 'retract' THEN 'retracted' ELSE status END
+            WHERE id = ? AND workspace_id = ?`,
+        )
+        .run(op, nowIso(), op, id, this.workspaceId);
+      return true;
+    });
+    return write.immediate();
   }
 
   /** Drop a note's queued writes so they are never sent. */
@@ -1654,20 +1699,27 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
    * compact headers rather than revision bodies, so an absent revision gets a
    * deliberately minimal, searchable placeholder; an existing local body is
    * never overwritten by the header-only feed.
+   *
+   * Applies nothing and returns the notes withdrawn here before their hosted
+   * copy was known, when the page holds any: applying them would revive them.
    */
-  applySyncPage(items: KnowledgeSearchResult[]) {
-    if (items.length === 0) return;
-    const write = this.db.transaction(() => {
+  applySyncPage(items: KnowledgeSearchResult[]): UnsettledWithdrawal[] {
+    if (items.length === 0) return [];
+    const write = this.db.transaction((): UnsettledWithdrawal[] => {
       // Out-of-order protection: pages carry the feed position; anything at
       // or before the last applied position is stale and skipped, and the
       // position advances atomically with the applied rows.
       const lastSeq = this.lastSyncSeq();
       let maxSeq = lastSeq;
+      const unsettled: UnsettledWithdrawal[] = [];
       for (const item of items) {
         const itemSeq = Number(item.seq ?? 0);
         if (itemSeq && itemSeq <= lastSeq) continue;
         if (itemSeq > maxSeq) maxSeq = itemSeq;
+        const op = item.originId && !item.deletedAt ? this.withdrawnOp(item.originId) : null;
+        if (op) unsettled.push({ op, originId: item.originId!, remoteId: item.id });
       }
+      if (unsettled.length > 0) return unsettled;
       for (const item of items) {
         const itemSeq = Number(item.seq ?? 0);
         if (itemSeq && itemSeq <= lastSeq) continue;
@@ -1849,8 +1901,9 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           )
           .run(this.workspaceId, maxSeq, nowIso());
       }
+      return [];
     });
-    write.immediate();
+    return write.immediate();
   }
 
   async link(input: LinkKnowledgeInput): Promise<KnowledgeLinkResult> {
@@ -1956,17 +2009,23 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     }
   }
 
-  /** Bind the mirror to this account; called once the server answered or a write is queued. */
-  private bind() {
-    if (this.account && !this.mirror.claimAccount(this.account)) {
-      throw new KnowledgeAccountMismatchError();
-    }
+  /**
+   * Bind the mirror to this account. False when another process bound it to a
+   * different credential since `ready()`: the mirror must not be written then.
+   */
+  private bind(): boolean {
+    return !this.account || this.mirror.claimAccount(this.account);
   }
 
-  /** Queue a write for the outbox; queued writes belong to the account that made them. */
-  private queue(...args: Parameters<LocalKnowledgeBackend["queuePending"]>) {
-    this.bind();
-    return this.mirror.queuePending(...args);
+  /** Before saving a write locally and queueing it: both belong to the account that made it. */
+  private bindForQueue() {
+    if (!this.bind()) throw new KnowledgeAccountMismatchError();
+  }
+
+  /** Apply a withdrawal made before the note's hosted copy was known. */
+  private async settle({ op, originId, remoteId }: UnsettledWithdrawal) {
+    await this.trpc.knowledge[op].mutate({ knowledgeId: remoteId });
+    this.mirror.setRemoteId(originId, remoteId);
   }
 
   close() {
@@ -1997,16 +2056,13 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
    * Retract or delete on the server first, then in the mirror. A server
    * failure is an error and changes nothing here: reporting success would
    * leave the note live for the whole team. A note that never reached the
-   * server is withdrawn locally along with its queued writes.
+   * server is withdrawn locally along with its queued writes; if an earlier
+   * attempt did reach it, the next sync withdraws that copy.
    */
-  private async withdraw(id: string, op: "retract" | "delete") {
+  private async withdraw(id: string, op: WithdrawOp) {
     await this.ready();
     const localId = this.mirror.localIdFor(id);
-    if (this.mirror.isUnpublished(localId)) {
-      await this.mirror[op](localId);
-      this.mirror.discardPending(localId);
-      return;
-    }
+    if (this.mirror.withdrawUnpublished(localId, op)) return;
     try {
       await this.trpc.knowledge[op].mutate({ knowledgeId: this.mirror.remoteIdFor(id) });
     } catch (error) {
@@ -2014,7 +2070,10 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         `The server did not ${op} this memory, so nothing changed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    this.bind();
+    // The server accepted this id, so the mirrored row is that note whichever
+    // credential the mirror is bound to by now. Its queued writes go too: a
+    // queued revision would bring a retracted note back.
+    this.mirror.discardPending(localId);
     try {
       await this.mirror[op](localId);
     } catch {
@@ -2040,26 +2099,25 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       provenance: input.provenance ?? {},
       evidence: input.evidence ?? [],
     };
+    let result: KnowledgeRememberResult;
     try {
-      const result = await this.trpc.knowledge.remember.mutate(payload);
-      this.bind();
-      const mirror = await this.mirror.remember({ ...input, originId, remoteId: result.id });
-      this.mirror.setRemoteId(originId, result.id);
-      return {
-        ...result,
-        originId: result.originId ?? originId,
-        id: result.id,
-        reused: result.reused ?? mirror.reused,
-      };
+      result = await this.trpc.knowledge.remember.mutate(payload);
     } catch (error) {
+      this.bindForQueue();
       const local = await this.mirror.remember({ ...input, originId });
-      this.queue("remember", payload, { knowledgeId: local.id, originId });
+      this.mirror.queuePending("remember", payload, { knowledgeId: local.id, originId });
       return {
         ...local,
         queued: true,
         warning: `Remote publication queued locally: ${error instanceof Error ? error.message : String(error)}`,
       };
     }
+    const saved = { ...result, originId: result.originId ?? originId };
+    // Published, but the mirror was taken by another credential meanwhile.
+    if (!this.bind()) return saved;
+    const mirror = await this.mirror.remember({ ...input, originId, remoteId: result.id });
+    this.mirror.setRemoteId(originId, result.id);
+    return { ...saved, reused: result.reused ?? mirror.reused };
   }
 
   async revise(input: ReviseKnowledgeInput) {
@@ -2081,8 +2139,8 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     let result: KnowledgeRevisionResult;
     try {
       result = await this.trpc.knowledge.revise.mutate(payload);
-      this.bind();
     } catch (error) {
+      this.bindForQueue();
       const reason = error instanceof Error ? error.message : String(error);
       const localId = this.mirror.localIdFor(input.id);
       // Offline-first corrections: when the memory is mirrored, apply the
@@ -2090,17 +2148,18 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       // a transport outage must not block a correction.
       try {
         const local = await this.mirror.revise({ ...input, id: localId });
-        this.queue("sync", payload, { knowledgeId: localId });
+        this.mirror.queuePending("sync", payload, { knowledgeId: localId });
         return {
           ...local,
           queued: true,
           warning: `Remote revision queued locally: ${reason}`,
         } as KnowledgeRevisionResult & { queued: boolean; warning: string };
       } catch {
-        this.queue("sync", payload, { knowledgeId: localId });
+        this.mirror.queuePending("sync", payload, { knowledgeId: localId });
         throw new Error(`Remote knowledge revision queued locally: ${reason}`);
       }
     }
+    if (!this.bind()) return result;
     // Apply the hosted revision to the mirror under the same operation id, with
     // the server's anchors, so the session index sees it now and an offline
     // retry of this operation replays instead of re-anchoring. Only when it is
@@ -2180,9 +2239,10 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         knowledgeId: this.mirror.remoteIdFor(input.knowledgeId),
       });
     } catch {
+      this.bindForQueue();
       const localInput = { ...input, knowledgeId: this.mirror.localIdFor(input.knowledgeId) };
       const local = await this.mirror.recordUse(localInput);
-      this.queue("record_use", input, { knowledgeId: localInput.knowledgeId });
+      this.mirror.queuePending("record_use", input, { knowledgeId: localInput.knowledgeId });
       return {
         ...local,
         reuseRecommendation: {
@@ -2217,9 +2277,10 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         knowledgeId: this.mirror.remoteIdFor(input.knowledgeId),
       });
     } catch {
+      this.bindForQueue();
       const localInput = { ...input, knowledgeId: this.mirror.localIdFor(input.knowledgeId) };
       const local = await this.mirror.reportConflict(localInput);
-      this.queue("report_conflict", input, { knowledgeId: localInput.knowledgeId });
+      this.mirror.queuePending("report_conflict", input, { knowledgeId: localInput.knowledgeId });
       return {
         ...local,
         reuseRecommendation: {
@@ -2250,13 +2311,14 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       provenance: input.provenance ?? {},
     };
     return this.trpc.knowledge.link.mutate(payload).catch(async () => {
+      this.bindForQueue();
       const localInput = {
         ...input,
         fromKnowledgeId: this.mirror.localIdFor(input.fromKnowledgeId),
         toKnowledgeId: this.mirror.localIdFor(input.toKnowledgeId),
       };
       const local = await this.mirror.link(localInput);
-      this.queue("link", payload, { knowledgeId: localInput.fromKnowledgeId });
+      this.mirror.queuePending("link", payload, { knowledgeId: localInput.fromKnowledgeId });
       return local;
     });
   }
@@ -2274,12 +2336,23 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       limit: input.limit ?? 50,
     });
     this.confirmWorkspace(result.workspaceId);
-    this.bind();
+    if (!result.workspaceId && !this.bind()) throw new KnowledgeAccountMismatchError();
     // The mirror is updated before the page is returned so callers can safely
     // checkpoint nextCursor knowing the local fallback has converged through
     // the same boundary.
-    this.mirror.applySyncPage(result.items);
-    return result;
+    let items = result.items;
+    for (;;) {
+      const unsettled = this.mirror.applySyncPage(items);
+      if (unsettled.length === 0) return result;
+      for (const withdrawal of unsettled) await this.settle(withdrawal);
+      const settled = new Map(unsettled.map(({ remoteId, op }) => [remoteId, op]));
+      items = items.map((item) => {
+        const op = settled.get(item.id);
+        if (op === "retract") return { ...item, status: "retracted" as const };
+        if (op !== "delete") return item;
+        return { ...item, title: "", summary: null, codeAnchors: [], deletedAt: nowIso() };
+      });
+    }
   }
 
   async syncPending(): Promise<KnowledgeOutboxResult> {
@@ -2300,7 +2373,8 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         const payload = JSON.parse(item.payload) as Record<string, unknown>;
         if (item.operation === "remember") {
           const result = await this.trpc.knowledge.remember.mutate(payload);
-          if (item.originId) this.mirror.setRemoteId(item.originId, result.id);
+          const withdrawal = item.originId && this.mirror.markPublished(item.originId, result.id);
+          if (withdrawal) await this.settle(withdrawal);
         } else if (item.operation === "link") {
           await this.trpc.knowledge.link.mutate({
             ...payload,

@@ -16,8 +16,15 @@ const server = {
   offline: false,
   /** Sync feed pages, served in order. */
   pages: [] as Array<{ items: Array<Record<string, unknown>>; hasMore: boolean }>,
+  /** Runs once after the server committed a write, before the client hears back. */
+  beforeReply: null as null | (() => unknown),
   /** The workspace each API key belongs to. */
   workspaces: { test: "ws-1", rotated: "ws-1", other: "ws-2" } as Record<string, string>,
+};
+const reply = async () => {
+  const hook = server.beforeReply;
+  server.beforeReply = null;
+  await hook?.();
 };
 const down = () => {
   if (server.offline) throw new Error("fetch failed");
@@ -31,6 +38,7 @@ const withdraw = (op: string) => ({
     if (!["n1", "remote-1"].includes(String(input.knowledgeId))) {
       throw new Error("Knowledge item not found");
     }
+    await reply();
     return { id: input.knowledgeId };
   },
 });
@@ -82,6 +90,7 @@ vi.mock("./trpc", () => ({
             reuseRecommendation: "reuse",
             codeAnchors: input.codeAnchors ?? [],
           };
+          await reply();
           return { id: "remote-1", originId: input.originId, revision: 1, status: "provisional" };
         },
       },
@@ -130,6 +139,7 @@ afterEach(() => {
   server.item = null;
   server.offline = false;
   server.pages = [];
+  server.beforeReply = null;
   for (const directory of directories.splice(0))
     rmSync(directory, { recursive: true, force: true });
 });
@@ -491,4 +501,100 @@ test("only one flush can claim a queued write", () => {
   expect(b.claimPending(id)).toBe(false);
   a.close();
   b.close();
+});
+
+test.each(["retract", "delete"] as const)(
+  "%s of a queued note also withdraws the copy a lost response left on the server",
+  async (op) => {
+    const data = join(tempRoot(), "data");
+    const backend = backendAt(data);
+    server.beforeReply = () => {
+      throw new Error("socket hang up");
+    };
+    const { id, originId } = await backend.remember(fix);
+    server.offline = true;
+    await backend[op](id);
+
+    // Until the server confirms the withdrawal, the page is not consumed.
+    const page = { items: [feedNote("remote-1", 1, { originId })], hasMore: false };
+    server.pages = [page];
+    await expect(backend.sync!({})).rejects.toThrow(/fetch failed/);
+    server.offline = false;
+    await backend.sync!({});
+    expect(server.calls.filter((call) => call.op === op)).toEqual([
+      { op, input: { knowledgeId: "remote-1" } },
+    ]);
+    expect(backend.list!()).toEqual([]);
+    backend.close?.();
+  },
+);
+
+test.each(["retract", "delete"] as const)(
+  "%s while another process is sending the note withdraws it once sent",
+  async (op) => {
+    const data = join(tempRoot(), "data");
+    server.offline = true;
+    const backend = backendAt(data);
+    const { id } = await backend.remember(fix);
+    server.offline = false;
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_000);
+    const flushing = backendAt(data);
+    server.beforeReply = () => backend[op](id);
+    await flushing.syncPending!();
+    expect(server.calls.map((call) => call.op)).toEqual(["remember", op]);
+    expect(backend.list!()).toEqual([]);
+    flushing.close?.();
+    backend.close?.();
+  },
+);
+
+test("retracting a note drops its queued revision, which would bring it back", async () => {
+  const data = join(tempRoot(), "data");
+  const backend = backendAt(data);
+  const { id } = await backend.remember(fix);
+  server.offline = true;
+  await backend.revise({ ...fix, id, title: "Raise it more" });
+  server.offline = false;
+  await backend.retract(id);
+  const mirror = mirrorAt(data);
+  expect(mirror.listPending()).toEqual([]);
+  mirror.close();
+  backend.close?.();
+});
+
+test("a write that loses the mirror to another workspace mid-flight leaves nothing in it", async () => {
+  const data = join(tempRoot(), "data");
+  const loser = createKnowledgeBackend(configAt(data, { apiKey: "other" }), "remote");
+  server.beforeReply = () => syncKnowledgeMirror(configAt(data));
+  // It was published to its own workspace, so it is a success, not an error.
+  await expect(loser.remember(fix)).resolves.toMatchObject({ id: "remote-1" });
+  loser.close?.();
+  // Same when the write failed and would have been queued.
+  const again = join(tempRoot(), "data");
+  const offline = createKnowledgeBackend(configAt(again, { apiKey: "other" }), "remote");
+  server.beforeReply = async () => {
+    await syncKnowledgeMirror(configAt(again));
+    throw new Error("socket hang up");
+  };
+  await expect(offline.remember(fix)).rejects.toThrow(/another server or workspace/);
+  offline.close?.();
+  for (const dir of [data, again]) {
+    const mirror = mirrorAt(dir);
+    expect(mirror.list()).toEqual([]);
+    expect(mirror.listPending()).toEqual([]);
+    mirror.close();
+  }
+});
+
+test("a delete the server accepted succeeds even if a second key took over the mirror", async () => {
+  const data = join(tempRoot(), "data");
+  server.pages = [{ items: [feedNote("n1", 1)], hasMore: false }];
+  await syncKnowledgeMirror(configAt(data));
+  const backend = backendAt(data);
+  server.beforeReply = () => syncKnowledgeMirror(configAt(data, { apiKey: "rotated" }));
+  await backend.delete("n1");
+  backend.close?.();
+  const mirror = mirrorAt(data);
+  expect(mirror.list()).toEqual([]);
+  mirror.close();
 });
