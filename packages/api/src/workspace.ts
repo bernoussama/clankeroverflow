@@ -32,3 +32,20 @@ export async function resolveUserWorkspaceId(
 export async function bindApiKeyToWorkspace(db: Database, apiKeyId: string, workspaceId: string) {
   await db.update(schema.apikey).set({ workspaceId }).where(eq(schema.apikey.id, apiKeyId));
 }
+
+/**
+ * The workspace a verified API key is bound to. Better Auth returns only the
+ * columns in its own schema, so the verified key never carries `workspaceId`
+ * and the binding has to be read from the table.
+ */
+export async function resolveApiKeyWorkspaceId(
+  db: Database,
+  apiKeyId: string,
+): Promise<string | undefined> {
+  const rows = await db
+    .select({ workspaceId: schema.apikey.workspaceId })
+    .from(schema.apikey)
+    .where(eq(schema.apikey.id, apiKeyId))
+    .limit(1);
+  return rows[0]?.workspaceId;
+}
