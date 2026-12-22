@@ -673,7 +673,9 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
       ),
     )
     .limit(1);
-  if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
+  // A deleted note keeps no content, so a late revision must not put any back.
+  if (!current || current.deletedAt != null)
+    throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
   if (input.expectedRevision !== undefined && input.expectedRevision !== current.currentRevision) {
     throw new TRPCError({
       code: "CONFLICT",
@@ -748,7 +750,7 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
           createdAt: now,
         })),
       );
-      await tx
+      const updated = await tx
         .update(schema.knowledge)
         .set({
           kind: input.kind,
@@ -771,8 +773,16 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
           updatedAt: now,
         })
         .where(
-          and(eq(schema.knowledge.id, current.id), eq(schema.knowledge.workspaceId, workspaceId)),
-        );
+          and(
+            eq(schema.knowledge.id, current.id),
+            eq(schema.knowledge.workspaceId, workspaceId),
+            isNull(schema.knowledge.deletedAt),
+          ),
+        )
+        .returning({ id: schema.knowledge.id });
+      // Deleted since it was read: roll the new revision back.
+      if (updated.length === 0)
+        throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
     }),
     DB_TIMEOUT_MS,
     "Knowledge revision timed out",
@@ -1039,6 +1049,19 @@ export const knowledgeRouter = router({
     const now = new Date();
     await withTimeout(
       ctx.db.transaction(async (tx) => {
+        // First, so a concurrent revision either finishes before the purge
+        // below or sees the tombstone and rolls back.
+        await tx
+          .update(schema.knowledge)
+          .set({
+            title: "",
+            summary: null,
+            sourceDigest: "",
+            codeAnchors: [],
+            deletedAt: now,
+            updatedAt: now,
+          })
+          .where(eq(schema.knowledge.id, item.id));
         await tx
           .delete(schema.knowledgeRevision)
           .where(eq(schema.knowledgeRevision.knowledgeId, item.id));
@@ -1053,17 +1076,6 @@ export const knowledgeRouter = router({
               eq(schema.knowledgeLink.toKnowledgeId, item.id),
             ),
           );
-        await tx
-          .update(schema.knowledge)
-          .set({
-            title: "",
-            summary: null,
-            sourceDigest: "",
-            codeAnchors: [],
-            deletedAt: now,
-            updatedAt: now,
-          })
-          .where(eq(schema.knowledge.id, item.id));
       }),
       DB_TIMEOUT_MS,
       "Knowledge delete timed out",

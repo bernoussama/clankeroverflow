@@ -158,4 +158,32 @@ describe.skipIf(!reachable)("knowledge backend contract (Postgres)", () => {
     });
     expect(true).toBe(true);
   });
+
+  test("no revision puts content back on a deleted note, even one racing the delete", async () => {
+    const db = drizzle(pool, { schema });
+    const caller = createCaller({
+      auth: null,
+      db,
+      session: null,
+      apiKey: { id: "installation-a", referenceId: "user-contract" },
+      installationId: "installation-a",
+      workspaceId,
+    } as never);
+    const note = { kind: "fact" as const, title: "t", content: "secret", sourceDigest: "sha256:x" };
+    const ids: string[] = [];
+    for (let round = 0; round < 40; round++) {
+      const { id } = (await caller.knowledge.remember(note)) as { id: string };
+      ids.push(id);
+      const revise = () => caller.knowledge.revise({ ...note, knowledgeId: id, title: "late" });
+      await Promise.allSettled([revise(), caller.knowledge.delete({ knowledgeId: id })]);
+      await expect(revise()).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }
+    const left = await pool.query(
+      `SELECT id FROM knowledge WHERE id = ANY($1) AND (title <> '' OR deleted_at IS NULL)
+       UNION ALL SELECT id FROM knowledge_revision WHERE knowledge_id = ANY($1)
+       UNION ALL SELECT id FROM knowledge_evidence WHERE knowledge_id = ANY($1)`,
+      [ids],
+    );
+    expect(left.rows).toEqual([]);
+  });
 });
