@@ -152,7 +152,7 @@ describe("knowledgeRouter", () => {
       update: () => ({
         set: (value: Record<string, unknown>) => {
           updates.push(value);
-          return { where: () => Promise.resolve() };
+          return { where: () => ({ returning: async () => [{ id: "k1" }] }) };
         },
       }),
     };
