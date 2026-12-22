@@ -158,6 +158,9 @@ export type KnowledgeItem = {
 export type KnowledgeSearchResult = KnowledgeItem & {
   /** Monotonic hosted feed position; absent on purely local rows. */
   seq?: number | null;
+  /** Sync feed only: the current revision's body. Absent for withdrawn notes and older servers. */
+  content?: unknown;
+  provenance?: Record<string, unknown>;
   /** Start of the current revision's content, so a hit is usable without get_memory. Local stores only. */
   excerpt?: string | null;
 };
@@ -245,12 +248,33 @@ export class KnowledgeRetractedError extends Error {
   }
 }
 
-/** The server refused a revision because the note was retracted; retrying cannot succeed. */
-function refusedAsRetracted(error: unknown): boolean {
-  return (
-    (error as { data?: { code?: string } } | null | undefined)?.data?.code === "PRECONDITION_FAILED"
-  );
+/** Thrown when the note changed since the caller read it: nothing was saved or queued. */
+export class KnowledgeStaleError extends Error {
+  constructor() {
+    super(
+      "Conflict: this memory changed since you read it, so nothing was saved. Read it again with get_memory, merge your change, and revise.",
+    );
+  }
 }
+
+const errorCode = (error: unknown) =>
+  (error as { data?: { code?: string } } | null | undefined)?.data?.code;
+
+/**
+ * The server understood the write and refused it, so sending it again cannot
+ * succeed. Everything else (no network, timeouts, an expired key) is retried.
+ */
+const REJECTIONS = new Set([
+  "BAD_REQUEST",
+  "NOT_FOUND",
+  "CONFLICT",
+  "PRECONDITION_FAILED",
+  "PAYLOAD_TOO_LARGE",
+]);
+const isRejection = (error: unknown) => REJECTIONS.has(errorCode(error) ?? "");
+/** The server refused a revision because the note was retracted. */
+const refusedAsRetracted = (error: unknown) => errorCode(error) === "PRECONDITION_FAILED";
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * Fingerprint of the server and credential a remote mirror belongs to (never
@@ -284,6 +308,8 @@ export type RecordKnowledgeUseInput = {
   verificationEvidence: unknown;
   verificationLevel?: "high" | "medium";
   installationId?: string;
+  /** Revision that was applied, as shown to the caller; omitted means the current one. */
+  revision?: number;
 };
 
 export type RecordKnowledgeUseResult = {
@@ -301,14 +327,16 @@ export type ReportKnowledgeConflictInput = {
   reason: string;
   evidence: unknown;
   installationId?: string;
+  /** Revision that conflicted, as shown to the caller; omitted means the current one. */
+  revision?: number;
 };
 
 export type ReportKnowledgeConflictResult = {
   id: string;
   knowledgeId: string;
-  /** "retracted" when the note already was: a conflict never un-retracts it. */
-  status: "disputed" | "retracted";
-  quarantined: true;
+  /** "disputed", unless the note is retracted or was revised since the reported revision. */
+  status: KnowledgeStatus;
+  quarantined: boolean;
   reuseRecommendation: KnowledgeReuseRecommendation;
 };
 
@@ -426,6 +454,16 @@ function parseJson(value: unknown, fallback: unknown = {}) {
     return JSON.parse(value) as unknown;
   } catch {
     return fallback;
+  }
+}
+
+/** Body of a synced note as stored, or null when the feed has none this store may hold. */
+function feedContent(item: KnowledgeSearchResult): string | null {
+  if (item.content === undefined) return null;
+  try {
+    return serialize(item.content, "sync.content");
+  } catch {
+    return null;
   }
 }
 
@@ -701,14 +739,16 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
                 updated_at AS updatedAt
            FROM knowledge_pending_queue
           WHERE workspace_id = ? AND status IN ('pending', 'failed')
-          ORDER BY created_at ASC`,
+          ORDER BY rowid ASC`,
       )
       .all(this.workspaceId) as KnowledgePendingRecord[];
   }
 
   /**
    * Atomically claim one queued write for this flush. False when another
-   * process (capture, `clanker sync`, an MCP server) claimed or finished it.
+   * process (capture, `clanker sync`, an MCP server) claimed or finished it,
+   * or an earlier write to the same note is still unsent: a note's writes
+   * reach the server in the order they were made.
    */
   claimPending(id: string): boolean {
     return (
@@ -716,10 +756,181 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
         .prepare(
           `UPDATE knowledge_pending_queue
               SET status = 'in_flight', attempts = attempts + 1, last_error = NULL, updated_at = ?
-            WHERE id = ? AND workspace_id = ? AND status IN ('pending', 'failed')`,
+            WHERE id = ? AND workspace_id = ? AND status IN ('pending', 'failed')
+              AND NOT EXISTS (
+                SELECT 1 FROM knowledge_pending_queue earlier
+                 WHERE earlier.workspace_id = knowledge_pending_queue.workspace_id
+                   AND earlier.knowledge_id = knowledge_pending_queue.knowledge_id
+                   AND earlier.status <> 'synced'
+                   AND earlier.rowid < knowledge_pending_queue.rowid)`,
         )
         .run(nowIso(), id, this.workspaceId).changes === 1
     );
+  }
+
+  /** Unsent writes of one note, oldest first, including ones being sent right now. */
+  queuedFor(knowledgeId: string): KnowledgePendingRecord[] {
+    return this.db
+      .prepare(
+        `SELECT id, operation, knowledge_id AS knowledgeId, origin_id AS originId, payload, status, attempts
+           FROM knowledge_pending_queue
+          WHERE workspace_id = ? AND knowledge_id = ? AND status <> 'synced' ORDER BY rowid`,
+      )
+      .all(this.workspaceId, knowledgeId) as KnowledgePendingRecord[];
+  }
+
+  /** One queued write as it is now: publishing an earlier one can move its base revision. */
+  queued(id: string): KnowledgePendingRecord | undefined {
+    return this.db
+      .prepare(
+        `SELECT id, operation, knowledge_id AS knowledgeId, origin_id AS originId, payload, status, attempts
+           FROM knowledge_pending_queue WHERE id = ? AND workspace_id = ?`,
+      )
+      .get(id, this.workspaceId) as KnowledgePendingRecord | undefined;
+  }
+
+  /** Drop one queued write the server refused for good. */
+  dropPending(id: string) {
+    this.db
+      .prepare("DELETE FROM knowledge_pending_queue WHERE id = ? AND workspace_id = ?")
+      .run(id, this.workspaceId);
+  }
+
+  /** This note's revision numbers here and on the server; undefined when it is not mirrored. */
+  revisions(
+    id: string,
+  ): { current: number; hosted: number | undefined; published: boolean } | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT current_revision, remote_revision, remote_id FROM knowledge WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL",
+      )
+      .get(id, this.workspaceId) as
+      | { current_revision: number; remote_revision: number | null; remote_id: string | null }
+      | undefined;
+    if (!row) return undefined;
+    return {
+      current: row.current_revision,
+      // A note still in the queue will be published as revision 1.
+      hosted: row.remote_revision ?? (row.remote_id ? undefined : 1),
+      published: row.remote_id != null,
+    };
+  }
+
+  /** The mirror now holds this hosted revision (never moves backwards). */
+  setHostedRevision(id: string, revision: number) {
+    this.db
+      .prepare(
+        "UPDATE knowledge SET remote_revision = MAX(COALESCE(remote_revision, 0), ?) WHERE id = ? AND workspace_id = ?",
+      )
+      .run(revision, id, this.workspaceId);
+  }
+
+  /**
+   * A queued edit made on hosted revision `base` was published as `revision`:
+   * the edits and reports queued after it build on that one.
+   */
+  editPublished(knowledgeId: string, base: number | undefined, revision: number) {
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          "UPDATE knowledge SET remote_revision = ? WHERE id = ? AND workspace_id = ? AND remote_revision IS ?",
+        )
+        .run(revision, knowledgeId, this.workspaceId, base ?? null);
+      if (base === undefined) return;
+      for (const field of ["expectedRevision", "revision"]) {
+        this.db
+          .prepare(
+            `UPDATE knowledge_pending_queue SET payload = json_set(payload, '$.${field}', ?)
+              WHERE workspace_id = ? AND knowledge_id = ? AND status IN ('pending', 'failed')
+                AND json_extract(payload, '$.${field}') = ?`,
+          )
+          .run(revision, this.workspaceId, knowledgeId, base);
+      }
+    })();
+  }
+
+  /**
+   * Someone else revised the note first, so a queued edit cannot be applied.
+   * Neither text is dropped: the edit, with any edits queued on top of it,
+   * becomes a note of its own that links to the original, and reports about
+   * the edited text follow it. Returns the queued writes that publish it.
+   */
+  forkConflict(queueId: string): { copyId: string; queued: string[] } | null {
+    const fork = this.db.transaction(() => {
+      const head = this.queued(queueId);
+      if (!head?.knowledgeId) return null;
+      const original = head.knowledgeId;
+      const base = JSON.parse(head.payload).expectedRevision as number | undefined;
+      const rest = this.queuedFor(original).map((entry) => ({
+        ...entry,
+        payload: JSON.parse(entry.payload) as Record<string, unknown>,
+      }));
+      const edits = rest.filter(
+        (entry) => entry.operation === "sync" && entry.payload.expectedRevision === base,
+      );
+      const reports = rest.filter(
+        (entry) =>
+          (entry.operation === "record_use" || entry.operation === "report_conflict") &&
+          entry.payload.revision === base,
+      );
+      for (const entry of [...edits, ...reports]) this.dropPending(entry.id);
+      // Each edit carries the whole note, so the last one is the result.
+      const edit = edits.at(-1)!.payload as unknown as ReviseKnowledgeInput & {
+        knowledgeId?: string;
+      };
+      const row = this.db
+        .prepare("SELECT code_anchors FROM knowledge WHERE id = ?")
+        .get(original) as { code_anchors: string } | undefined;
+      const {
+        id: _id,
+        knowledgeId: _knowledgeId,
+        expectedRevision: _expected,
+        operationId: _operation,
+        evidenceRefs: _refs,
+        sessionId: _session,
+        ...content
+      } = edit;
+      const copy: RememberKnowledgeInput = {
+        ...content,
+        title: `${edit.title.slice(0, 480)} (conflicting edit)`,
+        originId: `conflict:${head.id}`,
+        provenance: {
+          ...edit.provenance,
+          conflictsWith: { knowledgeId: this.remoteIdFor(original), revision: base ?? null },
+        },
+        codeAnchors: edit.codeAnchors ?? parseAnchors(row?.code_anchors),
+      };
+      const { id: copyId } = this.rememberUncached(copy);
+      // If the newer revision was already pulled, the feed will not repeat it,
+      // and edits made on top of the lost one may have replaced its text here.
+      if (this.revisions(original)?.hosted !== base) {
+        this.db
+          .prepare("UPDATE knowledge_sync_state SET last_seq = 0 WHERE workspace_id = ?")
+          .run(this.workspaceId);
+      }
+      const link: LinkKnowledgeInput = {
+        fromKnowledgeId: copyId,
+        toKnowledgeId: original,
+        linkType: "conflicts_with",
+        provenance: {},
+      };
+      this.insertLink(link);
+      return {
+        copyId,
+        queued: [
+          this.queuePending("remember", copy, { knowledgeId: copyId, originId: copy.originId }),
+          this.queuePending("link", link, { knowledgeId: copyId }),
+          ...reports.map((entry) =>
+            this.queuePending(
+              entry.operation,
+              { ...entry.payload, knowledgeId: copyId, revision: 1 },
+              { knowledgeId: copyId },
+            ),
+          ),
+        ],
+      };
+    });
+    return fork.immediate();
   }
 
   markPending(id: string, status: KnowledgePendingRecord["status"], error?: unknown) {
@@ -841,6 +1052,12 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       const op = this.withdrawnOp(originId);
       if (op) return { op, originId, remoteId };
       this.setRemoteId(originId, remoteId);
+      // What was queued is the note's first revision, whatever it is at now.
+      this.db
+        .prepare(
+          "UPDATE knowledge SET remote_revision = COALESCE(remote_revision, 1) WHERE origin_id = ? AND workspace_id = ?",
+        )
+        .run(originId, this.workspaceId);
       return null;
     });
     return mark.immediate();
@@ -923,7 +1140,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     return this.withOperation(input.operationId, payload, () => this.rememberUncached(input));
   }
 
-  private async rememberUncached(input: RememberKnowledgeInput): Promise<KnowledgeRememberResult> {
+  private rememberUncached(input: RememberKnowledgeInput): KnowledgeRememberResult {
     const repositoryId = input.repositoryId ?? this.repositoryId;
     if (input.scope === "repository" && !repositoryId) {
       throw new Error("repository scope requires repositoryId");
@@ -987,8 +1204,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
              (id, origin_id, remote_id, workspace_id, scope, repository_id, kind, status, title, summary,
              current_revision, source_digest, source_ref, source_validity, source_observed_at,
               source_valid_from, source_valid_until, source_checked_at, incompatible, created_at, updated_at,
-              author_installation_id, code_anchors)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'provisional', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              author_installation_id, code_anchors, remote_revision)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'provisional', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -1012,6 +1229,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           now,
           this.installationId,
           JSON.stringify(input.codeAnchors ?? []),
+          input.remoteId ? 1 : null,
         );
       this.db
         .prepare(
@@ -1325,7 +1543,12 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       );
   }
 
-  private async reviseUncached(input: ReviseKnowledgeInput): Promise<KnowledgeRevisionResult> {
+  private reviseUncached(input: ReviseKnowledgeInput): KnowledgeRevisionResult {
+    // One transaction, so two agents on this machine cannot both build on the same revision.
+    return this.db.transaction(() => this.appendRevision(input)).immediate();
+  }
+
+  private appendRevision(input: ReviseKnowledgeInput): KnowledgeRevisionResult {
     const repositoryId = input.repositoryId ?? this.repositoryId;
     if (input.scope === "repository" && !repositoryId) {
       throw new Error("repository scope requires repositoryId");
@@ -1343,7 +1566,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     if (item.status === "retracted") throw new KnowledgeRetractedError();
     const currentRevision = Number(item.current_revision);
     if (input.expectedRevision !== undefined && input.expectedRevision !== currentRevision) {
-      throw new Error("Knowledge revision is stale; refetch before revising");
+      throw new KnowledgeStaleError();
     }
     if (input.scope === "repository" && repositoryId !== item.repository_id) {
       throw new Error("A revision cannot change repository scope");
@@ -1370,98 +1593,95 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
             provenance: input.provenance ?? {},
           },
         ];
-    const write = this.db.transaction(() => {
-      this.db
-        .prepare(
-          `INSERT INTO knowledge_revision
+    this.db
+      .prepare(
+        `INSERT INTO knowledge_revision
              (id, knowledge_id, workspace_id, revision, scope, repository_id, kind, status,
               title, summary, content, provenance, source_digest, source_ref, source_validity,
               source_observed_at, source_valid_from, source_valid_until, source_checked_at, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, 'provisional', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          revisionId,
-          input.id,
-          this.workspaceId,
-          revision,
-          item.scope,
-          item.repository_id ?? null,
-          input.kind,
-          input.title,
-          input.summary ?? null,
-          content,
-          provenance,
-          sourceDigest,
-          sourceRef,
-          input.sourceValidity ?? "unknown",
-          input.sourceObservedAt ?? null,
-          input.sourceValidFrom ?? null,
-          input.sourceValidUntil ?? null,
-          input.sourceCheckedAt ?? null,
-          now,
-        );
-      this.db
-        .prepare(
-          `UPDATE knowledge SET kind = ?, status = 'provisional', incompatible = ?, title = ?, summary = ?,
+      )
+      .run(
+        revisionId,
+        input.id,
+        this.workspaceId,
+        revision,
+        item.scope,
+        item.repository_id ?? null,
+        input.kind,
+        input.title,
+        input.summary ?? null,
+        content,
+        provenance,
+        sourceDigest,
+        sourceRef,
+        input.sourceValidity ?? "unknown",
+        input.sourceObservedAt ?? null,
+        input.sourceValidFrom ?? null,
+        input.sourceValidUntil ?? null,
+        input.sourceCheckedAt ?? null,
+        now,
+      );
+    this.db
+      .prepare(
+        `UPDATE knowledge SET kind = ?, status = 'provisional', incompatible = ?, title = ?, summary = ?,
              current_revision = ?, source_digest = ?, source_ref = ?, source_validity = ?,
              source_observed_at = ?, source_valid_from = ?, source_valid_until = ?, source_checked_at = ?, updated_at = ?,
              author_installation_id = ?, code_anchors = COALESCE(?, code_anchors)
            WHERE id = ? AND workspace_id = ?`,
-        )
-        .run(
-          input.kind,
-          input.incompatible ? 1 : 0,
-          input.title,
-          input.summary ?? null,
-          revision,
-          sourceDigest,
-          sourceRef,
-          input.sourceValidity ?? "unknown",
-          input.sourceObservedAt ?? null,
-          input.sourceValidFrom ?? null,
-          input.sourceValidUntil ?? null,
-          input.sourceCheckedAt ?? null,
-          now,
-          // The reviser owns the new content; independence is judged against them.
-          this.installationId,
-          input.codeAnchors ? JSON.stringify(input.codeAnchors) : null,
-          input.id,
-          this.workspaceId,
-        );
-      const row = this.db.prepare("SELECT rowid FROM knowledge WHERE id = ?").get(input.id) as {
-        rowid: number;
-      };
-      this.db.prepare("DELETE FROM knowledge_fts WHERE rowid = ?").run(row.rowid);
-      this.db
-        .prepare(
-          "INSERT INTO knowledge_fts(rowid, title, summary, content, tags) VALUES (?, ?, ?, ?, ?)",
-        )
-        .run(row.rowid, input.title, input.summary ?? "", content, input.kind);
-      const evidenceInsert = this.db.prepare(
-        `INSERT INTO knowledge_evidence
+      )
+      .run(
+        input.kind,
+        input.incompatible ? 1 : 0,
+        input.title,
+        input.summary ?? null,
+        revision,
+        sourceDigest,
+        sourceRef,
+        input.sourceValidity ?? "unknown",
+        input.sourceObservedAt ?? null,
+        input.sourceValidFrom ?? null,
+        input.sourceValidUntil ?? null,
+        input.sourceCheckedAt ?? null,
+        now,
+        // The reviser owns the new content; independence is judged against them.
+        this.installationId,
+        input.codeAnchors ? JSON.stringify(input.codeAnchors) : null,
+        input.id,
+        this.workspaceId,
+      );
+    const row = this.db.prepare("SELECT rowid FROM knowledge WHERE id = ?").get(input.id) as {
+      rowid: number;
+    };
+    this.db.prepare("DELETE FROM knowledge_fts WHERE rowid = ?").run(row.rowid);
+    this.db
+      .prepare(
+        "INSERT INTO knowledge_fts(rowid, title, summary, content, tags) VALUES (?, ?, ?, ?, ?)",
+      )
+      .run(row.rowid, input.title, input.summary ?? "", content, input.kind);
+    const evidenceInsert = this.db.prepare(
+      `INSERT INTO knowledge_evidence
            (id, knowledge_id, revision_id, workspace_id, type, source_ref, source_digest,
             source_validity, observed_at, valid_until, details, provenance, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const entry of evidence) {
+      evidenceInsert.run(
+        randomUUID(),
+        input.id,
+        revisionId,
+        this.workspaceId,
+        entry.type,
+        entry.sourceRef,
+        entry.sourceDigest,
+        entry.sourceValidity ?? "unknown",
+        entry.observedAt ?? null,
+        entry.validUntil ?? null,
+        serialize(entry.details ?? {}, "evidence.details"),
+        serialize(entry.provenance ?? {}, "evidence.provenance"),
+        now,
       );
-      for (const entry of evidence) {
-        evidenceInsert.run(
-          randomUUID(),
-          input.id,
-          revisionId,
-          this.workspaceId,
-          entry.type,
-          entry.sourceRef,
-          entry.sourceDigest,
-          entry.sourceValidity ?? "unknown",
-          entry.observedAt ?? null,
-          entry.validUntil ?? null,
-          serialize(entry.details ?? {}, "evidence.details"),
-          serialize(entry.provenance ?? {}, "evidence.provenance"),
-          now,
-        );
-      }
-    });
-    write.immediate();
+    }
     return {
       id: input.id,
       revision,
@@ -1721,10 +1941,11 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   }
 
   /**
-   * Ingest one hosted sync page as a single SQLite transaction. Sync carries
-   * compact headers rather than revision bodies, so an absent revision gets a
-   * deliberately minimal, searchable placeholder; an existing local body is
-   * never overwritten by the header-only feed.
+   * Ingest one hosted sync page as a single SQLite transaction. The server's
+   * current revision replaces what the mirror shows, so every machine reads the
+   * same text; a note with unsent edits keeps showing them until the server has
+   * something newer than they were based on. (An older server sends no content;
+   * its notes get a minimal searchable placeholder.)
    *
    * Applies nothing and returns the notes withdrawn here before their hosted
    * copy was known, when the page holds any: applying them would revive them.
@@ -1752,15 +1973,23 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
         const remoteId = item.id;
         const existing = this.db
           .prepare(
-            `SELECT id, current_revision FROM knowledge
+            `SELECT id, remote_revision FROM knowledge
              WHERE workspace_id = ? AND (remote_id = ? OR (origin_id IS NOT NULL AND origin_id = ?))
              LIMIT 1`,
           )
           .get(this.workspaceId, remoteId, item.originId ?? null) as
-          | { id: string; current_revision: number }
+          | { id: string; remote_revision: number | null }
           | undefined;
         const localId = existing?.id ?? randomUUID();
         const revisionNumber = Math.max(1, Number(item.currentRevision) || 1);
+        const withdrawn = item.deletedAt != null || item.status === "retracted";
+        if (
+          existing &&
+          !withdrawn &&
+          revisionNumber <= (existing.remote_revision ?? 1) &&
+          this.queuedFor(localId).some((entry) => entry.operation === "sync")
+        )
+          continue;
         const scope = item.scope;
         const repositoryId = item.repositoryId ?? null;
         const status = statusValue(item.status);
@@ -1851,11 +2080,31 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           continue;
         }
 
+        this.db
+          .prepare("UPDATE knowledge SET remote_revision = ? WHERE id = ?")
+          .run(revisionNumber, localId);
+        // Offline edits numbered past the server's revision were published under
+        // another number or kept as a conflict copy. A retracted note keeps them
+        // as history, since it will not get further revisions.
+        if (!withdrawn) {
+          this.db
+            .prepare("DELETE FROM knowledge_revision WHERE knowledge_id = ? AND revision > ?")
+            .run(localId, revisionNumber);
+        }
         const revision = this.db
-          .prepare("SELECT id FROM knowledge_revision WHERE knowledge_id = ? AND revision = ?")
-          .get(localId, revisionNumber) as { id: string } | undefined;
+          .prepare(
+            "SELECT id, content, source_digest FROM knowledge_revision WHERE knowledge_id = ? AND revision = ?",
+          )
+          .get(localId, revisionNumber) as
+          | { id: string; content: string; source_digest: string }
+          | undefined;
         const revisionId = revision?.id ?? randomUUID();
-        const placeholder = serialize({ summary: item.summary ?? "", remoteId }, "sync.content");
+        const content =
+          feedContent(item) ??
+          (revision?.source_digest === item.sourceDigest
+            ? revision.content
+            : serialize({ summary: item.summary ?? "", remoteId }, "sync.content"));
+        const provenance = JSON.stringify(item.provenance ?? {});
         if (!revision) {
           this.db
             .prepare(
@@ -1863,7 +2112,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
                  (id, knowledge_id, workspace_id, revision, scope, repository_id, kind, status,
                   title, summary, content, provenance, source_digest, source_ref, source_validity,
                   source_observed_at, source_valid_until, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?, ?, ?)`,
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               revisionId,
@@ -1876,7 +2125,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
               status,
               item.title,
               item.summary ?? null,
-              placeholder,
+              content,
+              provenance,
               item.sourceDigest,
               item.sourceRef ?? null,
               sourceValidity,
@@ -1885,16 +2135,18 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
               createdAt,
             );
         } else {
-          // Keep the immutable body, but reflect the hosted lifecycle/header
-          // projection for an existing revision.
           this.db
             .prepare(
-              `UPDATE knowledge_revision SET status = ?, title = ?, summary = ?,
+              `UPDATE knowledge_revision SET kind = ?, content = ?, provenance = COALESCE(?, provenance),
+                 status = ?, title = ?, summary = ?,
                  source_digest = ?, source_ref = ?, source_validity = ?,
                  source_observed_at = ?, source_valid_until = ?
                WHERE id = ? AND workspace_id = ?`,
             )
             .run(
+              kind,
+              content,
+              item.provenance ? provenance : null,
               status,
               item.title,
               item.summary ?? null,
@@ -1916,7 +2168,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
           .prepare(
             "INSERT INTO knowledge_fts(rowid, title, summary, content, tags) VALUES (?, ?, ?, ?, ?)",
           )
-          .run(row.rowid, item.title, item.summary ?? "", placeholder, kind);
+          .run(row.rowid, item.title, item.summary ?? "", content, kind);
       }
       if (maxSeq > lastSeq) {
         this.db
@@ -1933,6 +2185,10 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   }
 
   async link(input: LinkKnowledgeInput): Promise<KnowledgeLinkResult> {
+    return this.insertLink(input);
+  }
+
+  private insertLink(input: LinkKnowledgeInput): KnowledgeLinkResult {
     if (input.fromKnowledgeId === input.toKnowledgeId) {
       throw new Error("A knowledge item cannot link to itself");
     }
@@ -1978,6 +2234,20 @@ type KnowledgeTrpcClient = HostedTrpcClient & {
   };
 };
 
+/**
+ * What a caller was shown while offline. Local numbering runs ahead of the
+ * server's when edits are queued, so the number an agent hands back is
+ * translated to the hosted revision its text is based on. Kept per config
+ * object, which is one agent session: some of its tool calls open their own backend.
+ */
+type OfflineRead = {
+  shown: number;
+  base: number | undefined;
+  /** Queue id when what was shown is the caller's own unsent edit. */
+  edit?: string;
+};
+const offlineReads = new WeakMap<ServerConfig, Map<string, OfflineRead>>();
+
 class RemoteKnowledgeBackend implements KnowledgeBackend {
   private readonly trpc: KnowledgeTrpcClient;
   private readonly repositoryId?: string;
@@ -1986,6 +2256,7 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
   /** Server + credential fingerprint; the mirror is bound to it on first write or successful call. */
   private readonly account: string | null;
   private readonly serverUrl: string;
+  private readonly offlineReads: Map<string, OfflineRead>;
 
   constructor(config: ServerConfig) {
     this.trpc = createTrpcClient(config) as KnowledgeTrpcClient;
@@ -1998,6 +2269,8 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     });
     this.account = knowledgeAccount(config);
     this.serverUrl = config.serverUrl;
+    this.offlineReads = offlineReads.get(config) ?? new Map();
+    offlineReads.set(config, this.offlineReads);
   }
 
   private boundElsewhere() {
@@ -2052,6 +2325,54 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
   private async settle({ op, originId, remoteId }: UnsettledWithdrawal) {
     await this.trpc.knowledge[op].mutate({ knowledgeId: remoteId });
     this.mirror.setRemoteId(originId, remoteId);
+  }
+
+  /** Remember what an offline read showed, in case the caller edits it. */
+  private shownOffline(item: { id: string; currentRevision: number }) {
+    this.offlineReads.set(item.id, {
+      shown: item.currentRevision,
+      base: this.mirror.revisions(item.id)?.hosted,
+    });
+  }
+
+  /** Hosted revision behind the number the caller was shown; without one, what this mirror holds. */
+  private hostedRevision(localId: string, shown: number | undefined): number | undefined {
+    const offline = this.offlineReads.get(localId);
+    if (shown !== undefined && shown !== offline?.shown) return shown;
+    return offline ? offline.base : this.mirror.revisions(localId)?.hosted;
+  }
+
+  /**
+   * Send a write now, or say why it has to be queued. Writes already queued
+   * for the same notes go first, so the server sees them in order. A write
+   * the server refuses is an error, not something to retry.
+   */
+  private async send<T>(
+    localIds: string[],
+    call: () => Promise<T>,
+  ): Promise<{ result: T } | { reason: string }> {
+    for (const id of localIds) {
+      if (!(await this.flushNote(id)))
+        return { reason: "earlier changes to this memory are still waiting to be sent" };
+    }
+    try {
+      return { result: await call() };
+    } catch (error) {
+      if (isRejection(error)) throw error;
+      return { reason: messageOf(error) };
+    }
+  }
+
+  /** Send a note's queued writes. False when some could not be sent yet. */
+  private async flushNote(localId: string): Promise<boolean> {
+    const queued = this.mirror.queuedFor(localId);
+    if (queued.length === 0) return true;
+    if (!this.bind()) return false;
+    await this.flush(
+      queued.map((entry) => entry.id),
+      true,
+    );
+    return this.mirror.queuedFor(localId).length === 0;
   }
 
   close() {
@@ -2129,6 +2450,7 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     try {
       result = await this.trpc.knowledge.remember.mutate(payload);
     } catch (error) {
+      if (isRejection(error)) throw error;
       this.bindForQueue();
       const local = await this.mirror.remember({ ...input, originId });
       this.mirror.queuePending("remember", payload, { knowledgeId: local.id, originId });
@@ -2151,45 +2473,41 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     serialize(input.content, "content");
     await this.ready();
     // Listings and the team index show mirror ids; the server knows remote ids.
-    const remoteId = this.mirror.remoteIdFor(input.id);
-    const payload = {
-      ...input,
-      id: remoteId,
-      knowledgeId: remoteId,
-      sourceValidity: input.sourceValidity ?? "unknown",
-      scope: input.scope ?? "workspace",
-      repositoryId: input.repositoryId ?? this.repositoryId,
-      provenance: input.provenance ?? {},
-      evidence: input.evidence ?? [],
+    const localId = this.mirror.localIdFor(input.id);
+    // Always an operation id: when only the reply is lost, sending the edit
+    // again must return the first result, not conflict with itself.
+    const operationId = input.operationId ?? `op_${randomUUID()}`;
+    const payload = () => {
+      const remoteId = this.mirror.remoteIdFor(localId);
+      return {
+        ...input,
+        id: remoteId,
+        knowledgeId: remoteId,
+        operationId,
+        expectedRevision: this.hostedRevision(localId, input.expectedRevision),
+        sourceValidity: input.sourceValidity ?? "unknown",
+        scope: input.scope ?? "workspace",
+        repositoryId: input.repositoryId ?? this.repositoryId,
+        provenance: input.provenance ?? {},
+        evidence: input.evidence ?? [],
+      };
     };
-    let result: KnowledgeRevisionResult;
-    try {
-      result = await this.trpc.knowledge.revise.mutate(payload);
-    } catch (error) {
-      this.bindForQueue();
-      const reason = error instanceof Error ? error.message : String(error);
-      const localId = this.mirror.localIdFor(input.id);
+    const sent = await this.send([localId], () =>
+      this.trpc.knowledge.revise.mutate(payload()),
+    ).catch((error: unknown) => {
       if (refusedAsRetracted(error)) {
         this.mirror.applyRetraction(localId);
         throw new KnowledgeRetractedError();
       }
-      // Offline-first corrections: when the memory is mirrored, apply the
-      // revision locally now and queue the remote revision for the outbox;
-      // a transport outage must not block a correction.
-      try {
-        const local = await this.mirror.revise({ ...input, id: localId });
-        this.mirror.queuePending("sync", payload, { knowledgeId: localId });
-        return {
-          ...local,
-          queued: true,
-          warning: `Remote revision queued locally: ${reason}`,
-        } as KnowledgeRevisionResult & { queued: boolean; warning: string };
-      } catch (mirrorError) {
-        if (mirrorError instanceof KnowledgeRetractedError) throw mirrorError;
-        this.mirror.queuePending("sync", payload, { knowledgeId: localId });
-        throw new Error(`Remote knowledge revision queued locally: ${reason}`);
+      if (errorCode(error) === "CONFLICT") {
+        // The server uses one code for both; only a stale base needs a new read.
+        throw /operation id/i.test(messageOf(error)) ? error : new KnowledgeStaleError();
       }
-    }
+      throw error;
+    });
+    if ("reason" in sent) return this.reviseOffline(input, localId, payload(), sent.reason);
+    const { result } = sent;
+    this.offlineReads.delete(localId);
     if (!this.bind()) return result;
     // Apply the hosted revision to the mirror under the same operation id, with
     // the server's anchors, so the session index sees it now and an offline
@@ -2199,16 +2517,57 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     try {
       await this.mirror.revise({
         ...input,
-        id: this.mirror.localIdFor(input.id),
+        id: localId,
         expectedRevision: result.revision - 1,
         codeAnchors: result.codeAnchors ?? input.codeAnchors,
       });
+      this.mirror.setHostedRevision(localId, result.revision);
     } catch {
       // Not mirrored, or the mirror is at another revision: sync repairs it,
       // and a retry of this operation must replay rather than apply.
-      this.mirror.recordHostedRevision({ ...input, id: this.mirror.localIdFor(input.id) }, result);
+      this.mirror.recordHostedRevision({ ...input, id: localId }, result);
     }
     return result;
+  }
+
+  /**
+   * Offline-first corrections: apply the revision to the mirror now and queue
+   * it with the hosted revision it was based on, so publishing it later can
+   * tell whether someone else got there first.
+   */
+  private async reviseOffline(
+    input: ReviseKnowledgeInput,
+    localId: string,
+    payload: Record<string, unknown> & { expectedRevision: number | undefined },
+    reason: string,
+  ) {
+    this.bindForQueue();
+    const current = this.mirror.revisions(localId)?.current;
+    if (current && input.expectedRevision !== undefined && input.expectedRevision < current)
+      throw new KnowledgeStaleError();
+    let local: KnowledgeRevisionResult;
+    try {
+      local = await this.mirror.revise({ ...input, id: localId, expectedRevision: undefined });
+    } catch (mirrorError) {
+      if (mirrorError instanceof KnowledgeRetractedError) throw mirrorError;
+      this.mirror.queuePending("sync", payload, { knowledgeId: localId });
+      throw new Error(`Remote knowledge revision queued locally: ${reason}`);
+    }
+    const edit = this.mirror.queuePending("sync", payload, { knowledgeId: localId });
+    // The mirror's text now builds on the revision the caller read, even if
+    // that one had not been pulled yet.
+    if (payload.expectedRevision && this.mirror.revisions(localId)?.published)
+      this.mirror.setHostedRevision(localId, payload.expectedRevision);
+    this.offlineReads.set(localId, {
+      shown: local.revision,
+      base: payload.expectedRevision,
+      edit,
+    });
+    return {
+      ...local,
+      queued: true,
+      warning: `Remote revision queued locally: ${reason}`,
+    } as KnowledgeRevisionResult & { queued: boolean; warning: string };
   }
 
   async search(input: SearchKnowledgeInput) {
@@ -2228,7 +2587,10 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         includeStale: input.includeStale ?? false,
       });
     } catch {
-      return this.mirror.search(input);
+      const local = await this.mirror.search(input);
+      // A hit shows an excerpt: it does not replace what `get` showed.
+      for (const item of local) if (!this.offlineReads.has(item.id)) this.shownOffline(item);
+      return local;
     }
     const marked = this.markCodeChanged(hosted);
     return (demote ? demoteChanged(marked) : marked).slice(0, input.limit);
@@ -2237,10 +2599,24 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
   async get(id: string, includeHistory = true): Promise<KnowledgeDetail> {
     await this.ready();
     // Team index entries carry mirror ids; the server knows the note by its remote id.
-    return this.trpc.knowledge.get
-      .query({ id: this.mirror.remoteIdFor(id), includeHistory })
-      .then((detail) => ({ ...detail, item: this.markCodeChanged([detail.item])[0]! }))
-      .catch(() => this.mirror.get(this.mirror.localIdFor(id), includeHistory));
+    const localId = this.mirror.localIdFor(id);
+    // Unsent edits go first, so callers read their own writes.
+    if (await this.flushNote(localId)) {
+      try {
+        const detail = await this.trpc.knowledge.get.query({
+          id: this.mirror.remoteIdFor(id),
+          includeHistory,
+        });
+        this.offlineReads.delete(localId);
+        return { ...detail, item: this.markCodeChanged([detail.item])[0]! };
+      } catch (error) {
+        // Gone on the server: the copy here must not outlive it until the next sync.
+        if (isRejection(error) && this.mirror.revisions(localId)?.published) throw error;
+      }
+    }
+    const detail = await this.mirror.get(localId, includeHistory);
+    this.shownOffline(detail.item);
+    return detail;
   }
 
   /** Flag hosted hits whose synced code anchors changed in this checkout. */
@@ -2263,17 +2639,18 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     serialize(input.appliedSummary, "appliedSummary");
     serialize(input.verificationEvidence, "verificationEvidence");
     await this.ready();
-    let result: RecordKnowledgeUseResult;
-    try {
-      result = await this.trpc.knowledge.recordUse.mutate({
-        ...input,
-        knowledgeId: this.mirror.remoteIdFor(input.knowledgeId),
-      });
-    } catch {
+    const localId = this.mirror.localIdFor(input.knowledgeId);
+    const payload = this.reportPayload(input, localId);
+    const sent = await this.send([localId], () =>
+      this.trpc.knowledge.recordUse.mutate({
+        ...payload(),
+        knowledgeId: this.mirror.remoteIdFor(localId),
+      }),
+    );
+    if ("reason" in sent) {
       this.bindForQueue();
-      const localInput = { ...input, knowledgeId: this.mirror.localIdFor(input.knowledgeId) };
-      const local = await this.mirror.recordUse(localInput);
-      this.mirror.queuePending("record_use", input, { knowledgeId: localInput.knowledgeId });
+      const local = await this.mirror.recordUse({ ...input, knowledgeId: localId });
+      this.mirror.queuePending("record_use", payload(), { knowledgeId: localId });
       return {
         ...local,
         reuseRecommendation: {
@@ -2283,11 +2660,11 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         },
       };
     }
+    const { result } = sent;
     // A successful hosted transition must be reflected in the fallback
     // mirror too. Record the evidence when the item is present, then apply
     // the hosted status as the authority (the remote may have more uses).
     try {
-      const localId = this.mirror.localIdFor(input.knowledgeId);
       await this.mirror.recordUse({ ...input, knowledgeId: localId });
       this.mirror.applyRemoteStatus(localId, result.status);
     } catch {
@@ -2301,17 +2678,18 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     serialize(input.reason, "reason");
     serialize(input.evidence, "evidence");
     await this.ready();
-    let result: ReportKnowledgeConflictResult;
-    try {
-      result = await this.trpc.knowledge.reportConflict.mutate({
-        ...input,
-        knowledgeId: this.mirror.remoteIdFor(input.knowledgeId),
-      });
-    } catch {
+    const localId = this.mirror.localIdFor(input.knowledgeId);
+    const payload = this.reportPayload(input, localId);
+    const sent = await this.send([localId], () =>
+      this.trpc.knowledge.reportConflict.mutate({
+        ...payload(),
+        knowledgeId: this.mirror.remoteIdFor(localId),
+      }),
+    );
+    if ("reason" in sent) {
       this.bindForQueue();
-      const localInput = { ...input, knowledgeId: this.mirror.localIdFor(input.knowledgeId) };
-      const local = await this.mirror.reportConflict(localInput);
-      this.mirror.queuePending("report_conflict", input, { knowledgeId: localInput.knowledgeId });
+      const local = await this.mirror.reportConflict({ ...input, knowledgeId: localId });
+      this.mirror.queuePending("report_conflict", payload(), { knowledgeId: localId });
       return {
         ...local,
         reuseRecommendation: {
@@ -2320,10 +2698,10 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         },
       };
     }
+    const { result } = sent;
     // Quarantine is a hosted state transition, not merely an outbox event.
     // Apply it locally so network fallback cannot resurrect the item.
     try {
-      const localId = this.mirror.localIdFor(input.knowledgeId);
       await this.mirror.reportConflict({ ...input, knowledgeId: localId });
       this.mirror.applyRemoteStatus(localId, result.status);
     } catch {
@@ -2332,26 +2710,45 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     return result;
   }
 
+  /**
+   * A use or conflict report as the server gets it: pinned to the revision the
+   * caller worked with, and safe to send twice.
+   */
+  private reportPayload(input: { revision?: number }, localId: string) {
+    const operationId = `op_${randomUUID()}`;
+    return () => ({
+      ...input,
+      knowledgeId: localId,
+      operationId,
+      revision: this.hostedRevision(localId, input.revision),
+    });
+  }
+
   async link(input: LinkKnowledgeInput) {
     serialize(input.provenance ?? {}, "provenance");
     await this.ready();
-    const payload = {
+    const local = {
       ...input,
-      fromKnowledgeId: this.mirror.remoteIdFor(input.fromKnowledgeId),
-      toKnowledgeId: this.mirror.remoteIdFor(input.toKnowledgeId),
+      fromKnowledgeId: this.mirror.localIdFor(input.fromKnowledgeId),
+      toKnowledgeId: this.mirror.localIdFor(input.toKnowledgeId),
       provenance: input.provenance ?? {},
     };
-    return this.trpc.knowledge.link.mutate(payload).catch(async () => {
-      this.bindForQueue();
-      const localInput = {
-        ...input,
-        fromKnowledgeId: this.mirror.localIdFor(input.fromKnowledgeId),
-        toKnowledgeId: this.mirror.localIdFor(input.toKnowledgeId),
-      };
-      const local = await this.mirror.link(localInput);
-      this.mirror.queuePending("link", payload, { knowledgeId: localInput.fromKnowledgeId });
-      return local;
-    });
+    const sent = await this.send([local.fromKnowledgeId, local.toKnowledgeId], () =>
+      this.trpc.knowledge.link.mutate(this.hostedLink(local)),
+    );
+    if ("result" in sent) return sent.result;
+    this.bindForQueue();
+    const result = await this.mirror.link(local);
+    this.mirror.queuePending("link", local, { knowledgeId: local.fromKnowledgeId });
+    return result;
+  }
+
+  private hostedLink<T extends { fromKnowledgeId?: unknown; toKnowledgeId?: unknown }>(link: T) {
+    return {
+      ...link,
+      fromKnowledgeId: this.mirror.remoteIdFor(String(link.fromKnowledgeId)),
+      toKnowledgeId: this.mirror.remoteIdFor(String(link.toKnowledgeId)),
+    };
   }
 
   async sync(input: { cursor?: string; limit?: number }) {
@@ -2392,67 +2789,117 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     const pending = this.mirror.listPending();
     const due = pending.filter((item) => {
       const waited = now - Date.parse(item.updatedAt ?? nowIso());
-      return waited >= this.mirror.outboxBackoffMs(item.attempts);
+      // Backoff spaces out retries; a write that was never tried goes out now.
+      return item.attempts === 0 || waited >= this.mirror.outboxBackoffMs(item.attempts);
     });
+    const result = await this.flush(due.map((item) => item.id));
+    return { ...result, remaining: this.mirror.listPending().length };
+  }
+
+  /** Send queued writes in order. `stopOnFailure` when nothing after a failure could go out. */
+  private async flush(ids: string[], stopOnFailure = false) {
+    let attempted = 0;
     let synced = 0;
     const warnings: string[] = [];
-    let attempted = 0;
-    for (const item of due) {
-      if (!this.mirror.claimPending(item.id)) continue;
+    const work = [...ids];
+    for (const id of work) {
+      if (!this.mirror.claimPending(id)) continue;
+      // Read after claiming: publishing an earlier write may have rebased this one.
+      const item = this.mirror.queued(id)!;
       attempted += 1;
       try {
-        const payload = JSON.parse(item.payload) as Record<string, unknown>;
-        if (item.operation === "remember") {
-          const result = await this.trpc.knowledge.remember.mutate(payload);
-          const withdrawal = item.originId && this.mirror.markPublished(item.originId, result.id);
-          if (withdrawal) await this.settle(withdrawal);
-        } else if (item.operation === "link") {
-          await this.trpc.knowledge.link.mutate({
-            ...payload,
-            fromKnowledgeId: this.mirror.remoteIdFor(String(payload.fromKnowledgeId)),
-            toKnowledgeId: this.mirror.remoteIdFor(String(payload.toKnowledgeId)),
-          });
-        } else if (item.operation === "record_use") {
-          const result = await this.trpc.knowledge.recordUse.mutate({
-            ...payload,
-            knowledgeId: this.mirror.remoteIdFor(String(payload.knowledgeId)),
-          });
-          this.mirror.applyRemoteStatus(String(payload.knowledgeId), result.status);
-        } else if (item.operation === "report_conflict") {
-          const result = await this.trpc.knowledge.reportConflict.mutate({
-            ...payload,
-            knowledgeId: this.mirror.remoteIdFor(String(payload.knowledgeId)),
-          });
-          this.mirror.applyRemoteStatus(String(payload.knowledgeId), result.status);
-        } else if (item.operation === "sync") {
-          const remoteId = this.mirror.remoteIdFor(String(payload.knowledgeId ?? payload.id));
-          await this.trpc.knowledge.revise.mutate({
-            ...payload,
-            id: remoteId,
-            knowledgeId: remoteId,
-          });
-        }
-        this.mirror.markPending(item.id, "synced");
+        await this.publish(item);
+        this.mirror.markPending(id, "synced");
         synced += 1;
       } catch (error) {
-        if (item.operation === "sync" && item.knowledgeId && refusedAsRetracted(error)) {
-          this.mirror.applyRetraction(item.knowledgeId);
-          warnings.push(
-            `Memory ${item.knowledgeId} was retracted, so an edit made offline was not published.`,
-          );
+        if (!isRejection(error)) {
+          // The backoff on attempts throttles the retry cadence.
+          this.mirror.markPending(id, "failed", error);
+          warnings.push(`Knowledge queue item ${id} remains pending.`);
+          if (stopOnFailure) break;
           continue;
         }
-        // Rejections surface as failures, never as "queued"; the backoff on
-        // attempts throttles the retry cadence.
-        this.mirror.markPending(item.id, "failed", error);
-        warnings.push(`Knowledge queue item ${item.id} remains pending.`);
+        const refused = this.refused(item, error);
+        warnings.push(refused.warning);
+        work.push(...refused.queued);
       }
     }
+    return { attempted, synced, warnings };
+  }
+
+  private async publish(item: KnowledgePendingRecord) {
+    const payload = JSON.parse(item.payload) as Record<string, unknown>;
+    const localId = this.mirror.localIdFor(
+      String(item.knowledgeId ?? payload.knowledgeId ?? payload.id),
+    );
+    if (item.operation === "remember") {
+      const result = await this.trpc.knowledge.remember.mutate(payload);
+      const withdrawal = item.originId && this.mirror.markPublished(item.originId, result.id);
+      if (withdrawal) await this.settle(withdrawal);
+      return;
+    }
+    if (item.operation === "link") {
+      for (const end of [payload.fromKnowledgeId, payload.toKnowledgeId])
+        if (this.mirror.revisions(String(end))?.published === false)
+          throw new Error("The linked memory is not published yet");
+      await this.trpc.knowledge.link.mutate(this.hostedLink(payload));
+      return;
+    }
+    const knowledgeId = this.mirror.remoteIdFor(localId);
+    if (item.operation === "sync") {
+      const base = payload.expectedRevision as number | undefined;
+      const { revision } = await this.trpc.knowledge.revise.mutate({
+        ...payload,
+        id: knowledgeId,
+        knowledgeId,
+      });
+      this.mirror.editPublished(localId, base, revision);
+      // Only the agent whose edit this was has seen the text now hosted.
+      const read = this.offlineReads.get(localId);
+      if (read?.edit === item.id) read.base = revision;
+      return;
+    }
+    const report = { ...payload, knowledgeId };
+    const { status } =
+      item.operation === "record_use"
+        ? await this.trpc.knowledge.recordUse.mutate(report)
+        : await this.trpc.knowledge.reportConflict.mutate(report);
+    this.mirror.applyRemoteStatus(localId, status);
+  }
+
+  /** The server will never take this write: keep what can be kept, drop the rest, and say so. */
+  private refused(
+    item: KnowledgePendingRecord,
+    error: unknown,
+  ): { warning: string; queued: string[] } {
+    const code = errorCode(error);
+    if (item.operation === "sync" && item.knowledgeId && refusedAsRetracted(error)) {
+      this.mirror.applyRetraction(item.knowledgeId);
+      return {
+        warning: `Memory ${item.knowledgeId} was retracted, so an edit made offline was not published.`,
+        queued: [],
+      };
+    }
+    if (item.operation === "sync" && code === "CONFLICT") {
+      const fork = this.mirror.forkConflict(item.id);
+      if (fork)
+        return {
+          warning: `Memory ${this.mirror.remoteIdFor(item.knowledgeId!)} was revised elsewhere before an edit made offline was published. The edit was kept as memory ${fork.copyId}, linked conflicts_with; merge the two and retract one.`,
+          queued: fork.queued,
+        };
+    }
+    this.mirror.dropPending(item.id);
+    const what =
+      item.operation === "sync"
+        ? "edit"
+        : item.operation === "remember"
+          ? "memory"
+          : item.operation === "link"
+            ? "link"
+            : "report";
     return {
-      attempted,
-      synced,
-      remaining: this.mirror.listPending().length,
-      warnings,
+      warning: `The server refused a queued ${what}${item.knowledgeId ? ` (memory ${item.knowledgeId})` : ""}, so it stays on this machine only: ${messageOf(error)}`,
+      queued: [],
     };
   }
 }

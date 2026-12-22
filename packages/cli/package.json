@@ -45,9 +45,16 @@
   },
   "devDependencies": {
     "@clankeroverflow/api": "workspace:*",
+    "@clankeroverflow/auth": "workspace:*",
+    "@clankeroverflow/db": "workspace:*",
     "@clankeroverflow/memory-core": "workspace:*",
+    "@trpc/server": "catalog:",
     "@types/better-sqlite3": "7.6.13",
     "@types/node": "^22.13.14",
+    "@types/pg": "^8.20.0",
+    "drizzle-orm": "^0.45.1",
+    "hono": "catalog:",
+    "pg": "catalog:",
     "tsdown": "^0.22.1",
     "typescript": "^5",
     "vitest": "4.0.7"

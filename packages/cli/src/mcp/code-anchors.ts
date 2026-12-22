@@ -244,9 +244,7 @@ function hashFile(path: string): FileContent | null {
 function hasContent(file: string, anchor: CodeAnchor): boolean {
   const content = hashFile(file);
   if (!content) return false;
-  return (
-    content.sha256 === anchor.sha256 || (!!anchor.blob && content.blobs.includes(anchor.blob))
-  );
+  return content.sha256 === anchor.sha256 || (!!anchor.blob && content.blobs.includes(anchor.blob));
 }
 
 const EMPTY_BLOB = blobId(Buffer.alloc(0));
