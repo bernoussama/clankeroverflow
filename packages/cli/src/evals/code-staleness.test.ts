@@ -9,14 +9,23 @@ import { alternateUrl, runCodeStaleness } from "./code-staleness";
 
 const directories: string[] = [];
 afterEach(() => {
-  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
 });
 
 test("flags exactly the replayed fixes whose files changed later, per git", async () => {
   const repo = mkdtempSync(join(tmpdir(), "clanker-staleness-test-"));
   directories.push(repo);
   const run = (...args: string[]) =>
-    execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
+    execFileSync("git", [
+      "-C",
+      repo,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@example.com",
+      ...args,
+    ]);
   run("init", "-q");
   const commit = (file: string, body: string, subject: string) => {
     writeFileSync(join(repo, file), body);

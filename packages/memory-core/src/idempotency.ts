@@ -34,10 +34,15 @@ export type ReplayDecision =
  * payload hash. A byte-different (but canonically equal) payload replays;
  * a semantically different payload conflicts.
  */
-export function decideReplay(stored: { hash: string } | undefined, incoming: unknown): ReplayDecision {
+export function decideReplay(
+  stored: { hash: string } | undefined,
+  incoming: unknown,
+): ReplayDecision {
   if (!stored) return { action: "process" };
   const actual = payloadHash(incoming);
-  return actual === stored.hash ? { action: "replay" } : { action: "conflict", expectedHash: stored.hash, actualHash: actual };
+  return actual === stored.hash
+    ? { action: "replay" }
+    : { action: "conflict", expectedHash: stored.hash, actualHash: actual };
 }
 
 export function isOperationId(value: string): boolean {

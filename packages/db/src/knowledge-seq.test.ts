@@ -56,7 +56,10 @@ describe("knowledge sync feed positions", () => {
     ).rows.map((row) => ({ id: row.id, seq: Number(row.seq) }));
 
   const maxSeq = async () =>
-    Number((await pool.query<{ seq: string | null }>(`SELECT max(seq) AS seq FROM knowledge`)).rows[0]!.seq ?? 0);
+    Number(
+      (await pool.query<{ seq: string | null }>(`SELECT max(seq) AS seq FROM knowledge`)).rows[0]!
+        .seq ?? 0,
+    );
 
   test("a write that commits after a later-started write is not skipped", async () => {
     const start = await maxSeq();

@@ -13,7 +13,9 @@ describe("sanitizeText", () => {
 
   test("redacts credentials embedded in a URL but keeps the endpoint", () => {
     const result = sanitizeText("connect with postgres://admin:s3cret@db.internal:5432/app");
-    expect(result.value).toBe("connect with postgres://<redacted-credentials>@db.internal:5432/app");
+    expect(result.value).toBe(
+      "connect with postgres://<redacted-credentials>@db.internal:5432/app",
+    );
     expect(result.warnings.join(" ")).toMatch(/credentials/i);
   });
 

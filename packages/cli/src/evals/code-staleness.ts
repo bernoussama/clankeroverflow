@@ -88,14 +88,20 @@ export async function runCodeStaleness(repo: string, commits: number): Promise<S
         return "";
       }
     })();
-    const origin = (sourceOrigin && remoteIdentity(sourceOrigin) && sourceOrigin) || "https://eval.invalid/acme/code-staleness";
+    const origin =
+      (sourceOrigin && remoteIdentity(sourceOrigin) && sourceOrigin) ||
+      "https://eval.invalid/acme/code-staleness";
     // The identity is derived from the source's URL, and the clone gets an
     // equivalent URL in the other syntax (https <-> scp), so a normalization
     // mismatch between machines shows up as disagreements.
     const identity = remoteIdentity(origin)!;
     git(current, ["remote", "set-url", "origin", alternateUrl(origin)]);
-    if (checkoutOf(current).repo !== identity) throw new Error("clone identity differs from the source's");
-    const store = new LocalKnowledgeBackend({ dbPath: join(work, "notes.sqlite"), checkoutDir: current });
+    if (checkoutOf(current).repo !== identity)
+      throw new Error("clone identity differs from the source's");
+    const store = new LocalKnowledgeBackend({
+      dbPath: join(work, "notes.sqlite"),
+      checkoutDir: current,
+    });
 
     const shas = git(repo, ["log", "--no-merges", `-n${commits}`, "--format=%H", "HEAD"])
       .toString()
@@ -109,7 +115,21 @@ export async function runCodeStaleness(repo: string, commits: number): Promise<S
       // NUL-delimited so quoted/unusual names round-trip; no rename detection,
       // so a rename is a delete plus an add on both sides.
       const names = (args: string[]) => git(repo, args).toString().split("\0").filter(Boolean);
-      const blobs = files(repo, names(["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", "--no-renames", "--diff-filter=AM", sha]), sha);
+      const blobs = files(
+        repo,
+        names([
+          "diff-tree",
+          "--root",
+          "--no-commit-id",
+          "--name-only",
+          "-r",
+          "-z",
+          "--no-renames",
+          "--diff-filter=AM",
+          sha,
+        ]),
+        sha,
+      );
       if (blobs.length === 0) continue;
       const anchors: CodeAnchor[] = blobs.map(({ path, content }) => ({
         repo: identity,
@@ -146,9 +166,14 @@ export async function runCodeStaleness(repo: string, commits: number): Promise<S
       if (flagged) report.flagged += 1;
       if (flagged !== note.changed) report.disagreements.push(note.sha);
       for (const mode of ["relevance", "default"] as const) {
-        const hits = await store.search({ query: note.subject, limit: 5, includeStale: mode === "relevance" });
+        const hits = await store.search({
+          query: note.subject,
+          limit: 5,
+          includeStale: mode === "relevance",
+        });
         const firstFresh = hits.findIndex((i) => !i.codeChanged);
-        if (firstFresh > 0 && hits.slice(0, firstFresh).some((i) => i.codeChanged)) report.inversions[mode] += 1;
+        if (firstFresh > 0 && hits.slice(0, firstFresh).some((i) => i.codeChanged))
+          report.inversions[mode] += 1;
         if (hits[0]?.codeChanged) report.changedTop1[mode] += 1;
         if (hits.some((i) => i.id === note.id))
           (note.changed ? report.changedReachable : report.freshReachable)[mode] += 1;

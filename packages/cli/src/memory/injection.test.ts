@@ -67,7 +67,10 @@ describe("code-changed notes at session start", () => {
       codeAnchors: anchorFiles([file], repo),
     });
     store.close();
-    writeIndexFile(memoryIndexPath(home, REPO, "team"), `- fix: Raise the pool (mem:${note.id})\n- other (mem:t2)\n`);
+    writeIndexFile(
+      memoryIndexPath(home, REPO, "team"),
+      `- fix: Raise the pool (mem:${note.id})\n- other (mem:t2)\n`,
+    );
     expect(readMemoryContext(home, repo, REPO, dbPath)).toContain(`mem:${note.id}`);
     writeFileSync(file, "pool 99\n");
     const out = readMemoryContext(home, repo, REPO, dbPath);

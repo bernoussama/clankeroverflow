@@ -76,103 +76,100 @@ describe("knowledge sync defect reproductions", () => {
     });
   });
 
-  test(
-    "deleted items serve no content: get rejects with NOT_FOUND once the tombstone lands",
-    async () => {
-      const knowledgeRow = {
-        __name: "knowledge",
-        id: "k-1",
-        originId: "origin-1",
-        workspaceId: "workspace-a",
-        scope: "workspace",
-        repositoryId: null,
-        kind: "fact",
-        status: "verified",
-        title: "Deleted entry",
-        summary: "Was deleted by its owner",
-        currentRevision: 1,
-        sourceDigest: "sha256:x",
-        sourceRef: "agent:installation-a",
-        sourceValidity: "valid",
-        sourceObservedAt: null,
-        sourceValidFrom: null,
-        sourceValidUntil: null,
-        sourceCheckedAt: null,
-        deletedAt: new Date("2026-01-02T00:00:00Z"),
-        createdBy: null,
-        createdAt: new Date("2026-01-01T00:00:00Z"),
-        updatedAt: new Date("2026-01-02T00:00:00Z"),
-      };
-      const revisionRow = {
-        __name: "knowledge_revision",
-        id: "rev-1",
-        knowledgeId: "k-1",
-        workspaceId: "workspace-a",
-        revision: 1,
-        scope: "workspace",
-        repositoryId: null,
-        kind: "fact",
-        status: "verified",
-        title: "Deleted entry",
-        summary: null,
-        content: { secret: "content that was deleted" },
-        provenance: {},
-        sourceDigest: "sha256:x",
-        sourceRef: null,
-        sourceValidity: "valid",
-        sourceObservedAt: null,
-        sourceValidFrom: null,
-        sourceValidUntil: null,
-        sourceCheckedAt: null,
-        createdBy: null,
-        createdAt: new Date("2026-01-01T00:00:00Z"),
-      };
-      const rowSets: Record<string, unknown[]> = {
-        knowledge: [knowledgeRow],
-        knowledge_revision: [revisionRow],
-        knowledge_evidence: [],
-        knowledge_link: [],
-      };
-      const db = {
-        select: () => ({
-          from: (table: unknown) => {
-            const name = (table as { __name?: string }).__name ?? "";
-            const result = rowSets[name] ?? [];
-            const chain = {
-              where: () => chain,
-              orderBy: () => chain,
-              leftJoin: () => chain,
-              limit: async () => result,
-              then: (resolve: (value: unknown) => unknown) => resolve(result),
-            };
-            return chain;
-          },
-        }),
-      };
-      // Teach the mocked schema tables their names so the fake db can route
-      // queries to the right canned rows.
-      const { schema } = (await import("@clankeroverflow/db")) as {
-        schema: Record<string, { __name?: string }>;
-      };
-      schema.knowledge!.__name = "knowledge";
-      schema.knowledgeRevision!.__name = "knowledge_revision";
-      schema.knowledgeEvidence!.__name = "knowledge_evidence";
-      schema.knowledgeLink!.__name = "knowledge_link";
+  test("deleted items serve no content: get rejects with NOT_FOUND once the tombstone lands", async () => {
+    const knowledgeRow = {
+      __name: "knowledge",
+      id: "k-1",
+      originId: "origin-1",
+      workspaceId: "workspace-a",
+      scope: "workspace",
+      repositoryId: null,
+      kind: "fact",
+      status: "verified",
+      title: "Deleted entry",
+      summary: "Was deleted by its owner",
+      currentRevision: 1,
+      sourceDigest: "sha256:x",
+      sourceRef: "agent:installation-a",
+      sourceValidity: "valid",
+      sourceObservedAt: null,
+      sourceValidFrom: null,
+      sourceValidUntil: null,
+      sourceCheckedAt: null,
+      deletedAt: new Date("2026-01-02T00:00:00Z"),
+      createdBy: null,
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      updatedAt: new Date("2026-01-02T00:00:00Z"),
+    };
+    const revisionRow = {
+      __name: "knowledge_revision",
+      id: "rev-1",
+      knowledgeId: "k-1",
+      workspaceId: "workspace-a",
+      revision: 1,
+      scope: "workspace",
+      repositoryId: null,
+      kind: "fact",
+      status: "verified",
+      title: "Deleted entry",
+      summary: null,
+      content: { secret: "content that was deleted" },
+      provenance: {},
+      sourceDigest: "sha256:x",
+      sourceRef: null,
+      sourceValidity: "valid",
+      sourceObservedAt: null,
+      sourceValidFrom: null,
+      sourceValidUntil: null,
+      sourceCheckedAt: null,
+      createdBy: null,
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+    };
+    const rowSets: Record<string, unknown[]> = {
+      knowledge: [knowledgeRow],
+      knowledge_revision: [revisionRow],
+      knowledge_evidence: [],
+      knowledge_link: [],
+    };
+    const db = {
+      select: () => ({
+        from: (table: unknown) => {
+          const name = (table as { __name?: string }).__name ?? "";
+          const result = rowSets[name] ?? [];
+          const chain = {
+            where: () => chain,
+            orderBy: () => chain,
+            leftJoin: () => chain,
+            limit: async () => result,
+            then: (resolve: (value: unknown) => unknown) => resolve(result),
+          };
+          return chain;
+        },
+      }),
+    };
+    // Teach the mocked schema tables their names so the fake db can route
+    // queries to the right canned rows.
+    const { schema } = (await import("@clankeroverflow/db")) as {
+      schema: Record<string, { __name?: string }>;
+    };
+    schema.knowledge!.__name = "knowledge";
+    schema.knowledgeRevision!.__name = "knowledge_revision";
+    schema.knowledgeEvidence!.__name = "knowledge_evidence";
+    schema.knowledgeLink!.__name = "knowledge_link";
 
-      const caller = createCaller({
-        auth: null,
-        db,
-        session: null,
-        apiKey: { id: "installation-a", referenceId: "user-a" },
-        installationId: "installation-a",
-        workspaceId: "workspace-a",
-      } as never);
+    const caller = createCaller({
+      auth: null,
+      db,
+      session: null,
+      apiKey: { id: "installation-a", referenceId: "user-a" },
+      installationId: "installation-a",
+      workspaceId: "workspace-a",
+    } as never);
 
-      // A deleted item must not serve content: NOT_FOUND, never the stored
-      // revisions.
-      await expect(caller.knowledge.get({ id: "k-1" })).rejects.toMatchObject({
-        code: "NOT_FOUND",
-      });
-    },
-  );
+    // A deleted item must not serve content: NOT_FOUND, never the stored
+    // revisions.
+    await expect(caller.knowledge.get({ id: "k-1" })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  });
 });

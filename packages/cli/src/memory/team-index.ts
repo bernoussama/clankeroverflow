@@ -52,7 +52,13 @@ export function writeTeamIndex(options: {
 export function refreshTeamIndexSafely(
   config: Pick<
     ServerConfig,
-    "localDbPath" | "workspaceId" | "repositoryId" | "mode" | "serverUrl" | "apiKey" | "installationCredential"
+    | "localDbPath"
+    | "workspaceId"
+    | "repositoryId"
+    | "mode"
+    | "serverUrl"
+    | "apiKey"
+    | "installationCredential"
   >,
   home = process.env.HOME ?? homedir(),
   cwd = process.cwd(),

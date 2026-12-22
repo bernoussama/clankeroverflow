@@ -130,7 +130,8 @@ afterEach(() => {
   server.item = null;
   server.offline = false;
   server.pages = [];
-  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
 });
 
 const configAt = (dir: string, overrides: Record<string, unknown> = {}) =>
@@ -156,7 +157,12 @@ function repoAt(dir: string, origin: string) {
   writeFileSync(join(dir, "db.ts"), "pool 10\n");
 }
 
-const fix = { kind: "fix" as const, title: "Raise the pool", content: "pool 10", sourceDigest: "sha256:x" };
+const fix = {
+  kind: "fix" as const,
+  title: "Raise the pool",
+  content: "pool 10",
+  sourceDigest: "sha256:x",
+};
 
 test("a fix saved on machine A syncs its anchors and is flagged on machine B once B's code changes", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "clanker-remote-anchor-")));
@@ -181,7 +187,11 @@ test("a fix saved on machine A syncs its anchors and is flagged on machine B onc
   });
   // What reaches the server: repository identity, repo-relative path, fingerprint.
   expect(server.calls[0]!.input.codeAnchors).toEqual([
-    { repo: "github.com/acme/pool", path: "db.ts", sha256: expect.stringMatching(/^[0-9a-f]{64}$/) },
+    {
+      repo: "github.com/acme/pool",
+      path: "db.ts",
+      sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+    },
   ]);
   expect(JSON.stringify(server.calls[0]!.input.codeAnchors)).not.toContain(root);
 
@@ -190,7 +200,11 @@ test("a fix saved on machine A syncs its anchors and is flagged on machine B onc
   const top = async () => (await machineB.search({ query: "pool", limit: 1 }))[0]!;
   expect(await top()).toMatchObject({ id: "remote-1", reuseRecommendation: "reuse" });
   writeFileSync(join(b, "db.ts"), "pool 99\n");
-  expect(await top()).toMatchObject({ codeChanged: true, stale: true, reuseRecommendation: "candidate" });
+  expect(await top()).toMatchObject({
+    codeChanged: true,
+    stale: true,
+    reuseRecommendation: "candidate",
+  });
 
   // B re-anchors the fix to its new code; the server keeps that for everyone.
   await machineB.revise({
@@ -331,7 +345,14 @@ test("a replayed hosted revision does not overwrite newer synced content", async
   const backend = backendAt(data);
   await backend.remember(fix);
   // Another machine revised the note twice; this mirror synced revision 3.
-  server.pages = [{ items: [feedNote("remote-1", 5, { originId: undefined, title: "Pool v3", currentRevision: 3 })], hasMore: false }];
+  server.pages = [
+    {
+      items: [
+        feedNote("remote-1", 5, { originId: undefined, title: "Pool v3", currentRevision: 3 }),
+      ],
+      hasMore: false,
+    },
+  ];
   await backend.sync!({});
   // A retry of an older hosted revise returns revision 2.
   const old = { id: "remote-1", operationId: "op-old-rev-02", ...fix, title: "Pool v2" };
@@ -358,7 +379,9 @@ test("a mirror of one workspace is not used, queued into or synced with another 
   const other = configAt(data, { apiKey: "other" });
   const backend = createKnowledgeBackend(other, "remote");
   await expect(backend.remember(fix)).rejects.toThrow(/another server or workspace/);
-  await expect(backend.search({ query: "pool", limit: 1 })).rejects.toThrow(/another server or workspace/);
+  await expect(backend.search({ query: "pool", limit: 1 })).rejects.toThrow(
+    /another server or workspace/,
+  );
   expect(() => backend.list!()).toThrow(/another API key/);
   backend.close?.();
   await expect(syncKnowledgeMirror(other)).rejects.toThrow(/another server or workspace/);
@@ -414,18 +437,21 @@ test.each(["retract", "delete"] as const)("%s by the listed id reaches the serve
   backend.close?.();
 });
 
-test.each(["retract", "delete"] as const)("%s of a note still queued offline never publishes it", async (op) => {
-  const data = join(tempRoot(), "data");
-  server.offline = true;
-  const backend = backendAt(data);
-  const { id } = await backend.remember(fix);
-  await backend[op](id);
-  const mirror = mirrorAt(data);
-  expect(mirror.listPending()).toEqual([]);
-  mirror.close();
-  expect(backend.list!()).toEqual([]);
-  backend.close?.();
-});
+test.each(["retract", "delete"] as const)(
+  "%s of a note still queued offline never publishes it",
+  async (op) => {
+    const data = join(tempRoot(), "data");
+    server.offline = true;
+    const backend = backendAt(data);
+    const { id } = await backend.remember(fix);
+    await backend[op](id);
+    const mirror = mirrorAt(data);
+    expect(mirror.listPending()).toEqual([]);
+    mirror.close();
+    expect(backend.list!()).toEqual([]);
+    backend.close?.();
+  },
+);
 
 test("opening a synced note by its mirror id asks the server for its remote id", async () => {
   const data = join(tempRoot(), "data");
@@ -446,7 +472,11 @@ test("deleting a note drops queued links that point at it", async () => {
   const mirror = mirrorAt(data);
   const from = await mirror.remember({ ...fix, title: "From" });
   const to = await mirror.remember({ ...fix, title: "To" });
-  mirror.queuePending("link", { fromKnowledgeId: from.id, toKnowledgeId: to.id }, { knowledgeId: from.id });
+  mirror.queuePending(
+    "link",
+    { fromKnowledgeId: from.id, toKnowledgeId: to.id },
+    { knowledgeId: from.id },
+  );
   await mirror.delete(to.id);
   expect(mirror.listPending()).toEqual([]);
   mirror.close();

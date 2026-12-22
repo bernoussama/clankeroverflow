@@ -241,7 +241,10 @@ export function knowledgeAccount(
 ): string | null {
   const credential = config.apiKey || config.installationCredential;
   if (!credential) return null;
-  return createHash("sha256").update(`${config.serverUrl}\0${credential}`).digest("hex").slice(0, 32);
+  return createHash("sha256")
+    .update(`${config.serverUrl}\0${credential}`)
+    .digest("hex")
+    .slice(0, 32);
 }
 
 export type KnowledgeRevisionResult = {
@@ -479,10 +482,7 @@ function mapItem(row: Record<string, unknown>, checkoutDir?: string): KnowledgeS
     codeAnchors,
     deletedAt:
       (row.deleted_at ?? row.deletedAt) == null ? null : String(row.deleted_at ?? row.deletedAt),
-    seq:
-      (row.seq ?? row.Seq) == null
-        ? null
-        : Number(row.seq ?? row.Seq),
+    seq: (row.seq ?? row.Seq) == null ? null : Number(row.seq ?? row.Seq),
     incompatible: Number(row.incompatible ?? row.Incompatible ?? 0) === 1,
     reuseRecommendation: recommendationLabel(
       // Changed code downgrades "reuse" to "candidate": check it against the current code first.
@@ -499,7 +499,10 @@ function mapItem(row: Record<string, unknown>, checkoutDir?: string): KnowledgeS
   };
 }
 
-function demoteForCodeChange(decision: "supported" | "candidate" | "blocked", codeChanged: boolean) {
+function demoteForCodeChange(
+  decision: "supported" | "candidate" | "blocked",
+  codeChanged: boolean,
+) {
   return codeChanged && decision === "supported" ? "candidate" : decision;
 }
 
@@ -558,7 +561,9 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       .prepare(
         "SELECT payload_hash, result_json FROM knowledge_operations WHERE operation_id = ? AND workspace_id = ?",
       )
-      .get(operationId, this.workspaceId) as { payload_hash: string; result_json: string } | undefined;
+      .get(operationId, this.workspaceId) as
+      | { payload_hash: string; result_json: string }
+      | undefined;
     const decision = decideReplay(stored ? { hash: stored.payload_hash } : undefined, payload);
     if (decision.action === "replay") return JSON.parse(stored!.result_json) as T;
     if (decision.action === "conflict") {
@@ -580,7 +585,10 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     input: Pick<RememberKnowledgeInput, "evidenceRefs" | "sessionId" | "sourceDigest">,
   ): { digests: string[]; evidence: Array<{ id: string; digest: string }> } | undefined {
     if (!input.evidenceRefs?.length) return undefined;
-    const resolved = this.ledger.resolve(input.evidenceRefs, input.sessionId ?? this.installationId);
+    const resolved = this.ledger.resolve(
+      input.evidenceRefs,
+      input.sessionId ?? this.installationId,
+    );
     if (input.sourceDigest) {
       const matches = resolved.some((entry) => entry.digest === input.sourceDigest);
       if (!matches && input.sourceDigest !== excerptDigest("")) {
@@ -725,7 +733,9 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
         .prepare(
           `SELECT * FROM knowledge WHERE ${clauses.join(" AND ")} ORDER BY updated_at DESC LIMIT ?`,
         )
-        .all(...params, Math.min(Math.max(input.limit ?? 50, 1), 500)) as Array<Record<string, unknown>>
+        .all(...params, Math.min(Math.max(input.limit ?? 50, 1), 500)) as Array<
+        Record<string, unknown>
+      >
     ).map((row) => mapItem(row, this.checkoutDir));
   }
 
@@ -779,13 +789,17 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   originStatus(originId: string): { status: KnowledgeStatus; deleted: boolean } | null {
     const row = this.db
       .prepare("SELECT status, deleted_at FROM knowledge WHERE origin_id = ? AND workspace_id = ?")
-      .get(originId, this.workspaceId) as { status: KnowledgeStatus; deleted_at: string | null } | undefined;
+      .get(originId, this.workspaceId) as
+      | { status: KnowledgeStatus; deleted_at: string | null }
+      | undefined;
     return row ? { status: row.status, deleted: row.deleted_at != null } : null;
   }
 
   markPromoted(id: string, teamId: string) {
     this.db
-      .prepare("UPDATE knowledge SET remote_id = ?, updated_at = ? WHERE id = ? AND workspace_id = ?")
+      .prepare(
+        "UPDATE knowledge SET remote_id = ?, updated_at = ? WHERE id = ? AND workspace_id = ?",
+      )
       .run(teamId, nowIso(), id, this.workspaceId);
   }
 
@@ -832,7 +846,12 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   async remember(input: RememberKnowledgeInput): Promise<KnowledgeRememberResult> {
     // Anchors hash the working tree, which may move between replays of one
     // operation; remoteId is transport metadata added once the hosted write succeeds.
-    const { operationId: _operationId, codeAnchors: _codeAnchors, remoteId: _remoteId, ...payload } = input;
+    const {
+      operationId: _operationId,
+      codeAnchors: _codeAnchors,
+      remoteId: _remoteId,
+      ...payload
+    } = input;
     return this.withOperation(input.operationId, payload, () => this.rememberUncached(input));
   }
 
@@ -853,7 +872,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     const provenance = serialize(
       resolvedEvidence
         ? { ...(input.provenance ?? {}), evidence: resolvedEvidence.evidence }
-        : input.provenance ?? {},
+        : (input.provenance ?? {}),
       "provenance",
     );
     const id = randomUUID();
@@ -1096,7 +1115,12 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       joins = "",
     ) =>
       this.db
-        .prepare(select.replace("%%JOINS%%", joins).replace("%%CLAUSE%%", clauses.join(" AND ")).replace("%%ORDER%%", order))
+        .prepare(
+          select
+            .replace("%%JOINS%%", joins)
+            .replace("%%CLAUSE%%", clauses.join(" AND "))
+            .replace("%%ORDER%%", order),
+        )
         .all(...params, cap) as Array<Record<string, unknown>>;
 
     // Two candidate lists fused by reciprocal rank (plan §3.10): a lexical
@@ -1133,7 +1157,10 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     const demote = !input.includeStale && input.rankCodeChanged !== false;
     const items = reciprocalRankFusion([lexical, exact], (row) => String(row.id))
       .slice(0, demote ? limit + CODE_CHANGED_RANK_PENALTY : limit)
-      .map(({ row }) => ({ ...mapItem(row, this.checkoutDir), excerpt: contentExcerpt(row.content) }));
+      .map(({ row }) => ({
+        ...mapItem(row, this.checkoutDir),
+        excerpt: contentExcerpt(row.content),
+      }));
     return (demote ? demoteChanged(items) : items).slice(0, limit);
   }
 
@@ -1205,7 +1232,9 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     // Anchors hash the working tree, which may move between replays of one
     // operation. expectedRevision is a precondition, not content: the hosted
     // path sets its own when mirroring, and a retry must still match.
-    return this.withOperation(input.operationId, reviseHashed(input), () => this.reviseUncached(input));
+    return this.withOperation(input.operationId, reviseHashed(input), () =>
+      this.reviseUncached(input),
+    );
   }
 
   /**
@@ -1219,7 +1248,13 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       .prepare(
         "INSERT OR IGNORE INTO knowledge_operations (operation_id, workspace_id, payload_hash, result_json, created_at) VALUES (?, ?, ?, ?, ?)",
       )
-      .run(input.operationId, this.workspaceId, payloadHash(reviseHashed(input)), JSON.stringify(result), nowIso());
+      .run(
+        input.operationId,
+        this.workspaceId,
+        payloadHash(reviseHashed(input)),
+        JSON.stringify(result),
+        nowIso(),
+      );
   }
 
   private async reviseUncached(input: ReviseKnowledgeInput): Promise<KnowledgeRevisionResult> {
@@ -1260,7 +1295,9 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
             sourceRef,
             sourceDigest,
             sourceValidity: input.sourceValidity ?? "unknown",
-            details: resolvedEvidence ? { capture: "revision", evidence: resolvedEvidence.evidence } : { capture: "revision" },
+            details: resolvedEvidence
+              ? { capture: "revision", evidence: resolvedEvidence.evidence }
+              : { capture: "revision" },
             provenance: input.provenance ?? {},
           },
         ];
@@ -1582,7 +1619,9 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
   bindRemoteWorkspace(account: string, remoteWorkspace: string): boolean {
     const bind = this.db.transaction(() => {
       const row = this.db
-        .prepare("SELECT account, remote_workspace FROM knowledge_sync_state WHERE workspace_id = ?")
+        .prepare(
+          "SELECT account, remote_workspace FROM knowledge_sync_state WHERE workspace_id = ?",
+        )
         .get(this.workspaceId) as
         | { account: string | null; remote_workspace: string | null }
         | undefined;
@@ -1989,7 +2028,8 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
     await this.ready();
     // Without an explicit origin, an operation-ID capture derives a stable
     // one so an offline replay hashes the same payload as the first attempt.
-    const originId = input.originId ?? (input.operationId ? `op:${input.operationId}` : randomUUID());
+    const originId =
+      input.originId ?? (input.operationId ? `op:${input.operationId}` : randomUUID());
     const payload = {
       ...input,
       originId,
@@ -2123,7 +2163,8 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         codeAnchors,
         codeChanged: true,
         stale: true,
-        reuseRecommendation: item.reuseRecommendation === "reuse" ? "candidate" : item.reuseRecommendation,
+        reuseRecommendation:
+          item.reuseRecommendation === "reuse" ? "candidate" : item.reuseRecommendation,
       };
     });
   }
@@ -2227,7 +2268,9 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       // cursor explicitly. The cursor covers the whole workspace, so the feed
       // is never filtered by repository: a filtered page would move the cursor
       // past other repositories' notes. Reads filter locally.
-      cursor: input.cursor ?? (this.mirror.lastSyncSeq() > 0 ? String(this.mirror.lastSyncSeq()) : undefined),
+      cursor:
+        input.cursor ??
+        (this.mirror.lastSyncSeq() > 0 ? String(this.mirror.lastSyncSeq()) : undefined),
       limit: input.limit ?? 50,
     });
     this.confirmWorkspace(result.workspaceId);

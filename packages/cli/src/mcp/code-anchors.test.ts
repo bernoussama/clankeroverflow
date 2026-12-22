@@ -19,17 +19,28 @@ import { afterEach, describe, expect, test } from "vitest";
 import { searchLayers } from "../memory/layers";
 import { promoteNotes } from "../memory/promote";
 import { LocalKnowledgeBackend } from "./knowledge";
-import { anchorFiles, anchorsChanged, demoteChanged, parseAnchors, remoteIdentity } from "./code-anchors";
+import {
+  anchorFiles,
+  anchorsChanged,
+  demoteChanged,
+  parseAnchors,
+  remoteIdentity,
+} from "./code-anchors";
 
 const directories: string[] = [];
 afterEach(() => {
-  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
 });
 
 const git = (repo: string, ...args: string[]) =>
-  execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
-    stdio: "ignore",
-  });
+  execFileSync(
+    "git",
+    ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+    {
+      stdio: "ignore",
+    },
+  );
 
 /**
  * A git repo with src/db.ts committed and an origin remote (so it has a
@@ -61,7 +72,14 @@ describe("anchorFiles / anchorsChanged", () => {
     const { repo, data, identity } = setup();
     writeFileSync(join(data, "outside.ts"), "x");
     const anchors = anchorFiles(
-      ["src/db.ts", "src/missing.ts", "src/db.ts", "../outside.ts", join(data, "outside.ts"), "src"],
+      [
+        "src/db.ts",
+        "src/missing.ts",
+        "src/db.ts",
+        "../outside.ts",
+        join(data, "outside.ts"),
+        "src",
+      ],
       repo,
     );
     // No machine path anywhere: repository identity plus a repo-relative path.
@@ -113,7 +131,13 @@ describe("anchorFiles / anchorsChanged", () => {
     const { repo, data, origin, file } = setup();
     const other = join(data, "machine-b");
     execFileSync("git", ["clone", "-q", repo, other]);
-    git(other, "remote", "set-url", "origin", origin.replace("https://github.com/", "git@github.com:"));
+    git(
+      other,
+      "remote",
+      "set-url",
+      "origin",
+      origin.replace("https://github.com/", "git@github.com:"),
+    );
     const anchors = anchorFiles([file], repo);
     expect(anchorsChanged(anchors, other)).toBe(false);
     writeFileSync(join(other, "src", "db.ts"), "export const pool = 99;\n");
@@ -149,7 +173,14 @@ describe("anchorFiles / anchorsChanged", () => {
 
   test("a changed hit loses three places; fresh hits win ties", () => {
     const hit = (id: string, codeChanged = false) => ({ id, codeChanged });
-    const ranked = demoteChanged([hit("c", true), hit("f1"), hit("f2"), hit("f3"), hit("f4"), hit("f5")]);
+    const ranked = demoteChanged([
+      hit("c", true),
+      hit("f1"),
+      hit("f2"),
+      hit("f3"),
+      hit("f4"),
+      hit("f5"),
+    ]);
     expect(ranked.map((h) => h.id)).toEqual(["f1", "f2", "f3", "c", "f4", "f5"]);
   });
 
@@ -185,7 +216,9 @@ describe("code-anchored notes in the local store", () => {
     const { repo, file, dbPath } = setup();
     const store = new LocalKnowledgeBackend({ dbPath, checkoutDir: repo });
     // The anchored note matches "pool" more strongly, so it ranks first while fresh.
-    const anchored = await store.remember(fix("Pool exhaustion: pool size fix", anchorFiles([file], repo)));
+    const anchored = await store.remember(
+      fix("Pool exhaustion: pool size fix", anchorFiles([file], repo)),
+    );
     const plain = await store.remember(fix("Exhaustion note"));
     const hits = async () => (await store.search({ query: "pool", limit: 5 })).map((i) => i.id);
     expect(await hits()).toEqual([anchored.id, plain.id]);
@@ -196,7 +229,9 @@ describe("code-anchored notes in the local store", () => {
     expect((await store.search({ query: "pool", limit: 1 })).map((i) => i.id)).toEqual([plain.id]);
     expect(store.listForIndex({ limit: 10 }).map((i) => i.id)).toEqual([plain.id]);
     // include_stale ranks by relevance alone.
-    expect((await store.search({ query: "pool", limit: 5, includeStale: true }))[0]!.id).toBe(anchored.id);
+    expect((await store.search({ query: "pool", limit: 5, includeStale: true }))[0]!.id).toBe(
+      anchored.id,
+    );
 
     writeFileSync(file, "export const pool = 10;\n");
     expect(await hits()).toEqual([anchored.id, plain.id]);
@@ -205,7 +240,11 @@ describe("code-anchored notes in the local store", () => {
 
   test("a verified fix whose code changed is recommended as a candidate, not for reuse", async () => {
     const { repo, file, dbPath } = setup();
-    const store = new LocalKnowledgeBackend({ dbPath, installationId: "agent-a", checkoutDir: repo });
+    const store = new LocalKnowledgeBackend({
+      dbPath,
+      installationId: "agent-a",
+      checkoutDir: repo,
+    });
     const note = await store.remember(fix("Pool fix", anchorFiles([file], repo)));
     await store.recordUse({
       knowledgeId: note.id,
@@ -218,7 +257,11 @@ describe("code-anchored notes in the local store", () => {
     const item = async () => (await store.get(note.id, false)).item;
     expect(await item()).toMatchObject({ status: "verified", reuseRecommendation: "reuse" });
     writeFileSync(file, "export const pool = 50;\n");
-    expect(await item()).toMatchObject({ status: "verified", codeChanged: true, reuseRecommendation: "candidate" });
+    expect(await item()).toMatchObject({
+      status: "verified",
+      codeChanged: true,
+      reuseRecommendation: "candidate",
+    });
     store.close();
   });
 
@@ -231,7 +274,10 @@ describe("code-anchored notes in the local store", () => {
 
     await store.revise({ id: note.id, ...fix("Pool exhaustion fix, reworded") });
     expect(await changed()).toBe(true);
-    await store.revise({ id: note.id, ...fix("Pool exhaustion fix, reworded", anchorFiles([file], repo)) });
+    await store.revise({
+      id: note.id,
+      ...fix("Pool exhaustion fix, reworded", anchorFiles([file], repo)),
+    });
     expect(await changed()).toBe(false);
     writeFileSync(file, "export const pool = 60;\n");
     await store.revise({ id: note.id, ...fix("Pool exhaustion fix, reworded", []) });
@@ -249,9 +295,15 @@ describe("code-anchored notes in the local store", () => {
   test("a replayed operation with the file edited in between returns the first result", async () => {
     const { repo, file, dbPath } = setup();
     const store = new LocalKnowledgeBackend({ dbPath, checkoutDir: repo });
-    const first = await store.remember({ ...fix("Pool fix", anchorFiles([file], repo)), operationId: "op-12345678" });
+    const first = await store.remember({
+      ...fix("Pool fix", anchorFiles([file], repo)),
+      operationId: "op-12345678",
+    });
     writeFileSync(file, "export const pool = 50;\n");
-    const replay = await store.remember({ ...fix("Pool fix", anchorFiles([file], repo)), operationId: "op-12345678" });
+    const replay = await store.remember({
+      ...fix("Pool fix", anchorFiles([file], repo)),
+      operationId: "op-12345678",
+    });
     expect(replay.id).toBe(first.id);
     store.close();
   });
@@ -259,7 +311,10 @@ describe("code-anchored notes in the local store", () => {
   test("layered search applies the penalty once across stores", async () => {
     const { repo, data, file, dbPath } = setup();
     const team = new LocalKnowledgeBackend({ dbPath, checkoutDir: repo });
-    const personal = new LocalKnowledgeBackend({ dbPath: join(data, "personal.sqlite"), checkoutDir: repo });
+    const personal = new LocalKnowledgeBackend({
+      dbPath: join(data, "personal.sqlite"),
+      checkoutDir: repo,
+    });
     await team.remember(fix("Pool exhaustion: pool size fix", anchorFiles([file], repo)));
     const fresh = await personal.remember({
       ...fix("Pool note"),
@@ -274,8 +329,14 @@ describe("code-anchored notes in the local store", () => {
   });
   test("promoting a personal fix carries its anchors, so the team note expires the same way", async () => {
     const { repo, data, file } = setup();
-    const personal = new LocalKnowledgeBackend({ dbPath: join(data, "personal.sqlite"), checkoutDir: repo });
-    const team = new LocalKnowledgeBackend({ dbPath: join(data, "team.sqlite"), checkoutDir: repo });
+    const personal = new LocalKnowledgeBackend({
+      dbPath: join(data, "personal.sqlite"),
+      checkoutDir: repo,
+    });
+    const team = new LocalKnowledgeBackend({
+      dbPath: join(data, "team.sqlite"),
+      checkoutDir: repo,
+    });
     const note = await personal.remember(fix("Pool exhaustion fix", anchorFiles([file], repo)));
     const [outcome] = await promoteNotes({ personal, team, ids: [note.id] });
     expect(outcome).toMatchObject({ ok: true });

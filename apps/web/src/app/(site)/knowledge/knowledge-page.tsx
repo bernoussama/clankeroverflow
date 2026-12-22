@@ -53,7 +53,8 @@ export default function KnowledgePage() {
       const results = (await trpcClient.knowledge.search.query({
         query: activeQuery,
         limit: 50,
-        kind: kind === "all" ? undefined : (kind as "fix" | "fact" | "decision" | "runbook" | "entity"),
+        kind:
+          kind === "all" ? undefined : (kind as "fix" | "fact" | "decision" | "runbook" | "entity"),
       })) as KnowledgeItem[];
       return results;
     },
@@ -62,8 +63,7 @@ export default function KnowledgePage() {
 
   const detail = useQuery({
     queryKey: ["knowledge", "get", selectedId],
-    queryFn: async () =>
-      trpcClient.knowledge.get.query({ id: selectedId!, includeHistory: false }),
+    queryFn: async () => trpcClient.knowledge.get.query({ id: selectedId!, includeHistory: false }),
     enabled: Boolean(selectedId),
   });
 
@@ -72,8 +72,7 @@ export default function KnowledgePage() {
   };
 
   const retractMutation = useMutation({
-    mutationFn: async (id: string) =>
-      trpcClient.knowledge.retract.mutate({ knowledgeId: id }),
+    mutationFn: async (id: string) => trpcClient.knowledge.retract.mutate({ knowledgeId: id }),
     onSuccess: () => {
       invalidate();
       setSelectedId(null);
@@ -154,8 +153,7 @@ export default function KnowledgePage() {
                     </span>
                   </div>
                   <div className="mt-1 text-xs opacity-60">
-                    {item.kind} · {item.status} · rev {item.currentRevision} ·{" "}
-                    {item.scope}
+                    {item.kind} · {item.status} · rev {item.currentRevision} · {item.scope}
                     {item.repositoryId ? ` (${item.repositoryId})` : ""}
                     {item.stale ? " · stale" : ""}
                   </div>
@@ -195,9 +193,7 @@ export default function KnowledgePage() {
                 </button>
               </div>
             </div>
-            {detailData.item.summary && (
-              <p className="mt-3 text-sm">{detailData.item.summary}</p>
-            )}
+            {detailData.item.summary && <p className="mt-3 text-sm">{detailData.item.summary}</p>}
             <pre className="mt-3 max-h-64 overflow-auto rounded-md bg-black/5 p-3 text-xs">
               {JSON.stringify(detailData.revision.content, null, 2)}
             </pre>

@@ -194,11 +194,18 @@ describe("knowledge operation idempotency", () => {
       installationId: "installation-a",
       workspaceId: "workspace-a",
     } as never);
-    const anchor = (sha: string) => ({ repo: "github.com/acme/app", path: "src/db.ts", sha256: sha.repeat(64) });
+    const anchor = (sha: string) => ({
+      repo: "github.com/acme/app",
+      path: "src/db.ts",
+      sha256: sha.repeat(64),
+    });
 
     state.operationIdFilter = "op_remember_0001";
     const first = await caller.knowledge.remember({ ...rememberInput, codeAnchors: [anchor("a")] });
-    const stored = inserts.find((entry) => entry.table === "knowledge")!.values as Record<string, unknown>;
+    const stored = inserts.find((entry) => entry.table === "knowledge")!.values as Record<
+      string,
+      unknown
+    >;
     expect(stored.codeAnchors).toEqual([anchor("a")]);
     // A retry after the file moved on hashes differently; it is still the same operation.
     await expect(

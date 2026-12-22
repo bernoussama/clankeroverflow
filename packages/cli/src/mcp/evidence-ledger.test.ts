@@ -144,7 +144,9 @@ describe("evidence ledger and collector", () => {
     });
 
     // Age both past the retention window and purge: the referenced one stays.
-    const db = local as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): unknown } } };
+    const db = local as unknown as {
+      db: { prepare(sql: string): { run(...args: unknown[]): unknown } };
+    };
     db.db
       .prepare("UPDATE evidence_ledger SET created_at = ? WHERE id = ? OR id = ?")
       .run("2020-01-01T00:00:00Z", event.id, orphan.id);

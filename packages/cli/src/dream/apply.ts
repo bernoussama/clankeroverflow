@@ -89,7 +89,8 @@ export function editedPaths(message: Pick<BatchMessage, "kind" | "toolName" | "t
       // A path cut by the cap is not usable.
     }
   }
-  for (const m of message.text.matchAll(/^\*\*\* (?:Update File|Add File|Move to): (.+)$/gm)) out.push(m[1]!.trim());
+  for (const m of message.text.matchAll(/^\*\*\* (?:Update File|Add File|Move to): (.+)$/gm))
+    out.push(m[1]!.trim());
   return out;
 }
 
@@ -259,10 +260,10 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
           id: stored.id,
           kind: op.kind,
           title: op.title,
-          content: (typeof storedContent === "string" ? storedContent : JSON.stringify(storedContent)).slice(
-            0,
-            NOTE_CONTENT_CHARS,
-          ),
+          content: (typeof storedContent === "string"
+            ? storedContent
+            : JSON.stringify(storedContent)
+          ).slice(0, NOTE_CONTENT_CHARS),
           revision: stored.revision,
         };
         byId.set(tracked.id, tracked);

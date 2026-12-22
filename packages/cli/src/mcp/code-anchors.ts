@@ -19,7 +19,10 @@ const MAX_CACHED_HASHES = 10_000;
 function git(dir: string, args: string[]): string | null {
   try {
     return (
-      execFileSync("git", ["-C", dir, ...args], { stdio: ["ignore", "pipe", "ignore"], timeout: 5000 })
+      execFileSync("git", ["-C", dir, ...args], {
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5000,
+      })
         .toString()
         .trim() || null
     );
@@ -42,7 +45,10 @@ const DEFAULT_PORT: Record<string, string> = {
 
 function identity(host: string, port: string, path: string): string | null {
   const h = host.toLowerCase();
-  const p = path.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "");
+  const p = path
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "");
   if (!h || !p) return null;
   const id = `${h}${port ? `:${port}` : ""}/${CASE_INSENSITIVE_HOSTS.has(h) ? p.toLowerCase() : p}`;
   return /^[a-z0-9.-]+(?::\d{1,5})?(?:\/[A-Za-z0-9._~+-]+)+$/.test(id) ? id : null;
@@ -56,7 +62,8 @@ function identity(host: string, port: string, path: string): string | null {
  */
 export function remoteIdentity(url: string): string | null {
   const trimmed = url.trim().replace(/\/+$/, "");
-  if (/^[A-Za-z]:[\\/]/.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("\\")) return null;
+  if (/^[A-Za-z]:[\\/]/.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("\\"))
+    return null;
   if (/^file:/i.test(trimmed)) return null;
   // scp-like `[user@]host:path` (a one-letter "host" would be a Windows drive).
   const scp = /^(?:[^@/\s]+@)?([^:/\s]{2,}):(?!\/\/)(.+)$/.exec(trimmed);
@@ -143,7 +150,13 @@ function hashFile(path: string): string | null {
   // granularity could change again invisibly, so do not cache it yet.
   if (Date.now() - Math.max(stat.ctimeMs, stat.mtimeMs) > 2000) {
     if (hashes.size >= MAX_CACHED_HASHES) hashes.clear();
-    hashes.set(path, { ino: stat.ino, ctimeMs: stat.ctimeMs, mtimeMs: stat.mtimeMs, size: stat.size, sha256 });
+    hashes.set(path, {
+      ino: stat.ino,
+      ctimeMs: stat.ctimeMs,
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      sha256,
+    });
   }
   return sha256;
 }
@@ -225,7 +238,10 @@ export const CODE_CHANGED_RANK_PENALTY = 3;
 /** Re-rank `items` (best first) with the code-changed penalty; stable, fresh first on ties. */
 export function demoteChanged<T extends { codeChanged?: boolean }>(items: readonly T[]): T[] {
   return items
-    .map((item, index) => ({ item, at: index + (item.codeChanged ? CODE_CHANGED_RANK_PENALTY : 0) }))
+    .map((item, index) => ({
+      item,
+      at: index + (item.codeChanged ? CODE_CHANGED_RANK_PENALTY : 0),
+    }))
     .sort((a, b) => a.at - b.at || Number(!!a.item.codeChanged) - Number(!!b.item.codeChanged))
     .map((entry) => entry.item);
 }

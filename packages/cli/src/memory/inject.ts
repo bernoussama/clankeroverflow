@@ -60,7 +60,9 @@ export function dropChangedNotes(text: string, dbPath: string, cwd: string): str
       )
       .all(JSON.stringify(ids)) as Array<{ id: string; code_anchors: string }>;
     const changed = new Set(
-      rows.filter((row) => anchorsChanged(parseAnchors(row.code_anchors), cwd)).map((row) => row.id),
+      rows
+        .filter((row) => anchorsChanged(parseAnchors(row.code_anchors), cwd))
+        .map((row) => row.id),
     );
     if (changed.size === 0) return text;
     return lines
@@ -96,7 +98,11 @@ export function readMemoryContext(
     ["team", teamDbPath ? dropChangedNotes(team, teamDbPath, cwd) : team],
     [
       "personal",
-      dropChangedNotes(read(memoryIndexPath(home, repo, "personal")), personalKnowledgeDbPath(home), cwd),
+      dropChangedNotes(
+        read(memoryIndexPath(home, repo, "personal")),
+        personalKnowledgeDbPath(home),
+        cwd,
+      ),
     ],
   ];
   const present = sections.filter(([, text]) => text);

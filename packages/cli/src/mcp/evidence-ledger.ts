@@ -133,7 +133,11 @@ export function recentEvidenceIdsForSession(
   try {
     const db = openLocalDb(dbPath);
     try {
-      if (!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='evidence_ledger'").get()) {
+      if (
+        !db
+          .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='evidence_ledger'")
+          .get()
+      ) {
         return [];
       }
       const rows = db

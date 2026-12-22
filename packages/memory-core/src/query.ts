@@ -5,7 +5,10 @@
  */
 
 export function normalizeQueryText(query: string): string {
-  return query.normalize("NFKC").replace(/[\u2028\u2029]/g, " ").trim();
+  return query
+    .normalize("NFKC")
+    .replace(/[\u2028\u2029]/g, " ")
+    .trim();
 }
 
 export type QueryTerms = {

@@ -44,7 +44,12 @@ export function recommendReuse(input: RecommendationInput): RecommendationDecisi
   if (lifecycle === "disputed" || lifecycle === "retracted" || lifecycle === "superseded") {
     return "blocked";
   }
-  if (isStale({ sourceValidity: input.sourceValidity, sourceValidUntil: input.sourceValidUntil ?? null }, input.now)) {
+  if (
+    isStale(
+      { sourceValidity: input.sourceValidity, sourceValidUntil: input.sourceValidUntil ?? null },
+      input.now,
+    )
+  ) {
     return "blocked";
   }
   if (input.status === "verified") return "supported";
@@ -52,7 +57,9 @@ export function recommendReuse(input: RecommendationInput): RecommendationDecisi
   return "candidate";
 }
 
-export function recommend(input: RecommendationInput & { kind?: MemoryKind | "unknown" }): Recommendation {
+export function recommend(
+  input: RecommendationInput & { kind?: MemoryKind | "unknown" },
+): Recommendation {
   const decision = recommendReuse(input);
   const reasonCode: RecommendationReasonCode = (() => {
     if (input.incompatible) return "incompatible_environment";
@@ -81,11 +88,5 @@ export function recommend(input: RecommendationInput & { kind?: MemoryKind | "un
  * Reason a query matched, rendered the same way by every backend (plan
  * §3.7 "match reason").
  */
-export const MATCH_REASONS = [
-  "title",
-  "summary",
-  "content",
-  "identifier",
-  "alias",
-] as const;
+export const MATCH_REASONS = ["title", "summary", "content", "identifier", "alias"] as const;
 export type MatchReason = (typeof MATCH_REASONS)[number];

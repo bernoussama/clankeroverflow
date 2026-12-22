@@ -28,7 +28,9 @@ const BACKUP_SUFFIX = ".pre-fix-migration.bak";
 function solutionDigest(row: Record<string, unknown>): string {
   const source = String(row.verification ?? "");
   if (source.trim()) return excerptDigest(source);
-  return `sha256:${createHash("sha256").update(String(row.solution ?? "")).digest("hex")}`;
+  return `sha256:${createHash("sha256")
+    .update(String(row.solution ?? ""))
+    .digest("hex")}`;
 }
 
 /** Back up the database through the SQLite backup API before migrating. */
