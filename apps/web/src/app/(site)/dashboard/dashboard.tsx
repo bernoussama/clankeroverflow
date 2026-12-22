@@ -13,10 +13,13 @@ import {
   type CreatedApiKey,
 } from "@/lib/api-key-client";
 import { authClient } from "@/lib/auth-client";
+import { trpcClient } from "@/utils/trpc";
 import Loader from "@/components/loader";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
+
+import { WorkspaceCard } from "./workspace-card";
 
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Unknown error";
@@ -28,6 +31,7 @@ export default function Dashboard() {
   const [newKeyName, setNewKeyName] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [createdKey, setCreatedKey] = useState<CreatedApiKey | null>(null);
+  const [workspaceId, setWorkspaceId] = useState<string>();
   const queryClient = useQueryClient();
   const sessionUserId = session?.user?.id;
   const apiKeysQueryKey = ["apiKeys", "list", sessionUserId] as const;
@@ -64,11 +68,7 @@ export default function Dashboard() {
 
   const createMutation = useMutation({
     mutationFn: async ({ name }: { name: string }) =>
-      createdApiKeySchema.parse(
-        await authClient.apiKey.create({
-          name,
-        }),
-      ),
+      createdApiKeySchema.parse(await trpcClient.workspace.createKey.mutate({ name, workspaceId })),
     onSuccess: (data) => {
       queryClient.setQueryData<ApiKeyListItem[]>(apiKeysQueryKey, (current = []) => [
         {
@@ -159,6 +159,12 @@ export default function Dashboard() {
           <h1 className="page-title text-3xl sm:text-4xl">Welcome, {session.user.name}</h1>
         </div>
         <div className="space-y-8">
+          <WorkspaceCard
+            userId={session.user.id}
+            selected={workspaceId}
+            onSelect={setWorkspaceId}
+          />
+
           {/* API Keys Section */}
           <div className="dashboard-card">
             <div className="dashboard-card__header">
