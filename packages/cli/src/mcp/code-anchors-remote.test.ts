@@ -16,10 +16,24 @@ const server = {
   offline: false,
   /** Sync feed pages, served in order. */
   pages: [] as Array<{ items: Array<Record<string, unknown>>; hasMore: boolean }>,
+  /** The workspace each API key belongs to. */
+  workspaces: { test: "ws-1", rotated: "ws-1", other: "ws-2" } as Record<string, string>,
 };
 const down = () => {
   if (server.offline) throw new Error("fetch failed");
 };
+
+/** retract/delete: like the router, only a hosted id is found. */
+const withdraw = (op: string) => ({
+  mutate: async (input: Record<string, unknown>) => {
+    down();
+    server.calls.push({ op, input });
+    if (!["n1", "remote-1"].includes(String(input.knowledgeId))) {
+      throw new Error("Knowledge item not found");
+    }
+    return { id: input.knowledgeId };
+  },
+});
 
 const hostedNote = {
   workspaceId: "w",
@@ -39,8 +53,10 @@ const hostedNote = {
 };
 
 vi.mock("./trpc", () => ({
-  createTrpcClient: () => ({
+  createTrpcClient: ({ apiKey }: { apiKey: string }) => ({
     knowledge: {
+      retract: withdraw("retract"),
+      delete: withdraw("delete"),
       remember: {
         mutate: async (input: Record<string, unknown>) => {
           down();
@@ -96,7 +112,7 @@ vi.mock("./trpc", () => ({
           down();
           server.calls.push({ op: "sync", input });
           const page = server.pages.shift() ?? { items: [], hasMore: false };
-          return { ...page, nextCursor: undefined };
+          return { ...page, nextCursor: undefined, workspaceId: server.workspaces[apiKey] };
         },
       },
     },
@@ -329,19 +345,86 @@ test("a replayed hosted revision does not overwrite newer synced content", async
   backend.close?.();
 });
 
-test("a mirror bound to one API key is not used, queued into or synced under another", async () => {
+test("a mirror of one workspace is not used, queued into or synced with another workspace's key", async () => {
   const data = join(tempRoot(), "data");
-  // Offline, a write queued under key A binds the mirror to A.
+  await syncKnowledgeMirror(configAt(data));
   server.offline = true;
   const a = backendAt(data);
   await a.remember(fix);
   a.close?.();
   server.offline = false;
-  expect(() => createKnowledgeBackend(configAt(data, { apiKey: "other" }), "remote")).toThrow(
-    /another server or API key/,
-  );
-  await expect(syncKnowledgeMirror(configAt(data, { apiKey: "other" }))).rejects.toThrow(/another server or API key/);
-  expect(server.calls).toEqual([]);
+  server.calls.length = 0;
+
+  const other = configAt(data, { apiKey: "other" });
+  const backend = createKnowledgeBackend(other, "remote");
+  await expect(backend.remember(fix)).rejects.toThrow(/another server or workspace/);
+  await expect(backend.search({ query: "pool", limit: 1 })).rejects.toThrow(/another server or workspace/);
+  expect(() => backend.list!()).toThrow(/another API key/);
+  backend.close?.();
+  await expect(syncKnowledgeMirror(other)).rejects.toThrow(/another server or workspace/);
+  // The same workspace id on another server is another workspace.
+  await expect(
+    syncKnowledgeMirror(configAt(data, { apiKey: "rotated", serverUrl: "http://127.0.0.1:2" })),
+  ).rejects.toThrow(/another server or workspace/);
+  // Only the workspace check reached the server; nothing was published.
+  expect(server.calls.every((call) => call.op === "sync")).toBe(true);
+  const mirror = mirrorAt(data);
+  expect(mirror.listPending()).toHaveLength(1);
+  mirror.close();
+});
+
+test("a rotated key for the same workspace keeps the mirror and sends its queue", async () => {
+  const data = join(tempRoot(), "data");
+  await syncKnowledgeMirror(configAt(data));
+  server.offline = true;
+  const before = backendAt(data);
+  await before.remember(fix);
+  before.close?.();
+
+  const rotated = configAt(data, { apiKey: "rotated" });
+  // Unconfirmed while the server is unreachable: refuse, and queue nothing.
+  const backend = createKnowledgeBackend(rotated, "remote");
+  await expect(backend.remember(fix)).rejects.toThrow(/could not confirm/);
+  server.offline = false;
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_000);
+  expect(await backend.syncPending!()).toMatchObject({ synced: 1, remaining: 0 });
+  expect(backend.list!()).toHaveLength(1);
+  backend.close?.();
+});
+
+test.each(["retract", "delete"] as const)("%s by the listed id reaches the server", async (op) => {
+  const data = join(tempRoot(), "data");
+  server.pages = [{ items: [feedNote("n1", 1)], hasMore: false }];
+  await syncKnowledgeMirror(configAt(data));
+  const backend = backendAt(data);
+  const listed = backend.list!()[0]!.id;
+  expect(listed).not.toBe("n1");
+
+  // Unreachable: an error, and the note is still here to retry.
+  server.offline = true;
+  await expect(backend[op](listed)).rejects.toThrow(/nothing changed: fetch failed/);
+  expect(backend.list!()).toHaveLength(1);
+
+  server.offline = false;
+  await backend[op](listed);
+  expect(server.calls.find((call) => call.op === op)!.input.knowledgeId).toBe("n1");
+  expect(backend.list!()).toEqual([]);
+  // A note found by search but not mirrored here is withdrawn all the same.
+  await expect(backend[op]("remote-1")).resolves.toMatchObject({ id: "remote-1" });
+  backend.close?.();
+});
+
+test.each(["retract", "delete"] as const)("%s of a note still queued offline never publishes it", async (op) => {
+  const data = join(tempRoot(), "data");
+  server.offline = true;
+  const backend = backendAt(data);
+  const { id } = await backend.remember(fix);
+  await backend[op](id);
+  const mirror = mirrorAt(data);
+  expect(mirror.listPending()).toEqual([]);
+  mirror.close();
+  expect(backend.list!()).toEqual([]);
+  backend.close?.();
 });
 
 test("opening a synced note by its mirror id asks the server for its remote id", async () => {

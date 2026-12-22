@@ -1230,6 +1230,8 @@ export const knowledgeRouter = router({
       items: visibleRows.map(compactKnowledge),
       nextCursor,
       hasMore,
+      // Lets a client tell a rotated key from a key for another workspace.
+      workspaceId,
     };
   }),
 

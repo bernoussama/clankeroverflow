@@ -94,7 +94,7 @@ export async function syncKnowledgeMirror(
   config: ServerConfig,
 ): Promise<{ pushed: number; remaining: number; pulled: number } | null> {
   if (config.mode !== "remote" || !config.apiKey) return null;
-  // Throws KnowledgeAccountMismatchError when the mirror belongs to another account.
+  // Every call throws KnowledgeAccountMismatchError when the mirror belongs to another workspace.
   const backend = createKnowledgeBackend(config, "remote");
   try {
     const outbox = (await backend.syncPending?.()) ?? { synced: 0, remaining: 0 };

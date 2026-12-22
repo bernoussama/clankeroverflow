@@ -373,6 +373,8 @@ function initializeKnowledgeSchema(db: LocalDb) {
   addColumn(db, "knowledge", "code_anchors", "TEXT NOT NULL DEFAULT '[]'");
   // Fingerprint of the server and credential a remote mirror belongs to.
   addColumn(db, "knowledge_sync_state", "account", "TEXT");
+  // Server URL and the workspace id it reported; outlives key rotation.
+  addColumn(db, "knowledge_sync_state", "remote_workspace", "TEXT");
 }
 
 

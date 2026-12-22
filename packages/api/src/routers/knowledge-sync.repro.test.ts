@@ -58,6 +58,24 @@ describe("knowledge sync defect reproductions", () => {
     expect(cursor.includes("|")).toBe(true);
   });
 
+  test("an empty page still names the workspace the credential reached", async () => {
+    const chain: Record<string, unknown> = { limit: async () => [] };
+    for (const step of ["from", "where", "orderBy"]) chain[step] = () => chain;
+    const caller = createCaller({
+      auth: null,
+      db: { select: () => chain },
+      session: null,
+      apiKey: { id: "installation-a", referenceId: "user-a" },
+      installationId: "installation-a",
+      workspaceId: "workspace-a",
+    } as never);
+    await expect(caller.knowledge.sync({ limit: 1 })).resolves.toMatchObject({
+      items: [],
+      hasMore: false,
+      workspaceId: "workspace-a",
+    });
+  });
+
   test(
     "deleted items serve no content: get rejects with NOT_FOUND once the tombstone lands",
     async () => {
