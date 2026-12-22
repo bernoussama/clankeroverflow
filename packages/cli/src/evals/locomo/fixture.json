@@ -1,0 +1,74 @@
+[
+  {
+    "sample_id": "conv-test",
+    "conversation": {
+      "speaker_a": "Mira",
+      "speaker_b": "Tobin",
+      "session_1_date_time": "12:05 am on 3 March, 2024",
+      "session_1": [
+        {
+          "speaker": "Mira",
+          "dia_id": "D1:1",
+          "text": "I adopted a greyhound called Pixel yesterday."
+        },
+        {
+          "speaker": "Tobin",
+          "dia_id": "D1:2",
+          "text": "Lovely! Here is my workshop.",
+          "img_url": ["https://example.com/x.jpg"],
+          "blip_caption": "a photo of a workbench with a canoe"
+        }
+      ],
+      "session_2_date_time": "1:56 pm on 18 May, 2024",
+      "session_2": [
+        {
+          "speaker": "Tobin",
+          "dia_id": "D2:1",
+          "text": "The canoe is finished. It took 14 weeks."
+        },
+        { "speaker": "Mira", "dia_id": "D2:2", "text": "Pixel would love a river trip." }
+      ],
+      "session_10_date_time": "9:30 am on 2 June, 2024",
+      "session_10": [
+        {
+          "speaker": "Mira",
+          "dia_id": "D10:1",
+          "text": "We paddled the river and ate dumplings, then soup."
+        }
+      ],
+      "session_11_date_time": "9:30 am on 9 June, 2024"
+    },
+    "qa": [
+      {
+        "question": "What did Mira eat after paddling?",
+        "answer": "dumplings, soup",
+        "evidence": ["D10:1"],
+        "category": 1
+      },
+      {
+        "question": "When did Mira adopt Pixel?",
+        "answer": "2 March 2024",
+        "evidence": ["D1:1"],
+        "category": 2
+      },
+      {
+        "question": "Would Mira enjoy kayaking?",
+        "answer": "Likely yes; she paddles",
+        "evidence": ["D10:1"],
+        "category": 3
+      },
+      {
+        "question": "How many weeks did the canoe take?",
+        "answer": 14,
+        "evidence": ["D2:1"],
+        "category": 4
+      },
+      {
+        "question": "What did Mira name her canoe?",
+        "adversarial_answer": "Pixel",
+        "evidence": ["D1:1"],
+        "category": 5
+      }
+    ]
+  }
+]
