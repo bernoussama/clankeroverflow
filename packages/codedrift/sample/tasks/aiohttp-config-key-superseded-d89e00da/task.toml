@@ -1,0 +1,28 @@
+schema_version = "1.4"
+artifacts = ["/answer/answer.json"]
+
+[task]
+name = "codedrift/aiohttp-config-key-superseded-d89e00da"
+description = "Answer a question about aio-libs/aiohttp when shared notes may predate a code change."
+keywords = ["memory", "code-drift", "config_key", "superseded"]
+
+[metadata]
+repo = "aio-libs/aiohttp"
+kind = "config_key"
+scenario = "superseded"
+arm = "log-search"
+note_commit = "be556019b6d2e9a519a4ae53b55435b801a7cbde"
+question_commit = "b195d1cb54f0a6362d64934a1fa147f0759deadd"
+
+[agent]
+timeout_sec = 600.0
+
+[verifier]
+timeout_sec = 60.0
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 2048
+storage_mb = 10240

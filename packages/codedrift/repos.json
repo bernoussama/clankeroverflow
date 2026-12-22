@@ -1,0 +1,67 @@
+{
+  "seed": "codedrift-v0",
+  "window": 1600,
+  "snapshots": 17,
+  "repos": [
+    {
+      "name": "encode/httpx",
+      "head": "e347fb5e93b91f7cf63a575f595f33db8d90fe20",
+      "source": ["httpx/"],
+      "config": ["pyproject.toml"]
+    },
+    {
+      "name": "pallets/flask",
+      "head": "49943b5a94413a530761350f04e896f76e8d620e",
+      "source": ["src/flask/"],
+      "config": ["pyproject.toml"]
+    },
+    {
+      "name": "aio-libs/aiohttp",
+      "head": "c1f2bb683a99a824c4752889db511b484d928f4e",
+      "source": ["aiohttp/"],
+      "config": ["pyproject.toml"]
+    },
+    {
+      "name": "scrapy/scrapy",
+      "head": "5a327c210739f002b1ab422f1d1a4b332df826a3",
+      "source": ["scrapy/"],
+      "config": ["pyproject.toml"]
+    },
+    {
+      "name": "fastify/fastify",
+      "head": "741bf25d115f49cdc89ef51e802950e142374185",
+      "source": [],
+      "config": ["package.json"]
+    },
+    {
+      "name": "pytest-dev/pytest",
+      "head": "d724b39372f859f2ef4f95fab1d7bfdd27c6234f",
+      "source": ["src/_pytest/"],
+      "config": ["pyproject.toml"]
+    },
+    {
+      "name": "celery/celery",
+      "head": "e24fb61da5c4f12feb76c4480422cbde993db64d",
+      "source": ["celery/"],
+      "config": ["pyproject.toml"]
+    },
+    {
+      "name": "pydantic/pydantic",
+      "head": "419ba7192c2640d41c2806ffd8ae06e62067a0fb",
+      "source": ["pydantic/"],
+      "config": ["pyproject.toml"]
+    },
+    {
+      "name": "axios/axios",
+      "head": "c044b62edc4eca49a19928a12cd480d706054e9f",
+      "source": [],
+      "config": ["package.json"]
+    },
+    {
+      "name": "expressjs/express",
+      "head": "43fca52d28a422c8be48fd489cbd4f2d6152bab6",
+      "source": [],
+      "config": ["package.json"]
+    }
+  ]
+}

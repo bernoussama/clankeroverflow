@@ -1,0 +1,28 @@
+schema_version = "1.4"
+artifacts = ["/answer/answer.json"]
+
+[task]
+name = "codedrift/httpx-file-location-superseded-a40f11b8"
+description = "Answer a question about encode/httpx when shared notes may predate a code change."
+keywords = ["memory", "code-drift", "file_location", "superseded"]
+
+[metadata]
+repo = "encode/httpx"
+kind = "file_location"
+scenario = "superseded"
+arm = "log-search"
+note_commit = "f7c5378ebde892cce459dd05ccd23369c5ecacf1"
+question_commit = "c0554e96d912944c51eb5d717944d37d884f4763"
+
+[agent]
+timeout_sec = 600.0
+
+[verifier]
+timeout_sec = 60.0
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 2048
+storage_mb = 10240

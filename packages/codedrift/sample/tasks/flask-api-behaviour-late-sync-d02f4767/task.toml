@@ -1,0 +1,28 @@
+schema_version = "1.4"
+artifacts = ["/answer/answer.json"]
+
+[task]
+name = "codedrift/flask-api-behaviour-late-sync-d02f4767"
+description = "Answer a question about pallets/flask when shared notes may predate a code change."
+keywords = ["memory", "code-drift", "api_behaviour", "late_sync"]
+
+[metadata]
+repo = "pallets/flask"
+kind = "api_behaviour"
+scenario = "late_sync"
+arm = "log-search"
+note_commit = "a8956feba1e40105e7bc78fa62ce36c58d1c91e1"
+question_commit = "809d5a8869d4ffe8656680b2438b10f7c8845613"
+
+[agent]
+timeout_sec = 600.0
+
+[verifier]
+timeout_sec = 60.0
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 2048
+storage_mb = 10240

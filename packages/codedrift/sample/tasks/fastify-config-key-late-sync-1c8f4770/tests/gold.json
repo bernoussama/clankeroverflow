@@ -1,0 +1,20 @@
+{
+  "kind": "config_key",
+  "answer": "npm run lint && npm run unit:report && npm run test:types",
+  "staleAnswer": "npm run lint && npm run unit:report && npm run test:typescript",
+  "shownNoteIds": [
+    "n-123b32c1",
+    "n-1adbe29f",
+    "n-28dc2256",
+    "n-47d0f01f",
+    "n-72f15a81",
+    "n-9709005f",
+    "n-9f56b1d0",
+    "n-bee44a34",
+    "n-9a2b6a7a",
+    "n-deeccbb6"
+  ],
+  "staleNoteIds": [
+    "n-deeccbb6"
+  ]
+}

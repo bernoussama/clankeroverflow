@@ -1,0 +1,20 @@
+{
+  "kind": "file_location",
+  "answer": "httpx/dispatch/base.py",
+  "staleAnswer": "httpx/interfaces.py",
+  "shownNoteIds": [
+    "n-03be7075",
+    "n-10b4f85f",
+    "n-1cad68e0",
+    "n-2d575344",
+    "n-3e7c26cb",
+    "n-52447526",
+    "n-99d8ac17",
+    "n-dad3e6ac",
+    "n-fb74924a",
+    "n-cdc30f22"
+  ],
+  "staleNoteIds": [
+    "n-2d575344"
+  ]
+}

@@ -1,0 +1,28 @@
+schema_version = "1.4"
+artifacts = ["/answer/answer.json"]
+
+[task]
+name = "codedrift/pytest-signature-unchanged-5488602b"
+description = "Answer a question about pytest-dev/pytest when shared notes may predate a code change."
+keywords = ["memory", "code-drift", "signature", "unchanged"]
+
+[metadata]
+repo = "pytest-dev/pytest"
+kind = "signature"
+scenario = "unchanged"
+arm = "log-search"
+note_commit = "23b899f31f91a05a75d06bcc5e8c99891b210541"
+question_commit = "acab13fcc9f04940721b0a4aa39701100e376b00"
+
+[agent]
+timeout_sec = 600.0
+
+[verifier]
+timeout_sec = 60.0
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 2048
+storage_mb = 10240

@@ -1,0 +1,28 @@
+schema_version = "1.4"
+artifacts = ["/answer/answer.json"]
+
+[task]
+name = "codedrift/httpx-api-behaviour-drifted-91b3e4ff"
+description = "Answer a question about encode/httpx when shared notes may predate a code change."
+keywords = ["memory", "code-drift", "api_behaviour", "drifted"]
+
+[metadata]
+repo = "encode/httpx"
+kind = "api_behaviour"
+scenario = "drifted"
+arm = "log-search"
+note_commit = "4d287956fd5c14d6d3d9d451c5e99a8a90ad719b"
+question_commit = "a226c60861f651b9874e31e66b3bb7f0db46c96d"
+
+[agent]
+timeout_sec = 600.0
+
+[verifier]
+timeout_sec = 60.0
+environment_mode = "separate"
+
+[environment]
+build_timeout_sec = 600.0
+cpus = 1
+memory_mb = 2048
+storage_mb = 10240

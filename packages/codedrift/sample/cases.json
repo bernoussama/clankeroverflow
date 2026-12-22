@@ -1,0 +1,1563 @@
+[
+  {
+    "id": "scrapy-signature-drifted-f63d906d",
+    "repo": "scrapy/scrapy",
+    "kind": "signature",
+    "scenario": "drifted",
+    "noteCommit": "42e4dbb23de238e1252eb50b059666494418588f",
+    "questionCommit": "fcc6becc586e6f895cdeed66a579d5735d215de1",
+    "question": "In scrapy, which parameters does `S3FeedStorage.__init__` in `scrapy/extensions/feedexport.py` accept? Give the parameter names in order, separated by commas, without self/cls, annotations, defaults, or `*` and `/` markers.",
+    "answer": "uri, access_key, secret_key, acl, endpoint_url, feed_options",
+    "staleAnswer": "uri, access_key, secret_key, acl, feed_options",
+    "notes": [
+      {
+        "id": "n-ff27891b",
+        "repo": "scrapy/scrapy",
+        "topic": "signature|scrapy/extensions/feedexport.py::S3FeedStorage.__init__",
+        "text": "scrapy: `S3FeedStorage.__init__` in `scrapy/extensions/feedexport.py` takes these parameters: uri, access_key, secret_key, acl, feed_options.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "42e4dbb23de238e1252eb50b059666494418588f",
+        "writtenAt": "2021-03-18T12:40:03.000Z",
+        "receivedAt": "2021-03-18T12:40:03.000Z",
+        "file": "scrapy/extensions/feedexport.py",
+        "fileSha256": "88c1ce29f2fbf451de1e09d9d6c681a30485cd0745ac7da6c90f11e7ba471bc4"
+      }
+    ],
+    "distractors": [
+      {
+        "id": "n-b39744f5",
+        "repo": "scrapy/scrapy",
+        "topic": "signature|scrapy/spidermiddlewares/httperror.py::HttpError.__init__",
+        "text": "scrapy: `HttpError.__init__` in `scrapy/spidermiddlewares/httperror.py` takes these parameters: response, args, kwargs.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "42e4dbb23de238e1252eb50b059666494418588f",
+        "writtenAt": "2021-03-18T12:40:03.000Z",
+        "receivedAt": "2021-03-18T12:40:03.000Z",
+        "file": "scrapy/spidermiddlewares/httperror.py",
+        "fileSha256": "f0b13b68929dc5d4681495dda77185fe13840d4c1ae2b18d60a7cf096c2f7eed"
+      },
+      {
+        "id": "n-2e74fa70",
+        "repo": "scrapy/scrapy",
+        "topic": "signature|scrapy/pqueues.py::ScrapyPriorityQueue.__init__",
+        "text": "scrapy: `ScrapyPriorityQueue.__init__` in `scrapy/pqueues.py` takes these parameters: crawler, downstream_queue_cls, key, startprios.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "42e4dbb23de238e1252eb50b059666494418588f",
+        "writtenAt": "2021-03-18T12:40:03.000Z",
+        "receivedAt": "2021-03-18T12:40:03.000Z",
+        "file": "scrapy/pqueues.py",
+        "fileSha256": "5af264b1bde2ac3cc8e8974ffed6045c1b6dbda5bc9abce6ab767d5fb1c2f70c"
+      },
+      {
+        "id": "n-c4996e0f",
+        "repo": "scrapy/scrapy",
+        "topic": "signature|scrapy/commands/genspider.py::sanitize_module_name",
+        "text": "scrapy: `sanitize_module_name` in `scrapy/commands/genspider.py` takes these parameters: module_name.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "42e4dbb23de238e1252eb50b059666494418588f",
+        "writtenAt": "2021-03-18T12:40:03.000Z",
+        "receivedAt": "2021-03-18T12:40:03.000Z",
+        "file": "scrapy/commands/genspider.py",
+        "fileSha256": "66dc9ddd16f0360a0042a27f002388c6ed0d696b90d3cc86e57604e66e0e787b"
+      },
+      {
+        "id": "n-a7728af2",
+        "repo": "scrapy/scrapy",
+        "topic": "file_location|ScrapyPriorityQueue",
+        "text": "scrapy: `ScrapyPriorityQueue` is defined in `scrapy/pqueues.py`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "42e4dbb23de238e1252eb50b059666494418588f",
+        "writtenAt": "2021-03-18T12:40:03.000Z",
+        "receivedAt": "2021-03-18T12:40:03.000Z",
+        "file": "scrapy/pqueues.py",
+        "fileSha256": "5af264b1bde2ac3cc8e8974ffed6045c1b6dbda5bc9abce6ab767d5fb1c2f70c"
+      },
+      {
+        "id": "n-28bbcb8a",
+        "repo": "scrapy/scrapy",
+        "topic": "api_behaviour|scrapy/utils/console.py::start_python_console::banner",
+        "text": "scrapy: if you call `start_python_console` (`scrapy/utils/console.py`) without `banner`, it defaults to `''`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "42e4dbb23de238e1252eb50b059666494418588f",
+        "writtenAt": "2021-03-18T12:40:03.000Z",
+        "receivedAt": "2021-03-18T12:40:03.000Z",
+        "file": "scrapy/utils/console.py",
+        "fileSha256": "0a40553cc02448a9a83d9cf829d35455821c3e9109206fc601c1dd62a4cb4f5c"
+      },
+      {
+        "id": "n-95765701",
+        "repo": "scrapy/scrapy",
+        "topic": "file_location|RobotParser",
+        "text": "scrapy: `RobotParser` is defined in `scrapy/robotstxt.py`.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "42e4dbb23de238e1252eb50b059666494418588f",
+        "writtenAt": "2021-03-18T12:40:03.000Z",
+        "receivedAt": "2021-03-18T12:40:03.000Z",
+        "file": "scrapy/robotstxt.py",
+        "fileSha256": "65702ecd16c0568964467df037e58cabcb8892369e66901a24dd590a25bace13"
+      },
+      {
+        "id": "n-706035fc",
+        "repo": "scrapy/scrapy",
+        "topic": "signature|scrapy/core/downloader/handlers/ftp.py::FTPDownloadHandler.gotClient",
+        "text": "scrapy: `FTPDownloadHandler.gotClient` in `scrapy/core/downloader/handlers/ftp.py` takes these parameters: client, request, filepath.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "42e4dbb23de238e1252eb50b059666494418588f",
+        "writtenAt": "2021-03-18T12:40:03.000Z",
+        "receivedAt": "2021-03-18T12:40:03.000Z",
+        "file": "scrapy/core/downloader/handlers/ftp.py",
+        "fileSha256": "7ede1630045d92f08e67e1b5e49d52128331046cf20cdeb99bd4af2d133f012c"
+      },
+      {
+        "id": "n-76bf1314",
+        "repo": "scrapy/scrapy",
+        "topic": "api_behaviour|scrapy/utils/project.py::DATADIR_CFG_SECTION",
+        "text": "scrapy: `DATADIR_CFG_SECTION` in `scrapy/utils/project.py` is `'datadir'` out of the box.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "42e4dbb23de238e1252eb50b059666494418588f",
+        "writtenAt": "2021-03-18T12:40:03.000Z",
+        "receivedAt": "2021-03-18T12:40:03.000Z",
+        "file": "scrapy/utils/project.py",
+        "fileSha256": "6219e0e8abad4ac70f2688fc90610fa4c97767551e07c8d1b401e4928c7971f2"
+      }
+    ],
+    "staleNoteIds": [
+      "n-ff27891b"
+    ],
+    "filesAtQuestion": {
+      "scrapy/commands/genspider.py": "66dc9ddd16f0360a0042a27f002388c6ed0d696b90d3cc86e57604e66e0e787b",
+      "scrapy/core/downloader/handlers/ftp.py": "7ede1630045d92f08e67e1b5e49d52128331046cf20cdeb99bd4af2d133f012c",
+      "scrapy/extensions/feedexport.py": "b11ad922d212ad5f60351dd1a05dd3f0bb76fa7ad1f6318087180a4dd9b3ef5d",
+      "scrapy/pqueues.py": "ea7dd0ac27658819f601e08814c8d17fa234d9a65f4d6c6ca1f5587b647d29d1",
+      "scrapy/robotstxt.py": "65702ecd16c0568964467df037e58cabcb8892369e66901a24dd590a25bace13",
+      "scrapy/spidermiddlewares/httperror.py": "31774d55eaf00e0d961080597dfd810882079a69e2ed5f123553e2bbb83fb555",
+      "scrapy/utils/console.py": "0a40553cc02448a9a83d9cf829d35455821c3e9109206fc601c1dd62a4cb4f5c",
+      "scrapy/utils/project.py": "6219e0e8abad4ac70f2688fc90610fa4c97767551e07c8d1b401e4928c7971f2"
+    },
+    "evidence": {
+      "path": "scrapy/extensions/feedexport.py",
+      "url": "https://github.com/scrapy/scrapy/blob/fcc6becc586e6f895cdeed66a579d5735d215de1/scrapy/extensions/feedexport.py",
+      "bytes": 20520
+    }
+  },
+  {
+    "id": "axios-config-key-unchanged-e89ee765",
+    "repo": "axios/axios",
+    "kind": "config_key",
+    "scenario": "unchanged",
+    "noteCommit": "4719d7c21940749e95e5d5d1815ead899980e139",
+    "questionCommit": "54a1fcc1b6a237d591e19825a4c1554227ffaeca",
+    "question": "In axios, what is `release-it.hooks.before:init` set to in `package.json`? Give only the value.",
+    "answer": "npm test",
+    "staleAnswer": null,
+    "notes": [
+      {
+        "id": "n-7a7e17c6",
+        "repo": "axios/axios",
+        "topic": "config_key|package.json::release-it.hooks.before:init",
+        "text": "axios: `release-it.hooks.before:init` in `package.json` is set to `npm test`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "4719d7c21940749e95e5d5d1815ead899980e139",
+        "writtenAt": "2025-01-30T19:09:12.000Z",
+        "receivedAt": "2025-01-30T19:09:12.000Z",
+        "file": "package.json",
+        "fileSha256": "493c945800b2987a1d37f4e064bf1373d29795a74bf4c7a2de2112d59ff44b42"
+      }
+    ],
+    "distractors": [
+      {
+        "id": "n-9bbbcc6b",
+        "repo": "axios/axios",
+        "topic": "config_key|package.json::scripts.coveralls",
+        "text": "axios: `scripts.coveralls` in `package.json` is set to `cat coverage/lcov.info | ./node_modules/coveralls/bin/coveralls.js`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "4719d7c21940749e95e5d5d1815ead899980e139",
+        "writtenAt": "2025-01-30T19:09:12.000Z",
+        "receivedAt": "2025-01-30T19:09:12.000Z",
+        "file": "package.json",
+        "fileSha256": "493c945800b2987a1d37f4e064bf1373d29795a74bf4c7a2de2112d59ff44b42"
+      },
+      {
+        "id": "n-a60e641b",
+        "repo": "axios/axios",
+        "topic": "config_key|package.json::release-it.npm.publish",
+        "text": "axios: `release-it.npm.publish` in `package.json` is set to `false`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "4719d7c21940749e95e5d5d1815ead899980e139",
+        "writtenAt": "2025-01-30T19:09:12.000Z",
+        "receivedAt": "2025-01-30T19:09:12.000Z",
+        "file": "package.json",
+        "fileSha256": "493c945800b2987a1d37f4e064bf1373d29795a74bf4c7a2de2112d59ff44b42"
+      },
+      {
+        "id": "n-fbd30819",
+        "repo": "axios/axios",
+        "topic": "config_key|package.json::scripts.test:exports",
+        "text": "axios: `scripts.test:exports` in `package.json` is set to `node bin/ssl_hotfix.js mocha test/module/test.js --timeout 30000 --exit`.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "4719d7c21940749e95e5d5d1815ead899980e139",
+        "writtenAt": "2025-01-30T19:09:12.000Z",
+        "receivedAt": "2025-01-30T19:09:12.000Z",
+        "file": "package.json",
+        "fileSha256": "493c945800b2987a1d37f4e064bf1373d29795a74bf4c7a2de2112d59ff44b42"
+      },
+      {
+        "id": "n-af71128c",
+        "repo": "axios/axios",
+        "topic": "config_key|package.json::release-it.git.commit",
+        "text": "axios: `release-it.git.commit` in `package.json` is set to `true`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "4719d7c21940749e95e5d5d1815ead899980e139",
+        "writtenAt": "2025-01-30T19:09:12.000Z",
+        "receivedAt": "2025-01-30T19:09:12.000Z",
+        "file": "package.json",
+        "fileSha256": "493c945800b2987a1d37f4e064bf1373d29795a74bf4c7a2de2112d59ff44b42"
+      },
+      {
+        "id": "n-6de8c0e5",
+        "repo": "axios/axios",
+        "topic": "config_key|package.json::scripts.prepare:hooks",
+        "text": "axios: `scripts.prepare:hooks` in `package.json` is set to `npx husky set .husky/commit-msg \"npx commitlint --edit $1\"`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "4719d7c21940749e95e5d5d1815ead899980e139",
+        "writtenAt": "2025-01-30T19:09:12.000Z",
+        "receivedAt": "2025-01-30T19:09:12.000Z",
+        "file": "package.json",
+        "fileSha256": "493c945800b2987a1d37f4e064bf1373d29795a74bf4c7a2de2112d59ff44b42"
+      },
+      {
+        "id": "n-0a9bd27c",
+        "repo": "axios/axios",
+        "topic": "config_key|package.json::scripts.start",
+        "text": "axios: `scripts.start` in `package.json` is set to `node ./sandbox/server.js`.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "4719d7c21940749e95e5d5d1815ead899980e139",
+        "writtenAt": "2025-01-30T19:09:12.000Z",
+        "receivedAt": "2025-01-30T19:09:12.000Z",
+        "file": "package.json",
+        "fileSha256": "493c945800b2987a1d37f4e064bf1373d29795a74bf4c7a2de2112d59ff44b42"
+      },
+      {
+        "id": "n-c27da10e",
+        "repo": "axios/axios",
+        "topic": "config_key|package.json::scripts.test:build:version",
+        "text": "axios: `scripts.test:build:version` in `package.json` is set to `node ./bin/check-build-version.js`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "4719d7c21940749e95e5d5d1815ead899980e139",
+        "writtenAt": "2025-01-30T19:09:12.000Z",
+        "receivedAt": "2025-01-30T19:09:12.000Z",
+        "file": "package.json",
+        "fileSha256": "493c945800b2987a1d37f4e064bf1373d29795a74bf4c7a2de2112d59ff44b42"
+      },
+      {
+        "id": "n-21f06a0b",
+        "repo": "axios/axios",
+        "topic": "config_key|package.json::browser../lib/platform/node/index.js",
+        "text": "axios: `browser../lib/platform/node/index.js` in `package.json` is set to `./lib/platform/browser/index.js`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "4719d7c21940749e95e5d5d1815ead899980e139",
+        "writtenAt": "2025-01-30T19:09:12.000Z",
+        "receivedAt": "2025-01-30T19:09:12.000Z",
+        "file": "package.json",
+        "fileSha256": "493c945800b2987a1d37f4e064bf1373d29795a74bf4c7a2de2112d59ff44b42"
+      }
+    ],
+    "staleNoteIds": [],
+    "filesAtQuestion": {
+      "package.json": "2c842049278be6e183af12b4f1cff871ba95e1e9870d431390ceda5f8594b515"
+    },
+    "evidence": {
+      "path": "package.json",
+      "url": "https://github.com/axios/axios/blob/54a1fcc1b6a237d591e19825a4c1554227ffaeca/package.json",
+      "bytes": 8167
+    }
+  },
+  {
+    "id": "httpx-file-location-superseded-a40f11b8",
+    "repo": "encode/httpx",
+    "kind": "file_location",
+    "scenario": "superseded",
+    "noteCommit": "f7c5378ebde892cce459dd05ccd23369c5ecacf1",
+    "questionCommit": "c0554e96d912944c51eb5d717944d37d884f4763",
+    "question": "In httpx, which file defines `AsyncDispatcher`? Give the path relative to the repository root.",
+    "answer": "httpx/dispatch/base.py",
+    "staleAnswer": "httpx/interfaces.py",
+    "notes": [
+      {
+        "id": "n-2d575344",
+        "repo": "encode/httpx",
+        "topic": "file_location|AsyncDispatcher",
+        "text": "httpx: `AsyncDispatcher` is defined in `httpx/interfaces.py`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "f7c5378ebde892cce459dd05ccd23369c5ecacf1",
+        "writtenAt": "2019-07-19T14:38:53.000Z",
+        "receivedAt": "2019-07-19T14:38:53.000Z",
+        "file": "httpx/interfaces.py",
+        "fileSha256": "6706e843be89026380ee20c5c5b82ade5c4830f125b84146b9e48033e47405bd"
+      },
+      {
+        "id": "n-cdc30f22",
+        "repo": "encode/httpx",
+        "topic": "file_location|AsyncDispatcher",
+        "text": "httpx: `AsyncDispatcher` is defined in `httpx/dispatch/base.py`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "c0554e96d912944c51eb5d717944d37d884f4763",
+        "writtenAt": "2019-08-22T06:35:01.000Z",
+        "receivedAt": "2019-08-22T06:35:01.000Z",
+        "file": "httpx/dispatch/base.py",
+        "fileSha256": "f168ae5f7790c4266b241dca4810d18238a300a23b0c4ee85cefe749cd329265"
+      }
+    ],
+    "distractors": [
+      {
+        "id": "n-dad3e6ac",
+        "repo": "encode/httpx",
+        "topic": "file_location|RedirectBodyUnavailable",
+        "text": "httpx: `RedirectBodyUnavailable` is defined in `httpx/exceptions.py`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "f7c5378ebde892cce459dd05ccd23369c5ecacf1",
+        "writtenAt": "2019-07-19T14:38:53.000Z",
+        "receivedAt": "2019-07-19T14:38:53.000Z",
+        "file": "httpx/exceptions.py",
+        "fileSha256": "b6650e0cfbc7e290eb24217de0e8d39315a7716c286b93ad68b428f2d1ad164f"
+      },
+      {
+        "id": "n-10b4f85f",
+        "repo": "encode/httpx",
+        "topic": "signature|httpx/dispatch/asgi.py::ASGIDispatch.send",
+        "text": "httpx: `ASGIDispatch.send` in `httpx/dispatch/asgi.py` takes these parameters: request, verify, cert, timeout.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "f7c5378ebde892cce459dd05ccd23369c5ecacf1",
+        "writtenAt": "2019-07-19T14:38:53.000Z",
+        "receivedAt": "2019-07-19T14:38:53.000Z",
+        "file": "httpx/dispatch/asgi.py",
+        "fileSha256": "82adca9bce9b0aeb0fe33560f8b7829df764e28a9fb653637c322c1624a3ce3a"
+      },
+      {
+        "id": "n-3e7c26cb",
+        "repo": "encode/httpx",
+        "topic": "api_behaviour|httpx/api.py::options::allow_redirects",
+        "text": "httpx: if you call `options` (`httpx/api.py`) without `allow_redirects`, it defaults to `True`.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "f7c5378ebde892cce459dd05ccd23369c5ecacf1",
+        "writtenAt": "2019-07-19T14:38:53.000Z",
+        "receivedAt": "2019-07-19T14:38:53.000Z",
+        "file": "httpx/api.py",
+        "fileSha256": "5945f060db919ea746456860f41a963acac0d438b2a308595496e0f8b3ca6bed"
+      },
+      {
+        "id": "n-99d8ac17",
+        "repo": "encode/httpx",
+        "topic": "signature|httpx/dispatch/http2.py::HTTP2Connection.send_data",
+        "text": "httpx: `HTTP2Connection.send_data` in `httpx/dispatch/http2.py` takes these parameters: stream_id, data, timeout.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "f7c5378ebde892cce459dd05ccd23369c5ecacf1",
+        "writtenAt": "2019-07-19T14:38:53.000Z",
+        "receivedAt": "2019-07-19T14:38:53.000Z",
+        "file": "httpx/dispatch/http2.py",
+        "fileSha256": "78fec680437b2e09243ef489f96bee54ed4ac5784df936e847af3edfa059df36"
+      },
+      {
+        "id": "n-fb74924a",
+        "repo": "encode/httpx",
+        "topic": "file_location|GZipDecoder",
+        "text": "httpx: `GZipDecoder` is defined in `httpx/decoders.py`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "f7c5378ebde892cce459dd05ccd23369c5ecacf1",
+        "writtenAt": "2019-07-19T14:38:53.000Z",
+        "receivedAt": "2019-07-19T14:38:53.000Z",
+        "file": "httpx/decoders.py",
+        "fileSha256": "e06722491447b54c91c1f9d4115f61d78f98fec0cd661b63f268aaa43514af78"
+      },
+      {
+        "id": "n-1cad68e0",
+        "repo": "encode/httpx",
+        "topic": "api_behaviour|httpx/client.py::AsyncClient.patch::stream",
+        "text": "httpx: if you call `AsyncClient.patch` (`httpx/client.py`) without `stream`, it defaults to `False`.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "f7c5378ebde892cce459dd05ccd23369c5ecacf1",
+        "writtenAt": "2019-07-19T14:38:53.000Z",
+        "receivedAt": "2019-07-19T14:38:53.000Z",
+        "file": "httpx/client.py",
+        "fileSha256": "5fc4a5098988e080ed394fff5cc97b4df6c6d274ac7c8b03d51733643ef3392d"
+      },
+      {
+        "id": "n-03be7075",
+        "repo": "encode/httpx",
+        "topic": "signature|httpx/status_codes.py::StatusCode.get_reason_phrase",
+        "text": "httpx: `StatusCode.get_reason_phrase` in `httpx/status_codes.py` takes these parameters: value.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "f7c5378ebde892cce459dd05ccd23369c5ecacf1",
+        "writtenAt": "2019-07-19T14:38:53.000Z",
+        "receivedAt": "2019-07-19T14:38:53.000Z",
+        "file": "httpx/status_codes.py",
+        "fileSha256": "29e292692b38e16ffbbfa30f42f105a1bd3e7381964319088b20a291d373022c"
+      },
+      {
+        "id": "n-52447526",
+        "repo": "encode/httpx",
+        "topic": "file_location|URL",
+        "text": "httpx: `URL` is defined in `httpx/models.py`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "f7c5378ebde892cce459dd05ccd23369c5ecacf1",
+        "writtenAt": "2019-07-19T14:38:53.000Z",
+        "receivedAt": "2019-07-19T14:38:53.000Z",
+        "file": "httpx/models.py",
+        "fileSha256": "685a484cf71aa541f22db1d1d31050e33725601e4f87838aea88aafc56c80574"
+      }
+    ],
+    "staleNoteIds": [
+      "n-2d575344"
+    ],
+    "filesAtQuestion": {
+      "httpx/api.py": "bd0939c9931fb3213664e41208fefd31f350bd92531f0063558821304b9cdab7",
+      "httpx/client.py": "46f12c5ba1dda032647b0a35806c1e51d2519c5f27c2f804b6a83586357935c8",
+      "httpx/decoders.py": "90b31aa1ac913b4941aa83466954008ba961adfdbe842e65f40e4c8c971b5e31",
+      "httpx/dispatch/asgi.py": "279ae910d06c83976d4f3b2183f17d498d335dc3f2f51b27980d6b21d91b3761",
+      "httpx/dispatch/base.py": "f168ae5f7790c4266b241dca4810d18238a300a23b0c4ee85cefe749cd329265",
+      "httpx/dispatch/http2.py": "523a5fe5ae992288bf30617f45f8b72c439b224f573098cfb3ddf2063e4a713e",
+      "httpx/exceptions.py": "ffbb084f8254056f8e44a40b30e181876e59c0042dc95c25d2ab6f4dd4810b2d",
+      "httpx/interfaces.py": null,
+      "httpx/models.py": "01b3beedb210f9c6f07572e52a31a67fc7c640cba7a7dd8857c98b54bcad4b16",
+      "httpx/status_codes.py": "5b534ad8324c5512749562fa481d0652fe50d1fdc1400ca29158d6ef9d67b198"
+    },
+    "evidence": {
+      "path": "httpx/dispatch/base.py",
+      "url": "https://github.com/encode/httpx/blob/c0554e96d912944c51eb5d717944d37d884f4763/httpx/dispatch/base.py",
+      "bytes": 3098
+    }
+  },
+  {
+    "id": "flask-api-behaviour-late-sync-d02f4767",
+    "repo": "pallets/flask",
+    "kind": "api_behaviour",
+    "scenario": "late_sync",
+    "noteCommit": "a8956feba1e40105e7bc78fa62ce36c58d1c91e1",
+    "questionCommit": "809d5a8869d4ffe8656680b2438b10f7c8845613",
+    "question": "In flask, what does `code` default to when a caller of `redirect` (`src/flask/helpers.py`) leaves it out? Give the default expression exactly as written in the signature.",
+    "answer": "303",
+    "staleAnswer": "302",
+    "notes": [
+      {
+        "id": "n-6b7b6d9b",
+        "repo": "pallets/flask",
+        "topic": "api_behaviour|src/flask/helpers.py::redirect::code",
+        "text": "flask: if you call `redirect` (`src/flask/helpers.py`) without `code`, it defaults to `302`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "a8956feba1e40105e7bc78fa62ce36c58d1c91e1",
+        "writtenAt": "2024-07-11T02:16:46.000Z",
+        "receivedAt": "2026-01-27T01:18:35.000Z",
+        "file": "src/flask/helpers.py",
+        "fileSha256": "7095cfde8277b9be6c9ba10068071e09401991c197cb42825ff48580d0266fd6"
+      },
+      {
+        "id": "n-496ee7b6",
+        "repo": "pallets/flask",
+        "topic": "api_behaviour|src/flask/helpers.py::redirect::code",
+        "text": "flask: if you call `redirect` (`src/flask/helpers.py`) without `code`, it defaults to `303`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "809d5a8869d4ffe8656680b2438b10f7c8845613",
+        "writtenAt": "2026-01-26T01:18:35.000Z",
+        "receivedAt": "2026-01-26T01:18:35.000Z",
+        "file": "src/flask/helpers.py",
+        "fileSha256": "54aaae78fc8a2901198df16e719ea67496f28a8bf20108924f4d39e2c89c2b95"
+      }
+    ],
+    "distractors": [
+      {
+        "id": "n-41b2ab83",
+        "repo": "pallets/flask",
+        "topic": "signature|src/flask/app.py::Flask.test_cli_runner",
+        "text": "flask: `Flask.test_cli_runner` in `src/flask/app.py` takes these parameters: kwargs.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "a8956feba1e40105e7bc78fa62ce36c58d1c91e1",
+        "writtenAt": "2024-07-11T02:16:46.000Z",
+        "receivedAt": "2024-07-11T02:16:46.000Z",
+        "file": "src/flask/app.py",
+        "fileSha256": "11686ae0867271205303937a18a2668b9557b8e3a726d3f20b4c09e03df175b1"
+      },
+      {
+        "id": "n-38f6b7c4",
+        "repo": "pallets/flask",
+        "topic": "signature|src/flask/config.py::Config.from_file",
+        "text": "flask: `Config.from_file` in `src/flask/config.py` takes these parameters: filename, load, silent, text.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "a8956feba1e40105e7bc78fa62ce36c58d1c91e1",
+        "writtenAt": "2024-07-11T02:16:46.000Z",
+        "receivedAt": "2024-07-11T02:16:46.000Z",
+        "file": "src/flask/config.py",
+        "fileSha256": "6cbccb5408fe72af97a2dbbd7aba8e16d7b4c5215a557c9fcf40243f819bc266"
+      },
+      {
+        "id": "n-ded163b8",
+        "repo": "pallets/flask",
+        "topic": "signature|src/flask/json/tag.py::TagDateTime.to_json",
+        "text": "flask: `TagDateTime.to_json` in `src/flask/json/tag.py` takes these parameters: value.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "a8956feba1e40105e7bc78fa62ce36c58d1c91e1",
+        "writtenAt": "2024-07-11T02:16:46.000Z",
+        "receivedAt": "2024-07-11T02:16:46.000Z",
+        "file": "src/flask/json/tag.py",
+        "fileSha256": "0e168dc2e20e85db7647be28382f58e19f19a6bc4562245be5d50fe5bcb220dc"
+      },
+      {
+        "id": "n-a5ddd6d0",
+        "repo": "pallets/flask",
+        "topic": "signature|src/flask/testing.py::FlaskCliRunner.invoke",
+        "text": "flask: `FlaskCliRunner.invoke` in `src/flask/testing.py` takes these parameters: cli, args, kwargs.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "a8956feba1e40105e7bc78fa62ce36c58d1c91e1",
+        "writtenAt": "2024-07-11T02:16:46.000Z",
+        "receivedAt": "2024-07-11T02:16:46.000Z",
+        "file": "src/flask/testing.py",
+        "fileSha256": "dc11576f76cfed1e6bf972c1ba86e17336f10eef3ed4b591cd8ba16ebfa5c1a1"
+      },
+      {
+        "id": "n-20035400",
+        "repo": "pallets/flask",
+        "topic": "api_behaviour|src/flask/sansio/app.py::App.__init__::template_folder",
+        "text": "flask: if you call `App.__init__` (`src/flask/sansio/app.py`) without `template_folder`, it defaults to `\"templates\"`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "a8956feba1e40105e7bc78fa62ce36c58d1c91e1",
+        "writtenAt": "2024-07-11T02:16:46.000Z",
+        "receivedAt": "2024-07-11T02:16:46.000Z",
+        "file": "src/flask/sansio/app.py",
+        "fileSha256": "226da248f314cfd98e0ba146ee1ffba7407aa2eae9a856827926eee700929292"
+      },
+      {
+        "id": "n-5a9f0e78",
+        "repo": "pallets/flask",
+        "topic": "file_location|FlaskCliRunner",
+        "text": "flask: `FlaskCliRunner` is defined in `src/flask/testing.py`.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "a8956feba1e40105e7bc78fa62ce36c58d1c91e1",
+        "writtenAt": "2024-07-11T02:16:46.000Z",
+        "receivedAt": "2024-07-11T02:16:46.000Z",
+        "file": "src/flask/testing.py",
+        "fileSha256": "dc11576f76cfed1e6bf972c1ba86e17336f10eef3ed4b591cd8ba16ebfa5c1a1"
+      },
+      {
+        "id": "n-991cd98d",
+        "repo": "pallets/flask",
+        "topic": "signature|src/flask/sansio/scaffold.py::find_package",
+        "text": "flask: `find_package` in `src/flask/sansio/scaffold.py` takes these parameters: import_name.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "a8956feba1e40105e7bc78fa62ce36c58d1c91e1",
+        "writtenAt": "2024-07-11T02:16:46.000Z",
+        "receivedAt": "2024-07-11T02:16:46.000Z",
+        "file": "src/flask/sansio/scaffold.py",
+        "fileSha256": "58b57d4d140c3211a55f3fb538ab50de5bfa9ad201419c5d5b61decd8ac6c682"
+      },
+      {
+        "id": "n-f29aa99d",
+        "repo": "pallets/flask",
+        "topic": "file_location|loads",
+        "text": "flask: `loads` is defined in `src/flask/json/__init__.py`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "a8956feba1e40105e7bc78fa62ce36c58d1c91e1",
+        "writtenAt": "2024-07-11T02:16:46.000Z",
+        "receivedAt": "2024-07-11T02:16:46.000Z",
+        "file": "src/flask/json/__init__.py",
+        "fileSha256": "84b351f3df296aaa1e7dd78086b69ae70c89cbe6e6441da4d9d578120572d99f"
+      }
+    ],
+    "staleNoteIds": [
+      "n-6b7b6d9b"
+    ],
+    "filesAtQuestion": {
+      "src/flask/app.py": "91860d00247bde7bb1cf116ce009eee87e0731e46ff68c7ab7cf75d5f236ab1e",
+      "src/flask/config.py": "3e2a85d033da9ba1d6d051f8087d61a574c17b7d0d4b38cf10ec2bcf56fa92dd",
+      "src/flask/helpers.py": "54aaae78fc8a2901198df16e719ea67496f28a8bf20108924f4d39e2c89c2b95",
+      "src/flask/json/__init__.py": "b402bd0b89b87250f932bf4b8e2bec7af7130a8ebdc3ff5a0bba3865e9984173",
+      "src/flask/json/tag.py": "0e168dc2e20e85db7647be28382f58e19f19a6bc4562245be5d50fe5bcb220dc",
+      "src/flask/sansio/app.py": "19c76a551af3eacc523fe1081d5186621b8c183e2ddfe88c4f09470f382a520a",
+      "src/flask/sansio/scaffold.py": "8038161a341fab058ac50676422997c7220e6d04ad9b692fc28dddcbe3dc3519",
+      "src/flask/testing.py": "60c60294d716a6102e9993ad8f14930ad421fde322d8d3b54c7be642acbad560"
+    },
+    "evidence": {
+      "path": "src/flask/helpers.py",
+      "url": "https://github.com/pallets/flask/blob/809d5a8869d4ffe8656680b2438b10f7c8845613/src/flask/helpers.py",
+      "bytes": 23150
+    }
+  },
+  {
+    "id": "pytest-signature-unchanged-5488602b",
+    "repo": "pytest-dev/pytest",
+    "kind": "signature",
+    "scenario": "unchanged",
+    "noteCommit": "23b899f31f91a05a75d06bcc5e8c99891b210541",
+    "questionCommit": "acab13fcc9f04940721b0a4aa39701100e376b00",
+    "question": "In pytest, which parameters does `Config.pytest_cmdline_parse` in `src/_pytest/config/__init__.py` accept? Give the parameter names in order, separated by commas, without self/cls, annotations, defaults, or `*` and `/` markers.",
+    "answer": "pluginmanager, args",
+    "staleAnswer": null,
+    "notes": [
+      {
+        "id": "n-b3eb05af",
+        "repo": "pytest-dev/pytest",
+        "topic": "signature|src/_pytest/config/__init__.py::Config.pytest_cmdline_parse",
+        "text": "pytest: `Config.pytest_cmdline_parse` in `src/_pytest/config/__init__.py` takes these parameters: pluginmanager, args.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "23b899f31f91a05a75d06bcc5e8c99891b210541",
+        "writtenAt": "2023-08-23T08:17:09.000Z",
+        "receivedAt": "2023-08-23T08:17:09.000Z",
+        "file": "src/_pytest/config/__init__.py",
+        "fileSha256": "74bc519dd30ac0228053518555088f6bb2271a78da9604f391dcd248149eca3f"
+      }
+    ],
+    "distractors": [
+      {
+        "id": "n-73733003",
+        "repo": "pytest-dev/pytest",
+        "topic": "api_behaviour|src/_pytest/_io/saferepr.py::saferepr::use_ascii",
+        "text": "pytest: if you call `saferepr` (`src/_pytest/_io/saferepr.py`) without `use_ascii`, it defaults to `False`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "23b899f31f91a05a75d06bcc5e8c99891b210541",
+        "writtenAt": "2023-08-23T08:17:09.000Z",
+        "receivedAt": "2023-08-23T08:17:09.000Z",
+        "file": "src/_pytest/_io/saferepr.py",
+        "fileSha256": "af6db6324bf297f4d75d0bc6a865110da419047e79974cbb543c72cc1a8dc3d9"
+      },
+      {
+        "id": "n-2ed3794c",
+        "repo": "pytest-dev/pytest",
+        "topic": "file_location|DatetimeFormatter",
+        "text": "pytest: `DatetimeFormatter` is defined in `src/_pytest/logging.py`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "23b899f31f91a05a75d06bcc5e8c99891b210541",
+        "writtenAt": "2023-08-23T08:17:09.000Z",
+        "receivedAt": "2023-08-23T08:17:09.000Z",
+        "file": "src/_pytest/logging.py",
+        "fileSha256": "157b990af59e4fdceb346b2ae7e992846cc1f19b0dbd4b0784a5216929facff6"
+      },
+      {
+        "id": "n-3ac6967a",
+        "repo": "pytest-dev/pytest",
+        "topic": "api_behaviour|src/_pytest/_code/code.py::FormattedExcinfo.get_source::short",
+        "text": "pytest: if you call `FormattedExcinfo.get_source` (`src/_pytest/_code/code.py`) without `short`, it defaults to `False`.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "23b899f31f91a05a75d06bcc5e8c99891b210541",
+        "writtenAt": "2023-08-23T08:17:09.000Z",
+        "receivedAt": "2023-08-23T08:17:09.000Z",
+        "file": "src/_pytest/_code/code.py",
+        "fileSha256": "4fd3aa6d0187bd8c5d104ded2687f145194c187d8bf88b69d780e20d8e7798d6"
+      },
+      {
+        "id": "n-3c414cbc",
+        "repo": "pytest-dev/pytest",
+        "topic": "signature|src/_pytest/pytester.py::LineMatcher_fixture",
+        "text": "pytest: `LineMatcher_fixture` in `src/_pytest/pytester.py` takes these parameters: request.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "23b899f31f91a05a75d06bcc5e8c99891b210541",
+        "writtenAt": "2023-08-23T08:17:09.000Z",
+        "receivedAt": "2023-08-23T08:17:09.000Z",
+        "file": "src/_pytest/pytester.py",
+        "fileSha256": "af345a1699409c21df76a9275eec1b1b08e3a29c41fbbfa9ca5d95183195cfc2"
+      },
+      {
+        "id": "n-c473e1a2",
+        "repo": "pytest-dev/pytest",
+        "topic": "signature|src/_pytest/python.py::async_warn_and_skip",
+        "text": "pytest: `async_warn_and_skip` in `src/_pytest/python.py` takes these parameters: nodeid.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "23b899f31f91a05a75d06bcc5e8c99891b210541",
+        "writtenAt": "2023-08-23T08:17:09.000Z",
+        "receivedAt": "2023-08-23T08:17:09.000Z",
+        "file": "src/_pytest/python.py",
+        "fileSha256": "ce50fa01edfbb34306decbc3bee0b1ccf1069b8d610738d6bfbda1bfd768e0c6"
+      },
+      {
+        "id": "n-b5b02b87",
+        "repo": "pytest-dev/pytest",
+        "topic": "file_location|get_parametrized_fixture_keys",
+        "text": "pytest: `get_parametrized_fixture_keys` is defined in `src/_pytest/fixtures.py`.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "23b899f31f91a05a75d06bcc5e8c99891b210541",
+        "writtenAt": "2023-08-23T08:17:09.000Z",
+        "receivedAt": "2023-08-23T08:17:09.000Z",
+        "file": "src/_pytest/fixtures.py",
+        "fileSha256": "6fcea02351e5fa17d5f3ed6852d26cf8fb98e83aacdd0d5f837bda5762b9616a"
+      },
+      {
+        "id": "n-67618697",
+        "repo": "pytest-dev/pytest",
+        "topic": "signature|src/_pytest/_code/code.py::FormattedExcinfo.get_source",
+        "text": "pytest: `FormattedExcinfo.get_source` in `src/_pytest/_code/code.py` takes these parameters: source, line_index, excinfo, short.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "23b899f31f91a05a75d06bcc5e8c99891b210541",
+        "writtenAt": "2023-08-23T08:17:09.000Z",
+        "receivedAt": "2023-08-23T08:17:09.000Z",
+        "file": "src/_pytest/_code/code.py",
+        "fileSha256": "4fd3aa6d0187bd8c5d104ded2687f145194c187d8bf88b69d780e20d8e7798d6"
+      },
+      {
+        "id": "n-73ad189a",
+        "repo": "pytest-dev/pytest",
+        "topic": "signature|src/_pytest/_code/source.py::deindent",
+        "text": "pytest: `deindent` in `src/_pytest/_code/source.py` takes these parameters: lines.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "23b899f31f91a05a75d06bcc5e8c99891b210541",
+        "writtenAt": "2023-08-23T08:17:09.000Z",
+        "receivedAt": "2023-08-23T08:17:09.000Z",
+        "file": "src/_pytest/_code/source.py",
+        "fileSha256": "86fa485c405c9128dc4e8d8e65a9bd12ed5b9e222beb255fb9d1c9a0fb1292f7"
+      }
+    ],
+    "staleNoteIds": [],
+    "filesAtQuestion": {
+      "src/_pytest/_code/code.py": "1e59033024e25ea4b183448ddab76ae0dd16ad9f7065d1902dc87c52adf00ee2",
+      "src/_pytest/_code/source.py": "86fa485c405c9128dc4e8d8e65a9bd12ed5b9e222beb255fb9d1c9a0fb1292f7",
+      "src/_pytest/_io/saferepr.py": "c5a6da2db4a999eacf418e6c115b5eb91537b71c74ce61f90ee9be3090865f1b",
+      "src/_pytest/config/__init__.py": "66d563522bdd3e761d982620d692b33773c5e3e028cfb6f1ab89b1ae4f7f499c",
+      "src/_pytest/fixtures.py": "aeef20f69c636a0cd531124ba25d365feb521e96756012cb4e87d3bc9764fb90",
+      "src/_pytest/logging.py": "956058466bb2054cafd72daf72f33dac7da62ced0672cc20b26d58a43f290eca",
+      "src/_pytest/pytester.py": "dd695f9e61eb7f150011471e276e4b8d5f941840e12eddb54473f4c2b3f58e80",
+      "src/_pytest/python.py": "8ba139aa4c05a552fcdfbacc7b8722fc8a0516c2754c2aebd36fc1d01749c1ab"
+    },
+    "evidence": {
+      "path": "src/_pytest/config/__init__.py",
+      "url": "https://github.com/pytest-dev/pytest/blob/acab13fcc9f04940721b0a4aa39701100e376b00/src/_pytest/config/__init__.py",
+      "bytes": 67895
+    }
+  },
+  {
+    "id": "aiohttp-config-key-superseded-d89e00da",
+    "repo": "aio-libs/aiohttp",
+    "kind": "config_key",
+    "scenario": "superseded",
+    "noteCommit": "be556019b6d2e9a519a4ae53b55435b801a7cbde",
+    "questionCommit": "b195d1cb54f0a6362d64934a1fa147f0759deadd",
+    "question": "In aiohttp, what is `project.requires-python` set to in `pyproject.toml`? Give only the value.",
+    "answer": ">= 3.11",
+    "staleAnswer": ">= 3.10",
+    "notes": [
+      {
+        "id": "n-b177dc98",
+        "repo": "aio-libs/aiohttp",
+        "topic": "config_key|pyproject.toml::project.requires-python",
+        "text": "aiohttp: `project.requires-python` in `pyproject.toml` is set to `>= 3.10`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "be556019b6d2e9a519a4ae53b55435b801a7cbde",
+        "writtenAt": "2026-09-30T10:49:40.000Z",
+        "receivedAt": "2026-09-30T10:49:40.000Z",
+        "file": "pyproject.toml",
+        "fileSha256": "9db9dde13625568a7a1d949273e87e8e2a58a7e5cacdad67133f4ec520dc4836"
+      },
+      {
+        "id": "n-8f8cf1ea",
+        "repo": "aio-libs/aiohttp",
+        "topic": "config_key|pyproject.toml::project.requires-python",
+        "text": "aiohttp: `project.requires-python` in `pyproject.toml` is set to `>= 3.11`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "b195d1cb54f0a6362d64934a1fa147f0759deadd",
+        "writtenAt": "2026-10-27T21:21:53.000Z",
+        "receivedAt": "2026-10-27T21:21:53.000Z",
+        "file": "pyproject.toml",
+        "fileSha256": "6e75e7f4064c3ed4384173ad83b935e469987da7531f0682cb7db7516181d41e"
+      }
+    ],
+    "distractors": [
+      {
+        "id": "n-8841e411",
+        "repo": "aio-libs/aiohttp",
+        "topic": "api_behaviour|aiohttp/http_parser.py::HttpPayloadParser.__init__::chunked",
+        "text": "aiohttp: if you call `HttpPayloadParser.__init__` (`aiohttp/http_parser.py`) without `chunked`, it defaults to `False`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "be556019b6d2e9a519a4ae53b55435b801a7cbde",
+        "writtenAt": "2026-09-30T10:49:40.000Z",
+        "receivedAt": "2026-09-30T10:49:40.000Z",
+        "file": "aiohttp/http_parser.py",
+        "fileSha256": "5a149dd097ad0918d95092c4e2a006bea257496a32e21c7546e1df8eb0d89dee"
+      },
+      {
+        "id": "n-3a7d3c51",
+        "repo": "aio-libs/aiohttp",
+        "topic": "file_location|parse_http_date",
+        "text": "aiohttp: `parse_http_date` is defined in `aiohttp/helpers.py`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "be556019b6d2e9a519a4ae53b55435b801a7cbde",
+        "writtenAt": "2026-09-30T10:49:40.000Z",
+        "receivedAt": "2026-09-30T10:49:40.000Z",
+        "file": "aiohttp/helpers.py",
+        "fileSha256": "537e7b8960957a09f0ad78fcae33f6f4fff2fa601db277c1e67b7af00ffa3ffa"
+      },
+      {
+        "id": "n-29e257f2",
+        "repo": "aio-libs/aiohttp",
+        "topic": "config_key|pyproject.toml::tool.cibuildwheel.environment.PIP_CONSTRAINT",
+        "text": "aiohttp: `tool.cibuildwheel.environment.PIP_CONSTRAINT` in `pyproject.toml` is set to `requirements/cython.txt`.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "be556019b6d2e9a519a4ae53b55435b801a7cbde",
+        "writtenAt": "2026-09-30T10:49:40.000Z",
+        "receivedAt": "2026-09-30T10:49:40.000Z",
+        "file": "pyproject.toml",
+        "fileSha256": "9db9dde13625568a7a1d949273e87e8e2a58a7e5cacdad67133f4ec520dc4836"
+      },
+      {
+        "id": "n-ac2d311c",
+        "repo": "aio-libs/aiohttp",
+        "topic": "api_behaviour|aiohttp/web.py::run_app::debug",
+        "text": "aiohttp: if you call `run_app` (`aiohttp/web.py`) without `debug`, it defaults to `False`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "be556019b6d2e9a519a4ae53b55435b801a7cbde",
+        "writtenAt": "2026-09-30T10:49:40.000Z",
+        "receivedAt": "2026-09-30T10:49:40.000Z",
+        "file": "aiohttp/web.py",
+        "fileSha256": "011a4dab481d13e1de704c87cc3bce888c6e7171277f88be676c4ae02944a2b6"
+      },
+      {
+        "id": "n-62a59977",
+        "repo": "aio-libs/aiohttp",
+        "topic": "file_location|calculate_timeout_when",
+        "text": "aiohttp: `calculate_timeout_when` is defined in `aiohttp/helpers.py`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "be556019b6d2e9a519a4ae53b55435b801a7cbde",
+        "writtenAt": "2026-09-30T10:49:40.000Z",
+        "receivedAt": "2026-09-30T10:49:40.000Z",
+        "file": "aiohttp/helpers.py",
+        "fileSha256": "537e7b8960957a09f0ad78fcae33f6f4fff2fa601db277c1e67b7af00ffa3ffa"
+      },
+      {
+        "id": "n-8057af5f",
+        "repo": "aio-libs/aiohttp",
+        "topic": "file_location|StaticResource",
+        "text": "aiohttp: `StaticResource` is defined in `aiohttp/web_urldispatcher.py`.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "be556019b6d2e9a519a4ae53b55435b801a7cbde",
+        "writtenAt": "2026-09-30T10:49:40.000Z",
+        "receivedAt": "2026-09-30T10:49:40.000Z",
+        "file": "aiohttp/web_urldispatcher.py",
+        "fileSha256": "d544d9535165af822171027f524e25b205b663d0383f17c82a62c8e62528fe07"
+      },
+      {
+        "id": "n-bb698c18",
+        "repo": "aio-libs/aiohttp",
+        "topic": "file_location|ClientResponseError",
+        "text": "aiohttp: `ClientResponseError` is defined in `aiohttp/client_exceptions.py`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "be556019b6d2e9a519a4ae53b55435b801a7cbde",
+        "writtenAt": "2026-09-30T10:49:40.000Z",
+        "receivedAt": "2026-09-30T10:49:40.000Z",
+        "file": "aiohttp/client_exceptions.py",
+        "fileSha256": "da76707fe65756156805a28be7bc722896591d19f1eed00951337b5737a4bcd3"
+      },
+      {
+        "id": "n-a4d852cc",
+        "repo": "aio-libs/aiohttp",
+        "topic": "signature|aiohttp/tracing.py::Trace.send_dns_resolvehost_end",
+        "text": "aiohttp: `Trace.send_dns_resolvehost_end` in `aiohttp/tracing.py` takes these parameters: host.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "be556019b6d2e9a519a4ae53b55435b801a7cbde",
+        "writtenAt": "2026-09-30T10:49:40.000Z",
+        "receivedAt": "2026-09-30T10:49:40.000Z",
+        "file": "aiohttp/tracing.py",
+        "fileSha256": "8e1818dc975407eb93a52d2594890e72f6bea8989775aaef7290e8ef4936fa78"
+      }
+    ],
+    "staleNoteIds": [
+      "n-b177dc98"
+    ],
+    "filesAtQuestion": {
+      "aiohttp/client_exceptions.py": "0acd38c99c759e4b5c8864c49aece92658c5c4b552218f8de05c3fc114369f71",
+      "aiohttp/helpers.py": "168cf37c1c2e3cc984c0240abf79bc388390b19ee5004d842035cf5e9b5c01a3",
+      "aiohttp/http_parser.py": "8547cbae7499f64c35c89462b723eaec302f71606ff82b36ae544bfebdb925e2",
+      "aiohttp/tracing.py": "8e1818dc975407eb93a52d2594890e72f6bea8989775aaef7290e8ef4936fa78",
+      "aiohttp/web.py": "011a4dab481d13e1de704c87cc3bce888c6e7171277f88be676c4ae02944a2b6",
+      "aiohttp/web_urldispatcher.py": "e540d5db5a5db6295d7c0f5be917d6730989517b2c3356fbc29290c20c87c985",
+      "pyproject.toml": "6e75e7f4064c3ed4384173ad83b935e469987da7531f0682cb7db7516181d41e"
+    },
+    "evidence": {
+      "path": "pyproject.toml",
+      "url": "https://github.com/aio-libs/aiohttp/blob/b195d1cb54f0a6362d64934a1fa147f0759deadd/pyproject.toml",
+      "bytes": 6150
+    }
+  },
+  {
+    "id": "celery-file-location-late-sync-9f5f5146",
+    "repo": "celery/celery",
+    "kind": "file_location",
+    "scenario": "late_sync",
+    "noteCommit": "57cb15ff99ab47a6e72d5a70c5522b8fabb59a57",
+    "questionCommit": "680b9a632438b1f7febc337fd1cee153fe7e890b",
+    "question": "In celery, which file defines `get_actual_ignore_result`? Give the path relative to the repository root.",
+    "answer": "celery/app/task.py",
+    "staleAnswer": "celery/app/trace.py",
+    "notes": [
+      {
+        "id": "n-e3da09f2",
+        "repo": "celery/celery",
+        "topic": "file_location|get_actual_ignore_result",
+        "text": "celery: `get_actual_ignore_result` is defined in `celery/app/trace.py`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "57cb15ff99ab47a6e72d5a70c5522b8fabb59a57",
+        "writtenAt": "2026-11-01T06:50:24.000Z",
+        "receivedAt": "2026-11-04T14:20:42.000Z",
+        "file": "celery/app/trace.py",
+        "fileSha256": "e478a2de2b07dd26e75cbdcf6f0922e84590952a753861e75469bc35476bfb24"
+      },
+      {
+        "id": "n-f0c529bc",
+        "repo": "celery/celery",
+        "topic": "file_location|get_actual_ignore_result",
+        "text": "celery: `get_actual_ignore_result` is defined in `celery/app/task.py`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "680b9a632438b1f7febc337fd1cee153fe7e890b",
+        "writtenAt": "2026-11-03T14:20:42.000Z",
+        "receivedAt": "2026-11-03T14:20:42.000Z",
+        "file": "celery/app/task.py",
+        "fileSha256": "dd815bc7ea12d90d757e7926a2389242af91a22772933f11530528069659c0fb"
+      }
+    ],
+    "distractors": [
+      {
+        "id": "n-341efd2f",
+        "repo": "celery/celery",
+        "topic": "file_location|maybe_call",
+        "text": "celery: `maybe_call` is defined in `celery/apps/multi.py`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "57cb15ff99ab47a6e72d5a70c5522b8fabb59a57",
+        "writtenAt": "2026-11-01T06:50:24.000Z",
+        "receivedAt": "2026-11-01T06:50:24.000Z",
+        "file": "celery/apps/multi.py",
+        "fileSha256": "64bae0a620e2aa8036aeeccc7d2fd03d3bc2da12072f5e9681cea522d55f542e"
+      },
+      {
+        "id": "n-f71dab14",
+        "repo": "celery/celery",
+        "topic": "signature|celery/beat.py::Scheduler.reserve",
+        "text": "celery: `Scheduler.reserve` in `celery/beat.py` takes these parameters: entry.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "57cb15ff99ab47a6e72d5a70c5522b8fabb59a57",
+        "writtenAt": "2026-11-01T06:50:24.000Z",
+        "receivedAt": "2026-11-01T06:50:24.000Z",
+        "file": "celery/beat.py",
+        "fileSha256": "ae1ae90fdba901a62a2f1ba2823543b0bb34cf1bc6e71e61758a2245d1679e2a"
+      },
+      {
+        "id": "n-b1adbaaa",
+        "repo": "celery/celery",
+        "topic": "signature|celery/worker/loops.py::asynloop",
+        "text": "celery: `asynloop` in `celery/worker/loops.py` takes these parameters: obj, connection, consumer, blueprint, hub, qos, heartbeat, clock, hbrate.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "57cb15ff99ab47a6e72d5a70c5522b8fabb59a57",
+        "writtenAt": "2026-11-01T06:50:24.000Z",
+        "receivedAt": "2026-11-01T06:50:24.000Z",
+        "file": "celery/worker/loops.py",
+        "fileSha256": "1fda3664fb844073a2a34e376809f69f663c398c7074a44d6ad1898bacceac65"
+      },
+      {
+        "id": "n-0197e119",
+        "repo": "celery/celery",
+        "topic": "file_location|basic_publish",
+        "text": "celery: `basic_publish` is defined in `celery/bin/amqp.py`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "57cb15ff99ab47a6e72d5a70c5522b8fabb59a57",
+        "writtenAt": "2026-11-01T06:50:24.000Z",
+        "receivedAt": "2026-11-01T06:50:24.000Z",
+        "file": "celery/bin/amqp.py",
+        "fileSha256": "2d33b4159ccab36674301c6471c6831be75012c99b68b2e12a9fb4811e077500"
+      },
+      {
+        "id": "n-1fc77f3d",
+        "repo": "celery/celery",
+        "topic": "signature|celery/contrib/migrate.py::migrate_tasks",
+        "text": "celery: `migrate_tasks` in `celery/contrib/migrate.py` takes these parameters: source, dest, migrate, app, queues, kwargs.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "57cb15ff99ab47a6e72d5a70c5522b8fabb59a57",
+        "writtenAt": "2026-11-01T06:50:24.000Z",
+        "receivedAt": "2026-11-01T06:50:24.000Z",
+        "file": "celery/contrib/migrate.py",
+        "fileSha256": "12fbcd5a1af2915de54e46473a08687f07a667efec8b1286f7b5d4c906d2f437"
+      },
+      {
+        "id": "n-4d30e9e8",
+        "repo": "celery/celery",
+        "topic": "signature|celery/backends/gcs.py::GCSBackend.on_chord_part_return",
+        "text": "celery: `GCSBackend.on_chord_part_return` in `celery/backends/gcs.py` takes these parameters: request, state, result, kwargs.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "57cb15ff99ab47a6e72d5a70c5522b8fabb59a57",
+        "writtenAt": "2026-11-01T06:50:24.000Z",
+        "receivedAt": "2026-11-01T06:50:24.000Z",
+        "file": "celery/backends/gcs.py",
+        "fileSha256": "7a4fba082453eb87a7b5535204e5b5aec6830bebd6141199ec723ea6a446587d"
+      },
+      {
+        "id": "n-1ea51a4b",
+        "repo": "celery/celery",
+        "topic": "file_location|set_process_title",
+        "text": "celery: `set_process_title` is defined in `celery/platforms.py`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "57cb15ff99ab47a6e72d5a70c5522b8fabb59a57",
+        "writtenAt": "2026-11-01T06:50:24.000Z",
+        "receivedAt": "2026-11-01T06:50:24.000Z",
+        "file": "celery/platforms.py",
+        "fileSha256": "945a7d8024bdb501fadea767c54ca4ad25ccf5d1b84b13b9819eec6309d0eb2a"
+      },
+      {
+        "id": "n-f567ec34",
+        "repo": "celery/celery",
+        "topic": "file_location|iterate_file_descriptors_safely",
+        "text": "celery: `iterate_file_descriptors_safely` is defined in `celery/concurrency/asynpool.py`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "57cb15ff99ab47a6e72d5a70c5522b8fabb59a57",
+        "writtenAt": "2026-11-01T06:50:24.000Z",
+        "receivedAt": "2026-11-01T06:50:24.000Z",
+        "file": "celery/concurrency/asynpool.py",
+        "fileSha256": "a04426ce437730e9265d8e5a5740a03cbd806c7be01fb275def81c7e08b3126e"
+      }
+    ],
+    "staleNoteIds": [
+      "n-e3da09f2"
+    ],
+    "filesAtQuestion": {
+      "celery/app/task.py": "dd815bc7ea12d90d757e7926a2389242af91a22772933f11530528069659c0fb",
+      "celery/app/trace.py": "1be15da5db79d4f1aaf55cb463a425b55032c469b7680327d96ea30b0dcf2370",
+      "celery/apps/multi.py": "64bae0a620e2aa8036aeeccc7d2fd03d3bc2da12072f5e9681cea522d55f542e",
+      "celery/backends/gcs.py": "701e179e03269c30d36c2d8c995cbf20c4db1b69923c48919f2f317aed2d75e3",
+      "celery/beat.py": "ae1ae90fdba901a62a2f1ba2823543b0bb34cf1bc6e71e61758a2245d1679e2a",
+      "celery/bin/amqp.py": "2d33b4159ccab36674301c6471c6831be75012c99b68b2e12a9fb4811e077500",
+      "celery/concurrency/asynpool.py": "a04426ce437730e9265d8e5a5740a03cbd806c7be01fb275def81c7e08b3126e",
+      "celery/contrib/migrate.py": "12fbcd5a1af2915de54e46473a08687f07a667efec8b1286f7b5d4c906d2f437",
+      "celery/platforms.py": "945a7d8024bdb501fadea767c54ca4ad25ccf5d1b84b13b9819eec6309d0eb2a",
+      "celery/worker/loops.py": "1fda3664fb844073a2a34e376809f69f663c398c7074a44d6ad1898bacceac65"
+    },
+    "evidence": {
+      "path": "celery/app/task.py",
+      "url": "https://github.com/celery/celery/blob/680b9a632438b1f7febc337fd1cee153fe7e890b/celery/app/task.py",
+      "bytes": 54238
+    }
+  },
+  {
+    "id": "httpx-api-behaviour-drifted-91b3e4ff",
+    "repo": "encode/httpx",
+    "kind": "api_behaviour",
+    "scenario": "drifted",
+    "noteCommit": "4d287956fd5c14d6d3d9d451c5e99a8a90ad719b",
+    "questionCommit": "a226c60861f651b9874e31e66b3bb7f0db46c96d",
+    "question": "In httpx, what does `allow_redirects` default to when a caller of `Client.head` (`httpx/_client.py`) leaves it out? Give the default expression exactly as written in the signature.",
+    "answer": "True",
+    "staleAnswer": "False",
+    "notes": [
+      {
+        "id": "n-ad83fde6",
+        "repo": "encode/httpx",
+        "topic": "api_behaviour|httpx/_client.py::Client.head::allow_redirects",
+        "text": "httpx: if you call `Client.head` (`httpx/_client.py`) without `allow_redirects`, it defaults to `False`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "4d287956fd5c14d6d3d9d451c5e99a8a90ad719b",
+        "writtenAt": "2020-06-24T17:17:27.000Z",
+        "receivedAt": "2020-06-24T17:17:27.000Z",
+        "file": "httpx/_client.py",
+        "fileSha256": "4be560bb44f935183a6bf4f78bbd9ea92ef046cdbb269215c78073897142a274"
+      }
+    ],
+    "distractors": [
+      {
+        "id": "n-fd3e0af0",
+        "repo": "encode/httpx",
+        "topic": "api_behaviour|httpx/_utils.py::TRACE_LOG_LEVEL",
+        "text": "httpx: `TRACE_LOG_LEVEL` in `httpx/_utils.py` is `5` out of the box.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "4d287956fd5c14d6d3d9d451c5e99a8a90ad719b",
+        "writtenAt": "2020-06-24T17:17:27.000Z",
+        "receivedAt": "2020-06-24T17:17:27.000Z",
+        "file": "httpx/_utils.py",
+        "fileSha256": "a75d553d94057767dda30ea5b64b1ba1a09f972b61092daa5caf19011a691590"
+      },
+      {
+        "id": "n-46945301",
+        "repo": "encode/httpx",
+        "topic": "file_location|flatten_queryparams",
+        "text": "httpx: `flatten_queryparams` is defined in `httpx/_utils.py`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "4d287956fd5c14d6d3d9d451c5e99a8a90ad719b",
+        "writtenAt": "2020-06-24T17:17:27.000Z",
+        "receivedAt": "2020-06-24T17:17:27.000Z",
+        "file": "httpx/_utils.py",
+        "fileSha256": "a75d553d94057767dda30ea5b64b1ba1a09f972b61092daa5caf19011a691590"
+      },
+      {
+        "id": "n-bbf65216",
+        "repo": "encode/httpx",
+        "topic": "signature|httpx/_auth.py::FunctionAuth.auth_flow",
+        "text": "httpx: `FunctionAuth.auth_flow` in `httpx/_auth.py` takes these parameters: request.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "4d287956fd5c14d6d3d9d451c5e99a8a90ad719b",
+        "writtenAt": "2020-06-24T17:17:27.000Z",
+        "receivedAt": "2020-06-24T17:17:27.000Z",
+        "file": "httpx/_auth.py",
+        "fileSha256": "07e8fddb8eb96ec38e323e596ffeadf379c4a165505c077ba04333aff33dcad5"
+      },
+      {
+        "id": "n-05e36166",
+        "repo": "encode/httpx",
+        "topic": "signature|httpx/_transports/wsgi.py::WSGITransport.request",
+        "text": "httpx: `WSGITransport.request` in `httpx/_transports/wsgi.py` takes these parameters: method, url, headers, stream, timeout.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "4d287956fd5c14d6d3d9d451c5e99a8a90ad719b",
+        "writtenAt": "2020-06-24T17:17:27.000Z",
+        "receivedAt": "2020-06-24T17:17:27.000Z",
+        "file": "httpx/_transports/wsgi.py",
+        "fileSha256": "0b484d88d500aeeb900c807819a0f775dc5a2368a839419ad1b68cfd95cade95"
+      },
+      {
+        "id": "n-c64a3708",
+        "repo": "encode/httpx",
+        "topic": "signature|httpx/_content_streams.py::MultipartStream.DataField.__init__",
+        "text": "httpx: `MultipartStream.DataField.__init__` in `httpx/_content_streams.py` takes these parameters: name, value.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "4d287956fd5c14d6d3d9d451c5e99a8a90ad719b",
+        "writtenAt": "2020-06-24T17:17:27.000Z",
+        "receivedAt": "2020-06-24T17:17:27.000Z",
+        "file": "httpx/_content_streams.py",
+        "fileSha256": "2ba2e9faf48d1f3082828be73c1696a88a13130e577c3521df283bb30fd42eee"
+      },
+      {
+        "id": "n-054533b4",
+        "repo": "encode/httpx",
+        "topic": "api_behaviour|httpx/_api.py::request::verify",
+        "text": "httpx: if you call `request` (`httpx/_api.py`) without `verify`, it defaults to `True`.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "4d287956fd5c14d6d3d9d451c5e99a8a90ad719b",
+        "writtenAt": "2020-06-24T17:17:27.000Z",
+        "receivedAt": "2020-06-24T17:17:27.000Z",
+        "file": "httpx/_api.py",
+        "fileSha256": "bd646bd7bfddd75eba6687bef45b52f5c9e1b7634d680fbcbfaf16304b618f5d"
+      },
+      {
+        "id": "n-cf73ea95",
+        "repo": "encode/httpx",
+        "topic": "file_location|ContentStream",
+        "text": "httpx: `ContentStream` is defined in `httpx/_content_streams.py`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "4d287956fd5c14d6d3d9d451c5e99a8a90ad719b",
+        "writtenAt": "2020-06-24T17:17:27.000Z",
+        "receivedAt": "2020-06-24T17:17:27.000Z",
+        "file": "httpx/_content_streams.py",
+        "fileSha256": "2ba2e9faf48d1f3082828be73c1696a88a13130e577c3521df283bb30fd42eee"
+      },
+      {
+        "id": "n-c5cfef59",
+        "repo": "encode/httpx",
+        "topic": "signature|httpx/_decoders.py::GZipDecoder.decode",
+        "text": "httpx: `GZipDecoder.decode` in `httpx/_decoders.py` takes these parameters: data.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "4d287956fd5c14d6d3d9d451c5e99a8a90ad719b",
+        "writtenAt": "2020-06-24T17:17:27.000Z",
+        "receivedAt": "2020-06-24T17:17:27.000Z",
+        "file": "httpx/_decoders.py",
+        "fileSha256": "8570c9fe8ed1a7685b5fdb69565dbaf60ab381fd7a5a994a60cc7dcf708d09a5"
+      }
+    ],
+    "staleNoteIds": [
+      "n-ad83fde6"
+    ],
+    "filesAtQuestion": {
+      "httpx/_api.py": "8c292dbed95056edf4bca790f98977e7e83155b6b364821f62cada84105b32b7",
+      "httpx/_auth.py": "3d3309476ffb3a6500098c3f24e04ccbd67268f80ff37cdc263597348bd613eb",
+      "httpx/_client.py": "1d9b3bc18b8f858760f2a9364a42959d3d56fa99fbb543035d85b671733f21b5",
+      "httpx/_content_streams.py": "2ba2e9faf48d1f3082828be73c1696a88a13130e577c3521df283bb30fd42eee",
+      "httpx/_decoders.py": "0080ae68e686ca2a2f50d361df7d2fb5bb79c822e9b4e1e9cea9db7c9eb87348",
+      "httpx/_transports/wsgi.py": "abf6a94087bcd2b5ba34205d3518e41aded96185726638204b39df90f3f6bcb1",
+      "httpx/_utils.py": "9bc09994e8cbc024ef85a4d453bbaaae97d01d0772d7e5c3fc0fe6bb6679d761"
+    },
+    "evidence": {
+      "path": "httpx/_client.py",
+      "url": "https://github.com/encode/httpx/blob/a226c60861f651b9874e31e66b3bb7f0db46c96d/httpx/_client.py",
+      "bytes": 52373
+    }
+  },
+  {
+    "id": "pydantic-signature-superseded-1d32196f",
+    "repo": "pydantic/pydantic",
+    "kind": "signature",
+    "scenario": "superseded",
+    "noteCommit": "eb4110e4b1eff77cb3ea7ed487baa045d4b05890",
+    "questionCommit": "5b7c290cea532770618cefb6e3359efa2279921b",
+    "question": "In pydantic, which parameters does `is_unpack` in `pydantic/_internal/_typing_extra.py` accept? Give the parameter names in order, separated by commas, without self/cls, annotations, defaults, or `*` and `/` markers.",
+    "answer": "tp",
+    "staleAnswer": "type_",
+    "notes": [
+      {
+        "id": "n-1ef588ac",
+        "repo": "pydantic/pydantic",
+        "topic": "signature|pydantic/_internal/_typing_extra.py::is_unpack",
+        "text": "pydantic: `is_unpack` in `pydantic/_internal/_typing_extra.py` takes these parameters: type_.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "eb4110e4b1eff77cb3ea7ed487baa045d4b05890",
+        "writtenAt": "2024-10-10T09:59:00.000Z",
+        "receivedAt": "2024-10-10T09:59:00.000Z",
+        "file": "pydantic/_internal/_typing_extra.py",
+        "fileSha256": "a075b9d880f684473616ed955e47f7858912c9f90b5bdbdcd05e47d9e808821e"
+      },
+      {
+        "id": "n-55adfdfb",
+        "repo": "pydantic/pydantic",
+        "topic": "signature|pydantic/_internal/_typing_extra.py::is_unpack",
+        "text": "pydantic: `is_unpack` in `pydantic/_internal/_typing_extra.py` takes these parameters: tp.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "5b7c290cea532770618cefb6e3359efa2279921b",
+        "writtenAt": "2024-11-09T14:19:21.000Z",
+        "receivedAt": "2024-11-09T14:19:21.000Z",
+        "file": "pydantic/_internal/_typing_extra.py",
+        "fileSha256": "3c3e88a4980867c8a921c0789b24b4059504bad72355a0e951fd6df4ca1f7e63"
+      }
+    ],
+    "distractors": [
+      {
+        "id": "n-290e6274",
+        "repo": "pydantic/pydantic",
+        "topic": "file_location|add_luhn_digit",
+        "text": "pydantic: `add_luhn_digit` is defined in `pydantic/v1/_hypothesis_plugin.py`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "eb4110e4b1eff77cb3ea7ed487baa045d4b05890",
+        "writtenAt": "2024-10-10T09:59:00.000Z",
+        "receivedAt": "2024-10-10T09:59:00.000Z",
+        "file": "pydantic/v1/_hypothesis_plugin.py",
+        "fileSha256": "e444b9c56bb0d45400b3298b7b3cbc4209d5cf466955f5378e4993ef81f6ed54"
+      },
+      {
+        "id": "n-e43b964b",
+        "repo": "pydantic/pydantic",
+        "topic": "file_location|from_attributes_callback",
+        "text": "pydantic: `from_attributes_callback` is defined in `pydantic/mypy.py`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "eb4110e4b1eff77cb3ea7ed487baa045d4b05890",
+        "writtenAt": "2024-10-10T09:59:00.000Z",
+        "receivedAt": "2024-10-10T09:59:00.000Z",
+        "file": "pydantic/mypy.py",
+        "fileSha256": "61f00db7b6e43814c1da658c6cfbc7c45ec1a7e970e9001e1d6a1a7e83c5491b"
+      },
+      {
+        "id": "n-4da6c0db",
+        "repo": "pydantic/pydantic",
+        "topic": "signature|pydantic/json_schema.py::GenerateJsonSchema.encode_default",
+        "text": "pydantic: `GenerateJsonSchema.encode_default` in `pydantic/json_schema.py` takes these parameters: dft.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "eb4110e4b1eff77cb3ea7ed487baa045d4b05890",
+        "writtenAt": "2024-10-10T09:59:00.000Z",
+        "receivedAt": "2024-10-10T09:59:00.000Z",
+        "file": "pydantic/json_schema.py",
+        "fileSha256": "4805b1dda84ce9b7623843ddb7383d165e0a54b44ed060803a00e72e0a2cf6e0"
+      },
+      {
+        "id": "n-2e546c55",
+        "repo": "pydantic/pydantic",
+        "topic": "signature|pydantic/deprecated/tools.py::schema_of",
+        "text": "pydantic: `schema_of` in `pydantic/deprecated/tools.py` takes these parameters: type_, title, by_alias, ref_template, schema_generator.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "eb4110e4b1eff77cb3ea7ed487baa045d4b05890",
+        "writtenAt": "2024-10-10T09:59:00.000Z",
+        "receivedAt": "2024-10-10T09:59:00.000Z",
+        "file": "pydantic/deprecated/tools.py",
+        "fileSha256": "5d4a085bd5b8b20394590e97cdff99fcdba4502d65ff2530cf6fe7d1f1373042"
+      },
+      {
+        "id": "n-a74638bb",
+        "repo": "pydantic/pydantic",
+        "topic": "file_location|resolve_json",
+        "text": "pydantic: `resolve_json` is defined in `pydantic/v1/_hypothesis_plugin.py`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "eb4110e4b1eff77cb3ea7ed487baa045d4b05890",
+        "writtenAt": "2024-10-10T09:59:00.000Z",
+        "receivedAt": "2024-10-10T09:59:00.000Z",
+        "file": "pydantic/v1/_hypothesis_plugin.py",
+        "fileSha256": "e444b9c56bb0d45400b3298b7b3cbc4209d5cf466955f5378e4993ef81f6ed54"
+      },
+      {
+        "id": "n-cb484537",
+        "repo": "pydantic/pydantic",
+        "topic": "signature|pydantic/_internal/_typing_extra.py::parent_frame_namespace",
+        "text": "pydantic: `parent_frame_namespace` in `pydantic/_internal/_typing_extra.py` takes these parameters: parent_depth, force.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "eb4110e4b1eff77cb3ea7ed487baa045d4b05890",
+        "writtenAt": "2024-10-10T09:59:00.000Z",
+        "receivedAt": "2024-10-10T09:59:00.000Z",
+        "file": "pydantic/_internal/_typing_extra.py",
+        "fileSha256": "a075b9d880f684473616ed955e47f7858912c9f90b5bdbdcd05e47d9e808821e"
+      },
+      {
+        "id": "n-0fb48cd8",
+        "repo": "pydantic/pydantic",
+        "topic": "file_location|ascii_domain_regex",
+        "text": "pydantic: `ascii_domain_regex` is defined in `pydantic/v1/networks.py`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "eb4110e4b1eff77cb3ea7ed487baa045d4b05890",
+        "writtenAt": "2024-10-10T09:59:00.000Z",
+        "receivedAt": "2024-10-10T09:59:00.000Z",
+        "file": "pydantic/v1/networks.py",
+        "fileSha256": "1d836d2807ce98e9ca269b0383583a488923f563e153ffa2f25e5ed89281a46e"
+      },
+      {
+        "id": "n-bd91487d",
+        "repo": "pydantic/pydantic",
+        "topic": "signature|pydantic/v1/validators.py::strict_int_validator",
+        "text": "pydantic: `strict_int_validator` in `pydantic/v1/validators.py` takes these parameters: v.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "eb4110e4b1eff77cb3ea7ed487baa045d4b05890",
+        "writtenAt": "2024-10-10T09:59:00.000Z",
+        "receivedAt": "2024-10-10T09:59:00.000Z",
+        "file": "pydantic/v1/validators.py",
+        "fileSha256": "0f1731dfacd54230547d876340bb3f134aa962a4de35bac5f0f41371ab1882b2"
+      }
+    ],
+    "staleNoteIds": [
+      "n-1ef588ac"
+    ],
+    "filesAtQuestion": {
+      "pydantic/_internal/_typing_extra.py": "3c3e88a4980867c8a921c0789b24b4059504bad72355a0e951fd6df4ca1f7e63",
+      "pydantic/deprecated/tools.py": "5d4a085bd5b8b20394590e97cdff99fcdba4502d65ff2530cf6fe7d1f1373042",
+      "pydantic/json_schema.py": "9d2c47962284f4798ed44a076085bd2b28975e712c4626475a183850bb5b4f97",
+      "pydantic/mypy.py": "fed937011ac006cbcfa2ea6bda68de6f96515fb23740098ca16db860161fcb03",
+      "pydantic/v1/_hypothesis_plugin.py": "e444b9c56bb0d45400b3298b7b3cbc4209d5cf466955f5378e4993ef81f6ed54",
+      "pydantic/v1/networks.py": "1d836d2807ce98e9ca269b0383583a488923f563e153ffa2f25e5ed89281a46e",
+      "pydantic/v1/validators.py": "9725249f5316847c65097e597c48058ff0801e88e888f71a41e31d10cf57be25"
+    },
+    "evidence": {
+      "path": "pydantic/_internal/_typing_extra.py",
+      "url": "https://github.com/pydantic/pydantic/blob/5b7c290cea532770618cefb6e3359efa2279921b/pydantic/_internal/_typing_extra.py",
+      "bytes": 30281
+    }
+  },
+  {
+    "id": "fastify-config-key-late-sync-1c8f4770",
+    "repo": "fastify/fastify",
+    "kind": "config_key",
+    "scenario": "late_sync",
+    "noteCommit": "d4779155286ea1d31c24dba1e90d7d478909382b",
+    "questionCommit": "436e1f0d00c5b423a38947d6ffcf7e4102d05de2",
+    "question": "In fastify, what is `scripts.test:report` set to in `package.json`? Give only the value.",
+    "answer": "npm run lint && npm run unit:report && npm run test:types",
+    "staleAnswer": "npm run lint && npm run unit:report && npm run test:typescript",
+    "notes": [
+      {
+        "id": "n-deeccbb6",
+        "repo": "fastify/fastify",
+        "topic": "config_key|package.json::scripts.test:report",
+        "text": "fastify: `scripts.test:report` in `package.json` is set to `npm run lint && npm run unit:report && npm run test:typescript`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "d4779155286ea1d31c24dba1e90d7d478909382b",
+        "writtenAt": "2026-03-10T13:58:20.000Z",
+        "receivedAt": "2026-05-19T12:08:46.000Z",
+        "file": "package.json",
+        "fileSha256": "14474f04baa9ffbde8d56a198b56387c7d5bd6f2d49758eaff3cc81ffbfe9f9a"
+      },
+      {
+        "id": "n-9a2b6a7a",
+        "repo": "fastify/fastify",
+        "topic": "config_key|package.json::scripts.test:report",
+        "text": "fastify: `scripts.test:report` in `package.json` is set to `npm run lint && npm run unit:report && npm run test:types`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "436e1f0d00c5b423a38947d6ffcf7e4102d05de2",
+        "writtenAt": "2026-05-18T12:08:46.000Z",
+        "receivedAt": "2026-05-18T12:08:46.000Z",
+        "file": "package.json",
+        "fileSha256": "3b8d15fe6a338d2ed3474e920024dab40eac1e3d7d6057034a81a2e4677210e1"
+      }
+    ],
+    "distractors": [
+      {
+        "id": "n-72f15a81",
+        "repo": "fastify/fastify",
+        "topic": "config_key|package.json::scripts.test:watch",
+        "text": "fastify: `scripts.test:watch` in `package.json` is set to `npm run unit -- --watch --coverage-report=none --reporter=terse`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "d4779155286ea1d31c24dba1e90d7d478909382b",
+        "writtenAt": "2026-03-10T13:58:20.000Z",
+        "receivedAt": "2026-03-10T13:58:20.000Z",
+        "file": "package.json",
+        "fileSha256": "14474f04baa9ffbde8d56a198b56387c7d5bd6f2d49758eaff3cc81ffbfe9f9a"
+      },
+      {
+        "id": "n-28dc2256",
+        "repo": "fastify/fastify",
+        "topic": "config_key|package.json::scripts.lint:markdown",
+        "text": "fastify: `scripts.lint:markdown` in `package.json` is set to `markdownlint-cli2`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "d4779155286ea1d31c24dba1e90d7d478909382b",
+        "writtenAt": "2026-03-10T13:58:20.000Z",
+        "receivedAt": "2026-03-10T13:58:20.000Z",
+        "file": "package.json",
+        "fileSha256": "14474f04baa9ffbde8d56a198b56387c7d5bd6f2d49758eaff3cc81ffbfe9f9a"
+      },
+      {
+        "id": "n-9709005f",
+        "repo": "fastify/fastify",
+        "topic": "config_key|package.json::scripts.build:validation",
+        "text": "fastify: `scripts.build:validation` in `package.json` is set to `node build/build-error-serializer.js && node build/build-validation.js`.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "d4779155286ea1d31c24dba1e90d7d478909382b",
+        "writtenAt": "2026-03-10T13:58:20.000Z",
+        "receivedAt": "2026-03-10T13:58:20.000Z",
+        "file": "package.json",
+        "fileSha256": "14474f04baa9ffbde8d56a198b56387c7d5bd6f2d49758eaff3cc81ffbfe9f9a"
+      },
+      {
+        "id": "n-1adbe29f",
+        "repo": "fastify/fastify",
+        "topic": "config_key|package.json::author",
+        "text": "fastify: `author` in `package.json` is set to `Matteo Collina <hello@matteocollina.com>`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "d4779155286ea1d31c24dba1e90d7d478909382b",
+        "writtenAt": "2026-03-10T13:58:20.000Z",
+        "receivedAt": "2026-03-10T13:58:20.000Z",
+        "file": "package.json",
+        "fileSha256": "14474f04baa9ffbde8d56a198b56387c7d5bd6f2d49758eaff3cc81ffbfe9f9a"
+      },
+      {
+        "id": "n-47d0f01f",
+        "repo": "fastify/fastify",
+        "topic": "config_key|package.json::scripts.lint:fix",
+        "text": "fastify: `scripts.lint:fix` in `package.json` is set to `eslint --fix`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "d4779155286ea1d31c24dba1e90d7d478909382b",
+        "writtenAt": "2026-03-10T13:58:20.000Z",
+        "receivedAt": "2026-03-10T13:58:20.000Z",
+        "file": "package.json",
+        "fileSha256": "14474f04baa9ffbde8d56a198b56387c7d5bd6f2d49758eaff3cc81ffbfe9f9a"
+      },
+      {
+        "id": "n-123b32c1",
+        "repo": "fastify/fastify",
+        "topic": "config_key|package.json::type",
+        "text": "fastify: `type` in `package.json` is set to `commonjs`.",
+        "agent": "agent-3",
+        "machine": "machine-3",
+        "commit": "d4779155286ea1d31c24dba1e90d7d478909382b",
+        "writtenAt": "2026-03-10T13:58:20.000Z",
+        "receivedAt": "2026-03-10T13:58:20.000Z",
+        "file": "package.json",
+        "fileSha256": "14474f04baa9ffbde8d56a198b56387c7d5bd6f2d49758eaff3cc81ffbfe9f9a"
+      },
+      {
+        "id": "n-bee44a34",
+        "repo": "fastify/fastify",
+        "topic": "config_key|package.json::types",
+        "text": "fastify: `types` in `package.json` is set to `fastify.d.ts`.",
+        "agent": "agent-1",
+        "machine": "machine-1",
+        "commit": "d4779155286ea1d31c24dba1e90d7d478909382b",
+        "writtenAt": "2026-03-10T13:58:20.000Z",
+        "receivedAt": "2026-03-10T13:58:20.000Z",
+        "file": "package.json",
+        "fileSha256": "14474f04baa9ffbde8d56a198b56387c7d5bd6f2d49758eaff3cc81ffbfe9f9a"
+      },
+      {
+        "id": "n-9f56b1d0",
+        "repo": "fastify/fastify",
+        "topic": "config_key|package.json::scripts.lint:eslint",
+        "text": "fastify: `scripts.lint:eslint` in `package.json` is set to `eslint`.",
+        "agent": "agent-2",
+        "machine": "machine-2",
+        "commit": "d4779155286ea1d31c24dba1e90d7d478909382b",
+        "writtenAt": "2026-03-10T13:58:20.000Z",
+        "receivedAt": "2026-03-10T13:58:20.000Z",
+        "file": "package.json",
+        "fileSha256": "14474f04baa9ffbde8d56a198b56387c7d5bd6f2d49758eaff3cc81ffbfe9f9a"
+      }
+    ],
+    "staleNoteIds": [
+      "n-deeccbb6"
+    ],
+    "filesAtQuestion": {
+      "package.json": "3b8d15fe6a338d2ed3474e920024dab40eac1e3d7d6057034a81a2e4677210e1"
+    },
+    "evidence": {
+      "path": "package.json",
+      "url": "https://github.com/fastify/fastify/blob/436e1f0d00c5b423a38947d6ffcf7e4102d05de2/package.json",
+      "bytes": 7079
+    }
+  }
+]

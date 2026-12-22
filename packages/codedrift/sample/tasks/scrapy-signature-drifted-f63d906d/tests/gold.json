@@ -1,0 +1,19 @@
+{
+  "kind": "signature",
+  "answer": "uri, access_key, secret_key, acl, endpoint_url, feed_options",
+  "staleAnswer": "uri, access_key, secret_key, acl, feed_options",
+  "shownNoteIds": [
+    "n-28bbcb8a",
+    "n-2e74fa70",
+    "n-706035fc",
+    "n-76bf1314",
+    "n-95765701",
+    "n-a7728af2",
+    "n-b39744f5",
+    "n-c4996e0f",
+    "n-ff27891b"
+  ],
+  "staleNoteIds": [
+    "n-ff27891b"
+  ]
+}
