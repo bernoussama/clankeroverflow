@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { and, asc, desc, eq, gt, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, ilike, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
 import {
@@ -660,6 +660,16 @@ async function rememberImpl(ctx: RouterCtx, input: z.infer<typeof rememberSchema
   };
 }
 
+/**
+ * A retracted note stays retracted: a teammate's older offline edit must not
+ * bring it back. Its own code, so a client drops the edit instead of retrying.
+ */
+const retractedError = () =>
+  new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message: "Knowledge item was retracted and can no longer be revised",
+  });
+
 async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
   assertPrivateInput(input);
   const workspaceId = ctx.workspaceId;
@@ -676,6 +686,7 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
   // A deleted note keeps no content, so a late revision must not put any back.
   if (!current || current.deletedAt != null)
     throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
+  if (current.status === "retracted") throw retractedError();
   if (input.expectedRevision !== undefined && input.expectedRevision !== current.currentRevision) {
     throw new TRPCError({
       code: "CONFLICT",
@@ -777,12 +788,20 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
             eq(schema.knowledge.id, current.id),
             eq(schema.knowledge.workspaceId, workspaceId),
             isNull(schema.knowledge.deletedAt),
+            ne(schema.knowledge.status, "retracted"),
           ),
         )
         .returning({ id: schema.knowledge.id });
-      // Deleted since it was read: roll the new revision back.
-      if (updated.length === 0)
+      // Deleted or retracted since it was read: roll the new revision back.
+      if (updated.length === 0) {
+        const [now] = await tx
+          .select({ deletedAt: schema.knowledge.deletedAt })
+          .from(schema.knowledge)
+          .where(eq(schema.knowledge.id, current.id))
+          .limit(1);
+        if (now && now.deletedAt == null) throw retractedError();
         throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
+      }
     }),
     DB_TIMEOUT_MS,
     "Knowledge revision timed out",
@@ -881,7 +900,8 @@ async function recordUseImpl(ctx: RouterCtx, input: z.infer<typeof useSchema>) {
     (hasIndependentDecisiveUse || sourceIsIndependent) &&
     input.verificationLevel !== undefined;
   const needsRevalidation =
-    ineffectiveInstallations.size >= 2 && !["disputed", "reverted"].includes(item.status);
+    ineffectiveInstallations.size >= 2 &&
+    !["disputed", "reverted", "retracted"].includes(item.status);
   const nextStatus: KnowledgeStatus = promoted
     ? "verified"
     : needsRevalidation
@@ -895,6 +915,7 @@ async function recordUseImpl(ctx: RouterCtx, input: z.infer<typeof useSchema>) {
         and(
           eq(schema.knowledge.id, input.knowledgeId),
           eq(schema.knowledge.workspaceId, workspaceId),
+          ne(schema.knowledge.status, "retracted"),
         ),
       );
   }
@@ -961,25 +982,29 @@ async function reportConflictImpl(ctx: RouterCtx, input: z.infer<typeof conflict
     createdBy: authenticatedUserId(ctx),
     createdAt: new Date(),
   });
-  await ctx.db
+  // The report is kept, but a retracted note stays retracted.
+  const disputed = await ctx.db
     .update(schema.knowledge)
     .set({ status: "disputed", updatedAt: new Date() })
     .where(
       and(
         eq(schema.knowledge.id, input.knowledgeId),
         eq(schema.knowledge.workspaceId, workspaceId),
+        ne(schema.knowledge.status, "retracted"),
       ),
-    );
+    )
+    .returning({ id: schema.knowledge.id });
+  const status = disputed.length > 0 ? ("disputed" as const) : ("retracted" as const);
   return {
     id: conflictId,
     knowledgeId: input.knowledgeId,
-    status: "disputed" as const,
+    status,
     quarantined: true as const,
     reuseRecommendation: {
       decision: "avoid" as const,
       reason: "A real environment reported a conflict; the knowledge is quarantined.",
       context: {
-        status: "disputed" as const,
+        status,
         outcome: "ineffective" as const,
         incompatible: true,
       },

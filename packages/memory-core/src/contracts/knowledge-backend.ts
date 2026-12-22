@@ -156,6 +156,17 @@ export async function runKnowledgeBackendContract(
     "retraction must hide an item from retrieval",
   );
   assert.equal(await adapter.getStatus(retracted.id), "retracted");
+  await assert.rejects(
+    adapter.revise({
+      reviseId: retracted.id,
+      kind: "decision",
+      title: "Contract: retractable decision, edited late",
+      content: {},
+      sourceDigest: "sha256:contract-retract-late",
+    }),
+    "a late revision must not bring a retracted item back",
+  );
+  assert.equal(await adapter.getStatus(retracted.id), "retracted");
 
   // --- delete leaves no retrievable content -------------------------------
   const deleted = await adapter.remember({

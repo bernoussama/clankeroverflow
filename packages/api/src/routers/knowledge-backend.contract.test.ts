@@ -186,4 +186,46 @@ describe.skipIf(!reachable)("knowledge backend contract (Postgres)", () => {
     );
     expect(left.rows).toEqual([]);
   });
+
+  test("nothing brings a retracted note back, even a write racing the retraction", async () => {
+    const db = drizzle(pool, { schema });
+    const as = (installationId: string) =>
+      createCaller({
+        auth: null,
+        db,
+        session: null,
+        apiKey: { id: installationId, referenceId: "user-contract" },
+        installationId,
+        workspaceId,
+      } as never);
+    const caller = as("installation-a");
+    const note = { kind: "fact" as const, title: "t", content: "c", sourceDigest: "sha256:x" };
+    const ids: string[] = [];
+    for (let round = 0; round < 40; round++) {
+      const { id } = (await caller.knowledge.remember(note)) as { id: string };
+      ids.push(id);
+      const revise = () => caller.knowledge.revise({ ...note, knowledgeId: id, title: "late" });
+      const report = () =>
+        caller.knowledge.reportConflict({ knowledgeId: id, reason: "wrong", evidence: {} });
+      await Promise.allSettled([revise(), report(), caller.knowledge.retract({ knowledgeId: id })]);
+      await expect(revise()).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+      expect(await report()).toMatchObject({ status: "retracted" });
+      for (const installation of ["installation-b", "installation-c"]) {
+        const use = await as(installation).knowledge.recordUse({
+          knowledgeId: id,
+          episodeId: `episode-${installation}`,
+          outcome: "ineffective",
+          verificationLevel: "high",
+          appliedSummary: "did not help",
+          verificationEvidence: {},
+        });
+        expect(use).toMatchObject({ status: "retracted" });
+      }
+    }
+    const left = await pool.query(
+      `SELECT id FROM knowledge WHERE id = ANY($1) AND status <> 'retracted'`,
+      [ids],
+    );
+    expect(left.rows).toEqual([]);
+  });
 });
