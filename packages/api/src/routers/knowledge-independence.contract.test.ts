@@ -140,4 +140,24 @@ describe.skipIf(!reachable)("knowledge verification independence (Postgres)", ()
     const result = await use("inst-a", note.id);
     expect(result.status).toBe("provisional");
   });
+
+  test("search returns neither another workspace's notes nor retracted ones", async () => {
+    await drizzle(pool, { schema })
+      .insert(schema.workspace)
+      .values({ id: "ws_other", slug: "ws_other", name: "Other" });
+    const search = (workspace: string) =>
+      createCaller({
+        auth: null,
+        db: drizzle(pool, { schema }),
+        session: null,
+        apiKey: { id: "inst-a", referenceId: "user-independence" },
+        installationId: "inst-a",
+        workspaceId: workspace,
+      } as never).knowledge.search({ query: "quokka" });
+    const note = await remember("inst-a", "quokka note");
+    expect((await search(workspaceId)).map((hit) => hit.id)).toEqual([note.id]);
+    expect(await search("ws_other")).toEqual([]);
+    await as("inst-a").knowledge.retract({ knowledgeId: note.id });
+    expect(await search(workspaceId)).toEqual([]);
+  });
 });

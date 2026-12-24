@@ -1107,8 +1107,12 @@ export const knowledgeRouter = router({
     const orQuery = postgresOrTsQueryText(input.query);
     const lexical = orQuery
       ? await listQuery(
-          sql`to_tsvector('simple', ${schema.knowledge.title} || ' ' || coalesce(${schema.knowledge.summary}, '')) @@ to_tsquery('simple', ${orQuery})
-            or to_tsvector('simple', CAST(${schema.knowledgeRevision.content} AS text)) @@ to_tsquery('simple', ${orQuery})`,
+          // or(), not a raw "or": it adds the parentheses that keep the
+          // workspace and lifecycle filters applied to both sides.
+          or(
+            sql`to_tsvector('simple', ${schema.knowledge.title} || ' ' || coalesce(${schema.knowledge.summary}, '')) @@ to_tsquery('simple', ${orQuery})`,
+            sql`to_tsvector('simple', CAST(${schema.knowledgeRevision.content} AS text)) @@ to_tsquery('simple', ${orQuery})`,
+          ),
           desc(
             sql`ts_rank(to_tsvector('simple', ${schema.knowledge.title} || ' ' || coalesce(${schema.knowledge.summary}, '')), to_tsquery('simple', ${orQuery}))`,
           ),
