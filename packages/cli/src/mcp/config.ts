@@ -22,9 +22,41 @@ const httpUrl = z
     message: "must use http or https",
   });
 
+const sessionsSchema = z
+  .object({
+    /** Record Claude Code and Codex transcripts locally. Off until the user opts in. */
+    capture: z.boolean().default(false),
+    /** Sessions started at or under these directories are never recorded. */
+    ignoreCwds: z.array(z.string().min(1)).default([]),
+  })
+  .strict();
+
+const dreamSchema = z
+  .object({
+    /** Distill captured sessions into personal notes automatically. Off until the user opts in. */
+    enabled: z.boolean().default(false),
+    /** Which agent CLI runs the model. "auto" picks the first installed one. */
+    agent: z.enum(["auto", "claude", "codex", "opencode"]).default("auto"),
+    /** Model name for the agent CLI. Empty means a mid-size default per agent. */
+    model: z.string().default(""),
+    minNewMessages: z.number().int().positive().default(200),
+    minIntervalHours: z.number().nonnegative().default(6),
+  })
+  .strict();
+
+export type DreamSettings = z.infer<typeof dreamSchema>;
+
+export const DEFAULT_DREAM_SETTINGS: DreamSettings = {
+  enabled: false,
+  agent: "auto",
+  model: "",
+  minNewMessages: 200,
+  minIntervalHours: 6,
+};
+
 export const persistedConfigSchema = z
   .object({
-    version: z.literal(2),
+    version: z.literal(3),
     mode: z.enum(["local", "remote"]),
     local: z
       .object({
@@ -35,12 +67,24 @@ export const persistedConfigSchema = z
       .object({
         serverUrl: httpUrl,
         webUrl: httpUrl,
+        workspaceUrl: httpUrl.default("https://clankeroverflow.com"),
+        workspaceId: z.string().default(""),
+        installationId: z.string().default(""),
       })
       .strict(),
+    repositoryId: z.string().default(""),
+    // Added without a version bump: absent means capture off, so existing v3
+    // files parse unchanged and are never rewritten just for this field.
+    sessions: sessionsSchema.default({ capture: false, ignoreCwds: [] }),
+    // Same rule as `sessions`: absent means all defaults, and it is omitted from the file then.
+    dream: dreamSchema.default(DEFAULT_DREAM_SETTINGS),
   })
   .strict();
 
 export type PersistedConfig = z.infer<typeof persistedConfigSchema>;
+
+/** One generation back: identical shape, recorded before the fix migration. */
+const v2PersistedConfigSchema = persistedConfigSchema.extend({ version: z.literal(2) });
 
 const legacyPersistedConfigSchema = z
   .object({
@@ -78,7 +122,16 @@ export type ServerConfig = {
   migrationWarnings: string[];
   serverUrl: string;
   webUrl: string;
+  workspaceUrl: string;
+  workspaceId: string;
+  installationId: string;
+  installationCredential: string;
+  repositoryId: string;
   apiKey: string;
+  sessionsCapture: boolean;
+  sessionsIgnoreCwds: string[];
+  sessionsDbPath: string;
+  dream: DreamSettings;
 };
 
 function defaultLocalDbPath(home: string) {
@@ -174,16 +227,71 @@ function readPersistedConfigDetailed(
 
   try {
     const raw = JSON.parse(readFileSync(configPath, "utf8"));
+    // Reject-newer: a config from a newer CLI generation must not be silently
+    // downgraded or half-parsed.
+    if (
+      raw &&
+      typeof raw === "object" &&
+      "version" in raw &&
+      typeof raw.version === "number" &&
+      raw.version > 3
+    ) {
+      throw new Error(
+        `Configuration version ${raw.version} was written by a newer ClankerOverflow release; upgrade the CLI before using this config.`,
+      );
+    }
     const current = persistedConfigSchema.safeParse(raw);
-    if (current.success) return { config: current.data, warnings: [] };
+    if (!current.success) {
+      // v2 configs carry the same shape; bump them to the fix-migration
+      // generation.
+      const v2 = v2PersistedConfigSchema.safeParse(raw);
+      if (v2.success) {
+        const config: PersistedConfig = { ...v2.data, version: 3 };
+        writeConfigSync(configPath, config);
+        return {
+          config,
+          warnings: [
+            "Migrated ClankerOverflow configuration to v3 (solutions migrate into knowledge as fix entries).",
+          ],
+        };
+      }
+    }
+    if (current.success) {
+      const rawRemote = raw && typeof raw === "object" && "remote" in raw ? raw.remote : undefined;
+      const needsDefaults =
+        rawRemote &&
+        typeof rawRemote === "object" &&
+        (!Object.hasOwn(rawRemote, "workspaceUrl") ||
+          !Object.hasOwn(rawRemote, "workspaceId") ||
+          !Object.hasOwn(rawRemote, "installationId") ||
+          !Object.hasOwn(raw, "repositoryId"));
+      if (needsDefaults) {
+        writeConfigSync(configPath, current.data);
+        return {
+          config: current.data,
+          warnings: [
+            "Migrated ClankerOverflow configuration with workspace and repository defaults.",
+          ],
+        };
+      }
+      return { config: current.data, warnings: [] };
+    }
 
     const legacy = legacyPersistedConfigSchema.parse(raw);
     const home = options.home ?? env.HOME ?? homedir();
     const config: PersistedConfig = {
-      version: 2,
+      version: 3,
       mode: legacy.mode,
       local: { databasePath: legacy.local.databasePath },
-      remote: legacy.remote,
+      remote: {
+        ...legacy.remote,
+        workspaceUrl: legacy.remote.webUrl,
+        workspaceId: "",
+        installationId: "",
+      },
+      repositoryId: "",
+      sessions: { capture: false, ignoreCwds: [] },
+      dream: DEFAULT_DREAM_SETTINGS,
     };
     const legacyModelPath = normalizePath(legacy.local.modelPath, home);
     const managedModelPath = resolve(defaultLegacyModelPath(env, home));
@@ -239,7 +347,24 @@ export function resolveConfig(
     serverUrl:
       env.CLANKER_SERVER_URL || persistedRemote?.serverUrl || "https://api.clankeroverflow.com",
     webUrl: env.CLANKER_WEB_URL || persistedRemote?.webUrl || "https://clankeroverflow.com",
+    workspaceUrl:
+      env.CLANKER_WORKSPACE_URL ||
+      persistedRemote?.workspaceUrl ||
+      env.CLANKER_WEB_URL ||
+      persistedRemote?.webUrl ||
+      "https://clankeroverflow.com",
+    workspaceId: env.CLANKER_WORKSPACE_ID || persistedRemote?.workspaceId || "",
+    installationId: env.CLANKER_INSTALLATION_ID || persistedRemote?.installationId || "",
+    installationCredential: env.CLANKER_INSTALLATION_CREDENTIAL || "",
+    repositoryId: env.CLANKER_REPOSITORY_ID || persisted?.repositoryId || "",
     apiKey: env.CLANKER_API_KEY || "",
+    sessionsCapture: persisted?.sessions.capture ?? false,
+    sessionsIgnoreCwds: (persisted?.sessions.ignoreCwds ?? []).map((dir) =>
+      normalizePath(dir, home),
+    ),
+    // sessions.db sits next to the solutions DB so both follow CLANKER_LOCAL_DB.
+    sessionsDbPath: join(dirname(localDbPath), "sessions.db"),
+    dream: persisted?.dream ?? DEFAULT_DREAM_SETTINGS,
   };
 }
 
@@ -248,7 +373,7 @@ export function toPersistedConfig(
   mode: ClankerMode = config.mode,
 ): PersistedConfig {
   return {
-    version: 2,
+    version: 3,
     mode,
     local: {
       databasePath: config.localDbPath,
@@ -256,8 +381,20 @@ export function toPersistedConfig(
     remote: {
       serverUrl: config.serverUrl,
       webUrl: config.webUrl,
+      workspaceUrl: config.workspaceUrl,
+      workspaceId: config.workspaceId,
+      installationId: config.installationId,
     },
+    repositoryId: config.repositoryId,
+    sessions: { capture: config.sessionsCapture, ignoreCwds: config.sessionsIgnoreCwds },
+    dream: config.dream,
   };
+}
+
+function isDefaultDream(dream: DreamSettings) {
+  return (Object.keys(DEFAULT_DREAM_SETTINGS) as Array<keyof DreamSettings>).every(
+    (key) => dream[key] === DEFAULT_DREAM_SETTINGS[key],
+  );
 }
 
 export async function writePersistedConfig(
@@ -277,7 +414,12 @@ export async function writePersistedConfig(
   const temporaryPath = join(directory, `.config.json.${process.pid}.${Date.now()}.tmp`);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   try {
-    await writeFile(temporaryPath, `${JSON.stringify(config, null, 2)}\n`, {
+    // Older CLIs reject the unknown `sessions`/`dream` keys, so omit each while it is the default.
+    const { sessions, dream, ...rest } = config;
+    const serialized: Record<string, unknown> = { ...rest };
+    if (sessions.capture || sessions.ignoreCwds.length > 0) serialized.sessions = sessions;
+    if (!isDefaultDream(dream)) serialized.dream = dream;
+    await writeFile(temporaryPath, `${JSON.stringify(serialized, null, 2)}\n`, {
       encoding: "utf8",
       mode: 0o600,
     });

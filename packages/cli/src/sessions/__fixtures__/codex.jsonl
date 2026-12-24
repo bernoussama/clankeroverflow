@@ -1,0 +1,16 @@
+{"timestamp":"2026-01-02T10:00:00.000Z","type":"session_meta","payload":{"id":"codex-sess-1","cwd":"/work/demo","timestamp":"2026-01-02T10:00:00.000Z","git":{"branch":"main"}}}
+{"timestamp":"2026-01-02T10:00:00.100Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"DEVELOPER MUST DROP"}]}}
+{"timestamp":"2026-01-02T10:00:00.200Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /work/demo\n\nINJECTED"},{"type":"input_text","text":"<environment_context>\n  <cwd>/work/demo</cwd>\n</environment_context>"}]}}
+{"timestamp":"2026-01-02T10:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fix the failing build"}]}}
+{"timestamp":"2026-01-02T10:00:02.000Z","type":"event_msg","payload":{"type":"agent_message","message":"EVENT MUST DROP"}}
+{"timestamp":"2026-01-02T10:00:02.100Z","type":"response_item","payload":{"type":"reasoning","summary":[]}}
+{"timestamp":"2026-01-02T10:00:03.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Looking at it."},{"type":"output_text","text":"Found two causes."}]}}
+{"timestamp":"2026-01-02T10:00:04.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\": [\"bash\", \"-lc\", \"export DB_PASSWORD=swordfish99 && pnpm build\"]}","call_id":"c1"}}
+{"timestamp":"2026-01-02T10:00:05.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"TOOL OUTPUT MUST DROP"}}
+{"timestamp":"2026-01-02T10:00:06.000Z","type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"const r = await tools.exec_command({cmd: \"ls\"});","call_id":"c2"}}
+{"timestamp":"2026-01-02T10:00:07.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c2","output":"OUTPUT MUST DROP"}}
+{"timestamp":"2026-01-02T10:00:08.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Config has {\"api_key\": \"abcd1234efgh\"} and key sk_live_abcdefgh12345."}]}}
+not json at all
+{"timestamp":"2026-01-02T10:30:00.000Z","type":"compacted","payload":{"message":"COMPACTION SUMMARY MUST DROP","replacement_history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"REPLAY MUST DROP"}]}]}}
+{"timestamp":"2026-01-02T11:00:00.000Z","type":"session_meta","payload":{"id":"codex-sess-1","cwd":"/work/demo","timestamp":"2026-01-02T10:00:00.000Z"}}
+{"timestamp":"2026-01-02T11:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"resumed: continue"}]}}

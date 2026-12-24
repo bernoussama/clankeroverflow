@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "families": [
+    {
+      "id": "eaddrinuse-ci",
+      "source": "../team-proof/corpus/eaddrinuse-ci",
+      "project": "clankeroverflow",
+      "kinds": ["fix"],
+      "stages": ["acquisition", "later-need", "negative-inappropriate-reuse"],
+      "constructed": false,
+      "role": "dev"
+    },
+    {
+      "id": "neon-first-query",
+      "source": "../team-proof/corpus/neon-first-query",
+      "project": "clankeroverflow",
+      "kinds": ["fix", "fact"],
+      "stages": ["acquisition", "later-need", "negative-inappropriate-reuse"],
+      "constructed": false,
+      "role": "dev"
+    },
+    {
+      "id": "react-query-rollback",
+      "source": "../team-proof/corpus/react-query-rollback",
+      "project": "clankeroverflow",
+      "kinds": ["fix"],
+      "stages": ["acquisition", "later-need", "negative-inappropriate-reuse"],
+      "constructed": false,
+      "role": "dev"
+    },
+    {
+      "id": "ts2307-pnpm",
+      "source": "../team-proof/corpus/ts2307-pnpm",
+      "project": "clankeroverflow",
+      "kinds": ["fix", "fact"],
+      "stages": ["acquisition", "later-need", "negative-inappropriate-reuse"],
+      "constructed": false,
+      "role": "dev"
+    }
+  ],
+  "open": {
+    "devTarget": 8,
+    "heldOutTarget": 16,
+    "missingKinds": ["decision", "superseded", "changed-version", "wrong-repo", "absent-knowledge"],
+    "projectsRepresented": 1
+  }
+}

@@ -1,0 +1,99 @@
+# syntax=docker/dockerfile:1
+
+# Build only the CLI package.  The benchmark corpus is deliberately not copied
+# into this stage, so it cannot reach the worker image through a later COPY.
+FROM ghcr.io/anomalyco/opencode:1.18.16@sha256:531d22f561f1fbe9e644e630425ee6ac1e1903a0d612bd78cfbc5ce0e46097db AS build
+
+USER root
+RUN apk add --no-cache nodejs npm python3 make g++ ca-certificates git
+
+WORKDIR /opt/source
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages ./packages
+
+RUN npm install --global pnpm@11.5.0 \
+  && pnpm install --frozen-lockfile --filter @clankeroverflow/cli... \
+  && pnpm --filter @clankeroverflow/cli build \
+  && mkdir -p /opt/runtime \
+  && cp packages/cli/package.json /opt/runtime/package.json \
+  && cp -R packages/cli/.claude-plugin /opt/runtime/.claude-plugin \
+  && cp -R packages/cli/.codex-plugin /opt/runtime/.codex-plugin \
+  && cp packages/cli/.mcp.json /opt/runtime/.mcp.json \
+  && cp -R packages/cli/commands /opt/runtime/commands \
+  && cp -R packages/cli/dist /opt/runtime/dist \
+  && cp -R packages/cli/extensions /opt/runtime/extensions \
+  && cp -R packages/cli/hooks /opt/runtime/hooks \
+  && cp packages/cli/openclaw.plugin.json /opt/runtime/openclaw.plugin.json \
+  && cp -R packages/cli/skills /opt/runtime/skills \
+  && node -e 'const fs = require("node:fs"); const path = "/opt/runtime/package.json"; const pkg = JSON.parse(fs.readFileSync(path, "utf8")); delete pkg.devDependencies; fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + "\n");' \
+  && find /opt/runtime -type f \( -name "*.mjs" -o -name "*.json" -o -name "*.md" \) -exec sed -i \
+    -e 's#https://api\.clankeroverflow\.com#http://team-api:3000#g' \
+    -e 's#https://clankeroverflow\.com#http://team-api:3000#g' {} + \
+  && printf '%s\n' 'packages:' '  - "."' 'allowBuilds:' '  better-sqlite3: true' > /opt/runtime/pnpm-workspace.yaml \
+  && cd /opt/runtime \
+  && pnpm install --prod --ignore-scripts=false \
+  && mkdir -p /opt/opencode-config \
+  && cd /opt/opencode-config \
+  && npm init -y >/dev/null \
+  && npm install --save-exact --omit=dev --no-audit --no-fund @opencode-ai/plugin@1.18.16 \
+  && printf '%s\n' node_modules package.json package-lock.json bun.lock .gitignore > .gitignore
+
+# Keep the runtime image independent from the source checkout.  In particular,
+# do not COPY /opt/source into the final stage: it contains test and benchmark
+# material that must never be visible to an agent.
+FROM ghcr.io/anomalyco/opencode:1.18.16@sha256:531d22f561f1fbe9e644e630425ee6ac1e1903a0d612bd78cfbc5ce0e46097db
+
+USER root
+RUN apk add --no-cache nodejs ca-certificates \
+  && mkdir -p /workspace \
+  && chmod 0777 /workspace
+
+COPY --from=build /opt/runtime /opt/clankeroverflow-cli
+COPY --from=build /opt/opencode-config /opt/xdg/config/opencode
+COPY clankeroverflow-mcp-workspace/team-proof/opencode/team-proof-adapter.mjs /opt/xdg/config/opencode/plugins/team-proof-adapter.js
+COPY clankeroverflow-mcp-workspace/team-proof/opencode/team_proof_memory_candidate.mjs /opt/xdg/config/opencode/tools/team_proof_memory_candidate.js
+
+RUN ln -s /opt/clankeroverflow-cli/dist/index.mjs /usr/local/bin/clanker \
+  && printf '%s\n' \
+    '#!/bin/sh' \
+    'set -eu' \
+    'mkdir -p "${HOME}" "${XDG_CACHE_HOME}"' \
+    'install_skill() {' \
+    '  mkdir -p "${HOME}/.agents/skills/clankeroverflow-mcp"' \
+    '  cp /opt/clankeroverflow-cli/skills/clankeroverflow-mcp/SKILL.md "${HOME}/.agents/skills/clankeroverflow-mcp/SKILL.md"' \
+    '}' \
+    'case "${TEAM_PROOF_CONDITION:-no_memory}" in' \
+    '  no_memory)' \
+    '    tool_config='"'",\"tools\":{\"team_proof_memory_candidate\":false}"'"'' \
+    '    mcp_config=""' \
+    '    ;;' \
+    '  isolated_memory)' \
+    '    tool_config=""' \
+    '    install_skill' \
+    '    mcp_config='"'"',"mcp":{"clankeroverflow":{"type":"local","command":["clanker","mcp"],"environment":{"CLANKER_MODE":"local","CLANKER_LOCAL_DB":"/tmp/worker-state/clankeroverflow.sqlite"},"enabled":true}}'"'"'' \
+    '    ;;' \
+    '  shared_memory)' \
+    '    tool_config=""' \
+    '    install_skill' \
+    '    test "${CLANKER_SERVER_URL:-}" = "http://team-api:3000" || {' \
+    '      echo "shared_memory requires CLANKER_SERVER_URL=http://team-api:3000" >&2' \
+    '      exit 64' \
+    '    }' \
+    '    test -n "${CLANKER_API_KEY:-}" || {' \
+    '      echo "shared_memory requires a per-worker CLANKER_API_KEY" >&2' \
+    '      exit 64' \
+    '    }' \
+    '    mcp_config=",\"mcp\":{\"clankeroverflow\":{\"type\":\"local\",\"command\":[\"clanker\",\"mcp\"],\"environment\":{\"CLANKER_MODE\":\"remote\",\"CLANKER_SERVER_URL\":\"http://team-api:3000\",\"CLANKER_API_KEY\":\"${CLANKER_API_KEY}\"},\"enabled\":true}}"' \
+    '    ;;' \
+    '  *) echo "unknown benchmark condition" >&2; exit 64 ;;' \
+    'esac' \
+    'export OPENCODE_CONFIG_CONTENT="{\"\$schema\":\"https://opencode.ai/config.json\",\"provider\":{\"openrouter\":{\"npm\":\"@ai-sdk/openai-compatible\",\"name\":\"OpenRouter benchmark\",\"options\":{\"baseURL\":\"http://egress-proxy:3128/openrouter\",\"apiKey\":\"benchmark-egress-proxy\"},\"models\":{\"deepseek/deepseek-v4-flash-0731\":{\"name\":\"DeepSeek V4 Flash 0731\",\"reasoning\":true,\"tool_call\":true,\"interleaved\":{\"field\":\"reasoning_content\"},\"limit\":{\"context\":1048576,\"output\":8192},\"variants\":{\"max\":{\"reasoningEffort\":\"max\"}}},\"openai/gpt-5.6-luna\":{\"name\":\"OpenAI GPT-5.6 Luna\",\"reasoning\":true,\"tool_call\":true,\"interleaved\":{\"field\":\"reasoning_content\"},\"limit\":{\"context\":1048576,\"output\":8192},\"variants\":{\"xhigh\":{\"reasoningEffort\":\"xhigh\"}}}}}},\"agent\":{\"title\":{\"disable\":true}}${tool_config}${mcp_config}}"' \
+    'exec opencode "$@"' > /usr/local/bin/team-worker \
+  && chmod 0755 /usr/local/bin/team-worker
+
+# Compose overrides this numeric identity with the host UID/GID.  UID 1000 is
+# only a safe default for direct image smoke tests; no process runs as root.
+ENV HOME=/tmp/home XDG_CONFIG_HOME=/opt/xdg/config XDG_CACHE_HOME=/tmp/xdg/cache
+USER 1000:1000
+WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/team-worker"]

@@ -40,7 +40,7 @@ describe("Server", () => {
       enableLogs: true,
       environment: "test",
       release: "test-version",
-      sendDefaultPii: true,
+      sendDefaultPii: false,
       tracesSampleRate: 1,
     });
   });
@@ -73,8 +73,8 @@ describe("Server", () => {
 
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("application/json");
-    expect(body.resource).toBe("https://api.clankeroverflow.com");
-    expect(body.authorization_servers).toContain("https://api.clankeroverflow.com/auth");
+    expect(body.resource).toBe(mockWorkerEnv.BETTER_AUTH_URL);
+    expect(body.authorization_servers).toContain(`${mockWorkerEnv.BETTER_AUTH_URL}/auth`);
     expect(body.scopes_supported).toContain("solutions:read");
     expect(body.scopes_supported).toContain("solutions:write");
     expect(body.bearer_methods_supported).toContain("header");

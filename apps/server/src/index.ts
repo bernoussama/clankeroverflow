@@ -33,6 +33,7 @@ type AppEnv = {
 };
 
 const serverEnv = env as typeof env & {
+  BETTER_AUTH_URL?: string;
   CORS_ORIGIN?: string;
   POSTHOG_API_KEY?: string;
   POSTHOG_HOST?: string;
@@ -76,7 +77,7 @@ const nonCacheableHeaders = {
   "Cache-Control": "no-store",
   Pragma: "no-cache",
 } as const;
-const apiOrigin = "https://api.clankeroverflow.com";
+const apiOrigin = serverEnv.BETTER_AUTH_URL?.trim() || "https://api.clankeroverflow.com";
 const authIssuer = `${apiOrigin}/auth`;
 const defaultSentryDsn =
   "https://2c5a2f26e1dabc117e673996410d02cb@o4511458204319744.ingest.de.sentry.io/4511458219458640";
@@ -105,7 +106,7 @@ export function sentryOptionsForEnv(env: SentryBindings): Sentry.CloudflareOptio
     enableLogs: true,
     environment: env.ENVIRONMENT,
     release: env.SERVICE_VERSION || env.COMMIT_SHA,
-    sendDefaultPii: true,
+    sendDefaultPii: false,
     tracesSampleRate: 1.0,
   };
 }

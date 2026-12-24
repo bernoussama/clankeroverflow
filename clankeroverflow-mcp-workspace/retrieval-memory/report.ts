@@ -1,3 +1,6 @@
+import { benchmarkDataset } from "./fixtures.js";
+import { summarizeFullRankingMetrics } from "./metrics.js";
+import { PRODUCT_RESULT_LIMIT } from "./retrieval.js";
 import type { BenchmarkRun, MetricWithInterval, MethodRun, RetrievalMethod } from "./types.js";
 
 type IntervalMetric = Exclude<keyof MethodRun["metrics"], "positiveCases">;
@@ -23,12 +26,34 @@ function categoryTable(methods: readonly MethodRun[]) {
     .join("\n");
 }
 
-function methodsSummary(methods: readonly MethodRun[]) {
+function relevanceSummary(methods: readonly MethodRun[]) {
   return methods
     .map(
       (method) =>
-        `| ${method.split} | ${method.method} | ${percent(method.metrics.ndcg10)} | ${percent(method.metrics.safeReusePrecisionAt1)} | ${percent(method.metrics.abstentionF1)} | ${percent(method.metrics.unsafeReturnRate)} | ${method.latency.warmMedianMs.toFixed(2)} | ${method.latency.warmP95Ms.toFixed(2)} |`,
+        `| ${method.split} | ${method.method} | ${percent(method.metrics.ndcg10)} | ${percent(method.metrics.mrr10)} | ${percent(method.metrics.recall1)} | ${percent(method.metrics.recall3)} | ${percent(method.metrics.recall10)} |`,
     )
+    .join("\n");
+}
+
+function actionSummary(methods: readonly MethodRun[]) {
+  return methods
+    .map(
+      (method) =>
+        `| ${method.split} | ${method.method} | ${percent(method.metrics.safeReusePrecisionAt1)} | ${percent(method.metrics.abstentionF1)} | ${percent(method.metrics.unsafeReturnRate)} | ${method.latency.warmMedianMs.toFixed(2)} | ${method.latency.warmP95Ms.toFixed(2)} |`,
+    )
+    .join("\n");
+}
+
+function fullRankingDiagnosticTable(methods: readonly MethodRun[]) {
+  return methods
+    .map((method) => {
+      const cases = benchmarkDataset.cases.filter(
+        (retrievalCase) => retrievalCase.split === method.split,
+      );
+      const results = new Map(method.queries.map((query) => [query.queryId, query]));
+      const metrics = summarizeFullRankingMetrics(cases, results);
+      return `| ${method.split} | ${method.method} | ${percent(metrics.ndcg10)} | ${percent(metrics.mrr10)} | ${percent(metrics.recall1)} | ${percent(metrics.recall3)} | ${percent(metrics.recall10)} |`;
+    })
     .join("\n");
 }
 
@@ -44,6 +69,8 @@ export function formatReport(run: BenchmarkRun) {
     "",
     `- Dataset: ${run.dataset.families} families, ${run.dataset.solutions} solution fixtures, ${run.dataset.cases} cases (${run.dataset.developmentCases} development / ${run.dataset.testCases} held-out test).`,
     `- Split reported: ${run.split}; methods: ${methodList}.`,
+    `- Product result limit: ${PRODUCT_RESULT_LIMIT} (the production search default); complete raw rankings are retained only for diagnostics.`,
+    "- Split design: stratified by technical stratum; every stratum contributes families to both development and test.",
     `- Repeatability fingerprint: \`${run.dataset.repeatabilityFingerprint}\`.`,
     `- Research synthesis: [research matrix](../research-matrix.md).`,
     "",
@@ -60,13 +87,23 @@ export function formatReport(run: BenchmarkRun) {
       )
       .join("\n"),
     "",
-    "## Headline comparison",
+    "## Product retrieval relevance",
     "",
-    "| Split | Method | nDCG@10 | Safe-reuse precision@1 | Abstention F1 | Unsafe return rate | Warm median ms | Warm p95 ms |",
-    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
-    methodsSummary(run.methods),
+    "The product view scores only the bounded result set returned at the production limit; it is separate from reuse and action outcomes below.",
     "",
-    "Quality metrics use positive cases only. Safety and abstention metrics use the labeled negative cases as described in the dataset schema.",
+    "| Split | Method | nDCG@10 | MRR@10 | Recall@1 | Recall@3 | Recall@10 |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+    relevanceSummary(run.methods),
+    "",
+    "## Safe reuse and action outcomes",
+    "",
+    "These metrics measure whether the bounded result was safe to reuse or whether the system abstained; they are not retrieval relevance scores.",
+    "",
+    "| Split | Method | Safe precision@1 | Abstention F1 | Unsafe return rate | Warm median ms | Warm p95 ms |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+    actionSummary(run.methods),
+    "",
+    "Product relevance metrics use positive cases only. Safety and abstention metrics use the labeled negative cases as described in the dataset schema.",
     "",
     "## Retrieval quality",
     "",
@@ -82,6 +119,14 @@ export function formatReport(run: BenchmarkRun) {
           `| ${method.split} | ${method.method} | ${percent(method.metrics.mrr10)} | ${percent(method.metrics.recall1)} | ${percent(method.metrics.recall3)} | ${percent(method.metrics.recall10)} |`,
       )
       .join("\n"),
+    "",
+    "### Full-ranking diagnostic",
+    "",
+    "This diagnostic evaluates the complete retained FTS ranking and is intentionally not a product result metric. It explains how much relevance is available beyond the production result limit.",
+    "",
+    "| Split | Method | nDCG@10 | MRR@10 | Recall@1 | Recall@3 | Recall@10 |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+    fullRankingDiagnosticTable(run.methods),
     "",
     "## Safety and abstention",
     "",
@@ -118,6 +163,7 @@ export function formatReport(run: BenchmarkRun) {
     "## Interpretation guardrails",
     "",
     "- The keyword baseline does not enforce the fixture constraints. The reported constraint-violation, stale-fix, wrong-version, wrong-root-cause, unsafe-return, and abstention metrics quantify that risk.",
+    `- Product metrics use the first ${PRODUCT_RESULT_LIMIT} result(s); full rankings in raw JSON support diagnostics only and must not be compared as user-visible output.`,
     "- This v2 suite intentionally covers keyword retrieval only and keeps those safety labels as regression evidence.",
     "- The benchmark keeps provenance for stale and rejected memories; it does not delete them or change production storage/retrieval.",
     "",

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { URL as NodeURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -8,12 +9,12 @@ type PackageJson = {
 };
 
 const packageJson = JSON.parse(
-  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  readFileSync(new NodeURL("../package.json", import.meta.url), "utf8"),
 ) as PackageJson;
 
-const authSchemaSource = readFileSync(new URL("./schema/auth.ts", import.meta.url), "utf8");
-const listSource = readFileSync(new URL("./list.ts", import.meta.url), "utf8");
-const searchSource = readFileSync(new URL("./search.ts", import.meta.url), "utf8");
+const authSchemaSource = readFileSync(new NodeURL("./schema/auth.ts", import.meta.url), "utf8");
+const listSource = readFileSync(new NodeURL("./list.ts", import.meta.url), "utf8");
+const searchSource = readFileSync(new NodeURL("./search.ts", import.meta.url), "utf8");
 
 describe("packages/db package metadata", () => {
   it("ships pg runtime and types as dependencies for source consumers", () => {

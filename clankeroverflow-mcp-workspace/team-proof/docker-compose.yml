@@ -1,0 +1,133 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: benchmark-only
+      POSTGRES_DB: clankeroverflow
+    networks:
+      - team-control
+    volumes:
+      - team-proof-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d clankeroverflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  team-api:
+    build:
+      context: ../..
+      dockerfile: apps/server/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://postgres:benchmark-only@postgres:5432/clankeroverflow
+      PORT: "3000"
+      HOST: 0.0.0.0
+      BETTER_AUTH_URL: http://team-api:3000
+      CORS_ORIGIN: http://team-api:3000
+      BETTER_AUTH_SECRET: benchmark-only-secret-change-me-32-chars
+      GITHUB_CLIENT_ID: benchmark-disabled
+      GITHUB_CLIENT_SECRET: benchmark-disabled
+      POSTHOG_API_KEY: ""
+      POSTHOG_HOST: http://127.0.0.1
+      SENTRY_DSN: ""
+      ENVIRONMENT: benchmark
+    command:
+      [
+        "sh",
+        "-c",
+        "/app/node_modules/.bin/tsx /app/packages/db/src/migrate.ts && node /app/apps/server/dist/node.mjs",
+      ]
+    networks:
+      - workers-internal
+      - team-control
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/trpc/healthCheck').then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  egress-proxy:
+    build:
+      context: ./egress
+    environment:
+      # Keep this list explicit.  Workers cannot use the production Clanker
+      # endpoint or turn this service into a general-purpose proxy.
+      EGRESS_LISTEN_PORT: "3128"
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY}
+      UPSTREAM_IDLE_TIMEOUT_MS: "720000"
+    networks:
+      - workers-internal
+      - egress-uplink
+    expose:
+      - "3128"
+    restart: "no"
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: ${TEAM_PROOF_WORKER_DOCKERFILE:-clankeroverflow-mcp-workspace/team-proof/Dockerfile.worker}
+    depends_on:
+      egress-proxy:
+        condition: service_started
+      team-api:
+        condition: service_healthy
+    # The runner sets these to the real host identity.  This keeps bind-mounted
+    # workspaces and per-worker state writable without granting root access.
+    user: "${TEAM_PROOF_UID:?set TEAM_PROOF_UID}:${TEAM_PROOF_GID:?set TEAM_PROOF_GID}"
+    environment:
+      CLANKER_SERVER_URL: http://team-api:3000
+      CLANKER_API_KEY:
+      CLANKER_MODE:
+      CLANKER_LOCAL_DB:
+      HTTP_PROXY: http://egress-proxy:3128
+      HTTPS_PROXY: http://egress-proxy:3128
+      http_proxy: http://egress-proxy:3128
+      https_proxy: http://egress-proxy:3128
+      NO_PROXY: localhost,127.0.0.1,team-api,egress-proxy
+      no_proxy: localhost,127.0.0.1,team-api,egress-proxy
+      OPENCODE_DISABLE_AUTOUPDATE: "1"
+      OPENCODE_DISABLE_MODELS_FETCH: "1"
+      XDG_CONFIG_HOME: /opt/xdg/config
+      XDG_CACHE_HOME: /tmp/xdg/cache
+      HOME: /tmp/home
+      TEAM_PROOF_CONDITION:
+      TEAM_PROOF_MODE:
+      TEAM_PROOF_FAMILY:
+      TEAM_PROOF_EPISODE_ID:
+      TEAM_PROOF_WORKER_ID:
+      TEAM_PROOF_MODEL:
+      TEAM_PROOF_WORKER_STATE: /tmp/worker-state
+    networks:
+      - workers-internal
+    read_only: true
+    tmpfs:
+      - /tmp:rw,mode=1777
+    # The runner injects one fresh workspace and one per-worker state directory.
+    # No host auth/configuration paths or credentials files are mounted.
+    volumes:
+      - type: bind
+        source: ${TEAM_PROOF_WORKSPACE:?set TEAM_PROOF_WORKSPACE to one fresh workspace}
+        target: /workspace
+      - type: bind
+        source: ${TEAM_PROOF_WORKER_STATE:?set TEAM_PROOF_WORKER_STATE to a per-worker state directory}
+        target: /tmp/worker-state
+
+networks:
+  workers-internal:
+    internal: true
+  team-control:
+    internal: true
+  egress-uplink: {}
+
+volumes:
+  team-proof-postgres:

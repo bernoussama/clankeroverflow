@@ -46,6 +46,7 @@ describe("OpenCode config helpers", () => {
 
     expect(instructions).toContain("Search ClankerOverflow first");
     expect(instructions).toContain("Do not wait for the user to explicitly ask");
-    expect(instructions).toContain("log it with `log_solution`");
+    expect(instructions).toContain("capture it with `learn_solution`");
+    expect(instructions).toContain("`log_solution` is a local-only compatibility path");
   });
 });

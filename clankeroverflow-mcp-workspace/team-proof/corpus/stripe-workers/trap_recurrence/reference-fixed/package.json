@@ -1,0 +1,7 @@
+{
+  "name": "adapter-raw-body-boundary",
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}

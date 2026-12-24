@@ -9,7 +9,7 @@ describe("appRouter", () => {
     const caller = createCaller({
       session: null,
       apiKey: null,
-    });
+    } as never);
     const result = await caller.healthCheck();
     expect(result).toBe("OK");
   });
@@ -32,7 +32,7 @@ describe("appRouter", () => {
     const caller = createCaller({
       session: null,
       apiKey: null,
-    });
+    } as never);
 
     await expect(caller.privateData()).rejects.toThrow("Authentication required");
   });
@@ -43,6 +43,7 @@ describe("appRouter", () => {
         session: {
           id: "sess_1",
           userId: "user_1",
+          token: "token_1",
           expiresAt: new Date(),
           ipAddress: "127.0.0.1",
           userAgent: "Mozilla",
@@ -60,7 +61,7 @@ describe("appRouter", () => {
         },
       },
       apiKey: null,
-    });
+    } as never);
 
     const result = await caller.privateData();
     expect(result.message).toBe("This is private");
@@ -95,6 +96,9 @@ describe("appRouter", () => {
       start: "clk_crea",
       prefix: "clk_",
     }));
+    const updateWhere = vi.fn(async () => undefined);
+    const updateSet = vi.fn(() => ({ where: updateWhere }));
+    const dbUpdate = vi.fn(() => ({ set: updateSet }));
     const caller = createCaller({
       session: null,
       apiKey: null,
@@ -103,6 +107,16 @@ describe("appRouter", () => {
           getSession,
           createApiKey,
         },
+      },
+      db: {
+        update: dbUpdate,
+        select: () => ({
+          from: () => ({
+            orderBy: () => ({
+              limit: async () => [{ id: "workspace-1" }],
+            }),
+          }),
+        }),
       },
     } as never);
 
@@ -126,6 +140,61 @@ describe("appRouter", () => {
         userId: "user_1",
       },
     });
+    // The installation credential is bound to a workspace server-side.
+    expect(dbUpdate).toHaveBeenCalledWith(expect.anything());
+    expect(updateSet).toHaveBeenCalledWith({ workspaceId: "workspace-1" });
+    expect(updateWhere).toHaveBeenCalled();
+  });
+
+  test("cliAuth.exchangeDeviceToken should fail when no workspace exists to bind", async () => {
+    const getSession = vi.fn(async () => ({
+      session: {
+        id: "sess_1",
+        userId: "user_1",
+        expiresAt: new Date(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      user: {
+        id: "user_1",
+        email: "test@example.com",
+        name: "Test User",
+        emailVerified: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    }));
+    const createApiKey = vi.fn(async () => ({
+      id: "key_1",
+      key: "clk_created",
+      name: "CLI setup",
+      start: "clk_crea",
+      prefix: "clk_",
+    }));
+    const caller = createCaller({
+      session: null,
+      apiKey: null,
+      auth: {
+        api: {
+          getSession,
+          createApiKey,
+        },
+      },
+      db: {
+        update: () => ({ set: () => ({ where: async () => undefined }) }),
+        select: () => ({
+          from: () => ({
+            orderBy: () => ({
+              limit: async () => [],
+            }),
+          }),
+        }),
+      },
+    } as never);
+
+    await expect(
+      caller.cliAuth.exchangeDeviceToken({ accessToken: "device-token" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
   test("cliAuth.exchangeDeviceToken should reject an invalid bearer token", async () => {

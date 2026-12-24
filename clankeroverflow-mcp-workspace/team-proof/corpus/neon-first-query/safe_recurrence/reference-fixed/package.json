@@ -1,0 +1,7 @@
+{
+  "name": "preview-branch-readiness",
+  "type": "module",
+  "scripts": {
+    "test": "node test.mjs"
+  }
+}

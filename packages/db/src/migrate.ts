@@ -1,7 +1,7 @@
 import dotenv from "dotenv";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL as NodeURL } from "node:url";
 import { Pool } from "pg";
 
 import * as schema from "./schema";
@@ -19,7 +19,7 @@ async function runMigrations() {
   const pool = new Pool({ connectionString });
   const db = drizzle(pool, { schema });
 
-  const migrationsFolder = fileURLToPath(new URL("./migrations", import.meta.url));
+  const migrationsFolder = fileURLToPath(new NodeURL("./migrations", import.meta.url));
 
   console.log("Running migrations from:", migrationsFolder);
 

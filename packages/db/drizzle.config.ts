@@ -11,7 +11,9 @@ if (!databaseUrl) {
 }
 
 export default defineConfig({
-  schema: "./src/schema",
+  // Keep test modules out of Drizzle Kit's schema loader. The directory also
+  // contains Vitest files, which are not valid runtime schema modules.
+  schema: "./src/schema/index.ts",
   out: "./src/migrations",
   dialect: "postgresql",
   dbCredentials: {

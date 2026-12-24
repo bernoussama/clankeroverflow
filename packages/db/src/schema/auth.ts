@@ -100,7 +100,13 @@ export const deviceCode = pgTable(
   ],
 );
 
-import { solution, solutionVote } from "./solutions";
+import {
+  solution,
+  solutionConflict,
+  solutionRevision,
+  solutionUse,
+  solutionVote,
+} from "./solutions";
 import { apikey } from "./api-keys";
 
 export const userRelations = relations(user, ({ many }) => ({
@@ -110,6 +116,9 @@ export const userRelations = relations(user, ({ many }) => ({
   apiKeys: many(apikey),
   deviceCodes: many(deviceCode),
   votes: many(solutionVote),
+  solutionRevisions: many(solutionRevision),
+  solutionUses: many(solutionUse),
+  solutionConflicts: many(solutionConflict),
 }));
 
 export const sessionRelations = relations(session, ({ one }) => ({

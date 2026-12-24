@@ -4,7 +4,9 @@ import type { getDb } from "./index";
 import type * as schema from "./schema";
 
 type Database = ReturnType<typeof getDb>;
-type SearchSolution = Omit<typeof schema.solution.$inferSelect, "updatedAt">;
+export type SearchSolution = Omit<typeof schema.solution.$inferSelect, "updatedAt"> & {
+  whyMatched: string;
+};
 export type HostedKeywordStrategy = "exact" | "tiered";
 
 /** Must match solution_search_vector_unicode_idx exactly. */
@@ -46,7 +48,15 @@ function isMissingPgTrgm(error: unknown): boolean {
 
 export async function searchSolutions(
   db: Database,
-  input: { query: string; limit: number; strategy?: HostedKeywordStrategy },
+  input: {
+    query: string;
+    limit: number;
+    strategy?: HostedKeywordStrategy;
+    workspaceId: string;
+    repositoryId?: string | null;
+    repository?: string | null;
+    includeLegacy?: boolean;
+  },
 ): Promise<SearchSolution[]> {
   const exactText = exactQueryText(input.query);
   const relaxedText = relaxedQueryText(input.query);
@@ -60,14 +70,32 @@ export async function searchSolutions(
   const candidatePredicate =
     strategy === "exact"
       ? sql`${TEXT_VECTOR} @@ ${strictQuery}`
-      : sql`${TEXT_VECTOR} @@ ${relaxedQuery} OR ${normalized} <% ${TRIGRAM_TEXT}`;
-  const similaritySetup =
-    strategy === "tiered"
-      ? sql`WITH search_settings AS MATERIALIZED (
-          SELECT set_config('pg_trgm.word_similarity_threshold', '0.35', true)
-        )`
-      : sql``;
-  const settingsJoin = strategy === "tiered" ? sql`, search_settings` : sql``;
+      : sql`${TEXT_VECTOR} @@ ${relaxedQuery} OR word_similarity(${normalized}, ${TRIGRAM_TEXT}) >= 0.35`;
+  const workspaceId = input.workspaceId;
+  const repositoryId = input.repositoryId ?? input.repository ?? null;
+  const scopePredicate = repositoryId
+    ? sql`("scope" = 'workspace' OR ("scope" = 'repository' AND ("repository_id" = ${repositoryId} OR "repository" = ${repositoryId})))`
+    : sql`"scope" = 'workspace'`;
+  const visiblePredicate = input.includeLegacy
+    ? sql`"status" IN ('verified', 'provisional', 'legacy') AND "incompatible" = false`
+    : sql`"status" IN ('verified', 'provisional') AND "incompatible" = false`;
+  const rankPredicate = repositoryId
+    ? sql`CASE
+        WHEN "scope" = 'repository' AND "status" = 'verified' THEN 0
+        WHEN "scope" = 'repository' AND "status" = 'provisional' THEN 1
+        WHEN "scope" = 'workspace' AND "status" = 'verified' THEN 2
+        WHEN "scope" = 'workspace' AND "status" = 'provisional' THEN 3
+        ELSE 4
+      END`
+    : sql`CASE
+        WHEN "status" = 'verified' THEN 0
+        WHEN "status" = 'provisional' THEN 1
+        ELSE 2
+      END`;
+  const whyMatched =
+    strategy === "exact"
+      ? sql<string>`CASE WHEN ${TEXT_VECTOR} @@ ${strictQuery} THEN 'keyword exact match' ELSE 'keyword match' END`
+      : sql<string>`CASE WHEN ${TEXT_VECTOR} @@ ${strictQuery} THEN 'keyword exact match' ELSE 'keyword tiered match' END`;
   const similarityOrder =
     strategy === "tiered"
       ? sql`word_similarity(${normalized}, ${TRIGRAM_TEXT})`
@@ -75,13 +103,20 @@ export async function searchSolutions(
 
   try {
     const { rows } = await db.execute<SearchSolution>(sql`
-      ${similaritySetup}
-      SELECT "id", "problem", "solution", "tags",
-             "user_id" AS "userId", "score",
-             "created_at" AS "createdAt"
-      FROM "solution"${settingsJoin}
-      WHERE ${candidatePredicate}
+      SELECT "id", "workspace_id" AS "workspaceId", "scope", "repository_id" AS "repositoryId", "repository", "status", "incompatible",
+             "installation_id" AS "installationId", "problem", "root_cause" AS "rootCause", "solution",
+             "verification", "fingerprints", "framework", "runtime", "package_manager" AS "packageManager",
+             "package_name" AS "packageName", "package_context" AS "packageContext",
+             "dependency_context" AS "dependencyContext", "confidence", "episode_evidence_ids" AS "episodeEvidenceIds", "tags",
+             "user_id" AS "userId", "score", "created_at" AS "createdAt",
+             ${whyMatched} AS "whyMatched"
+      FROM "solution"
+      WHERE "workspace_id" = ${workspaceId}
+        AND ${scopePredicate}
+        AND ${visiblePredicate}
+        AND (${candidatePredicate})
       ORDER BY
+        ${rankPredicate},
         CASE WHEN ${TEXT_VECTOR} @@ ${strictQuery} THEN 0 ELSE 1 END,
         ts_rank(${TEXT_VECTOR}, ${candidateQuery}) DESC,
         ${similarityOrder} DESC,
@@ -94,12 +129,20 @@ export async function searchSolutions(
     if (!isMissingPgTrgm(error)) throw error;
 
     const { rows } = await db.execute<SearchSolution>(sql`
-      SELECT "id", "problem", "solution", "tags",
-             "user_id" AS "userId", "score",
-             "created_at" AS "createdAt"
+      SELECT "id", "workspace_id" AS "workspaceId", "scope", "repository_id" AS "repositoryId", "repository", "status", "incompatible",
+             "installation_id" AS "installationId", "problem", "root_cause" AS "rootCause", "solution",
+             "verification", "fingerprints", "framework", "runtime", "package_manager" AS "packageManager",
+             "package_name" AS "packageName", "package_context" AS "packageContext",
+             "dependency_context" AS "dependencyContext", "confidence", "episode_evidence_ids" AS "episodeEvidenceIds", "tags",
+             "user_id" AS "userId", "score", "created_at" AS "createdAt",
+             ${whyMatched} AS "whyMatched"
       FROM "solution"
-      WHERE ${TEXT_VECTOR} @@ ${candidateQuery}
+      WHERE "workspace_id" = ${workspaceId}
+        AND ${scopePredicate}
+        AND ${visiblePredicate}
+        AND (${TEXT_VECTOR} @@ ${candidateQuery})
       ORDER BY
+        ${rankPredicate},
         CASE WHEN ${TEXT_VECTOR} @@ ${strictQuery} THEN 0 ELSE 1 END,
         ts_rank(${TEXT_VECTOR}, ${candidateQuery}) DESC,
         "score" DESC,

@@ -1,0 +1,59 @@
+# syntax=docker/dockerfile:1
+
+FROM node:22-bookworm-slim AS build
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends python3 make g++ git ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/source
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages ./packages
+
+RUN npm install --global pnpm@11.5.0 \
+  && pnpm install --frozen-lockfile --filter @clankeroverflow/cli... \
+  && pnpm --filter @clankeroverflow/cli build \
+  && mkdir -p /opt/runtime \
+  && cp packages/cli/package.json /opt/runtime/package.json \
+  && cp -R packages/cli/.claude-plugin /opt/runtime/.claude-plugin \
+  && cp -R packages/cli/.codex-plugin /opt/runtime/.codex-plugin \
+  && cp packages/cli/.mcp.json /opt/runtime/.mcp.json \
+  && cp -R packages/cli/commands /opt/runtime/commands \
+  && cp -R packages/cli/dist /opt/runtime/dist \
+  && cp -R packages/cli/extensions /opt/runtime/extensions \
+  && cp -R packages/cli/hooks /opt/runtime/hooks \
+  && cp packages/cli/openclaw.plugin.json /opt/runtime/openclaw.plugin.json \
+  && cp -R packages/cli/skills /opt/runtime/skills \
+  && node -e 'const fs = require("node:fs"); const path = "/opt/runtime/package.json"; const pkg = JSON.parse(fs.readFileSync(path, "utf8")); delete pkg.devDependencies; fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + "\n");' \
+  && find /opt/runtime -type f \( -name "*.mjs" -o -name "*.json" -o -name "*.md" \) -exec sed -i \
+    -e 's#https://api\.clankeroverflow\.com#http://team-api:3000#g' \
+    -e 's#https://clankeroverflow\.com#http://team-api:3000#g' {} + \
+  && printf '%s\n' 'packages:' '  - "."' 'allowBuilds:' '  better-sqlite3: true' > /opt/runtime/pnpm-workspace.yaml \
+  && cd /opt/runtime \
+  && pnpm install --prod --ignore-scripts=false
+
+FROM node:22-bookworm-slim
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates git \
+  && rm -rf /var/lib/apt/lists/* \
+  && npm install --global --omit=dev @earendil-works/pi-coding-agent@0.84.1 \
+  && mkdir -p /workspace \
+  && chmod 0777 /workspace
+
+COPY --from=build /opt/runtime /opt/clankeroverflow-cli
+COPY clankeroverflow-mcp-workspace/team-proof/pi/team-proof-extension.ts /opt/team-proof-pi/team-proof-extension.ts
+COPY clankeroverflow-mcp-workspace/team-proof/pi/team-proof-gate.mjs /opt/team-proof-pi/team-proof-gate.mjs
+COPY clankeroverflow-mcp-workspace/team-proof/pi/team_proof_search.mjs /opt/team-proof-pi/team_proof_search.mjs
+COPY clankeroverflow-mcp-workspace/team-proof/pi/team_proof_memory_candidate.mjs /opt/team-proof-pi/team_proof_memory_candidate.mjs
+COPY clankeroverflow-mcp-workspace/team-proof/pi/team-worker.sh /usr/local/bin/team-worker
+
+ENV NODE_PATH=/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/node_modules:/usr/local/lib/node_modules
+
+RUN ln -s /opt/clankeroverflow-cli/dist/index.mjs /usr/local/bin/clanker \
+  && chmod 0755 /usr/local/bin/team-worker
+
+ENV HOME=/tmp/home XDG_CONFIG_HOME=/opt/xdg/config XDG_CACHE_HOME=/tmp/xdg/cache
+USER 1000:1000
+WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/team-worker"]
