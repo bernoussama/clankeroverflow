@@ -238,6 +238,20 @@ export class KnowledgeAccountMismatchError extends Error {
   }
 }
 
+/** Thrown when revising a retracted note: it stays retracted, so the edit is neither applied nor queued. */
+export class KnowledgeRetractedError extends Error {
+  constructor() {
+    super("This memory was retracted and can no longer be revised; save a new one instead.");
+  }
+}
+
+/** The server refused a revision because the note was retracted; retrying cannot succeed. */
+function refusedAsRetracted(error: unknown): boolean {
+  return (
+    (error as { data?: { code?: string } } | null | undefined)?.data?.code === "PRECONDITION_FAILED"
+  );
+}
+
 /**
  * Fingerprint of the server and credential a remote mirror belongs to (never
  * the credential itself). Null without a credential: nothing can be bound.
@@ -292,7 +306,8 @@ export type ReportKnowledgeConflictInput = {
 export type ReportKnowledgeConflictResult = {
   id: string;
   knowledgeId: string;
-  status: "disputed";
+  /** "retracted" when the note already was: a conflict never un-retracts it. */
+  status: "disputed" | "retracted";
   quarantined: true;
   reuseRecommendation: KnowledgeReuseRecommendation;
 };
@@ -874,6 +889,14 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
     return write.immediate();
   }
 
+  /** The server reports the note retracted: undo an offline edit's revival and drop its queued writes. */
+  applyRetraction(id: string) {
+    this.db.transaction(() => {
+      this.discardPending(id);
+      this.applyRemoteStatus(id, "retracted");
+    })();
+  }
+
   /** Drop a note's queued writes so they are never sent. */
   discardPending(knowledgeId: string) {
     this.db
@@ -1317,6 +1340,7 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       .prepare("SELECT * FROM knowledge WHERE id = ? AND workspace_id = ?")
       .get(input.id, this.workspaceId) as Record<string, unknown> | undefined;
     if (!item) throw new Error("Knowledge item not found");
+    if (item.status === "retracted") throw new KnowledgeRetractedError();
     const currentRevision = Number(item.current_revision);
     if (input.expectedRevision !== undefined && input.expectedRevision !== currentRevision) {
       throw new Error("Knowledge revision is stale; refetch before revising");
@@ -1509,7 +1533,8 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
       Boolean(input.episodeId) &&
       (independentUse || sourceIndependent);
     const needsRevalidation =
-      ineffectiveInstallations.size >= 2 && !["disputed", "reverted"].includes(String(item.status));
+      ineffectiveInstallations.size >= 2 &&
+      !["disputed", "reverted", "retracted"].includes(String(item.status));
     const status = (
       promoted ? "verified" : needsRevalidation ? "needs_revalidation" : item.status
     ) as KnowledgeStatus;
@@ -1597,20 +1622,21 @@ export class LocalKnowledgeBackend implements KnowledgeBackend {
         evidence,
         nowIso(),
       );
-    this.db
+    const disputed = this.db
       .prepare(
-        "UPDATE knowledge SET status = 'disputed', updated_at = ? WHERE id = ? AND workspace_id = ?",
+        "UPDATE knowledge SET status = 'disputed', updated_at = ? WHERE id = ? AND workspace_id = ? AND status != 'retracted'",
       )
       .run(nowIso(), input.knowledgeId, this.workspaceId);
+    const status = disputed.changes > 0 ? "disputed" : "retracted";
     return {
       id: conflictId,
       knowledgeId: input.knowledgeId,
-      status: "disputed",
+      status,
       quarantined: true,
       reuseRecommendation: {
         decision: "avoid",
         reason: "A real environment reported a conflict; the knowledge is quarantined.",
-        context: { status: "disputed", incompatible: true, episodeId: input.episodeId },
+        context: { status, incompatible: true, episodeId: input.episodeId },
       },
     };
   }
@@ -2143,6 +2169,10 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
       this.bindForQueue();
       const reason = error instanceof Error ? error.message : String(error);
       const localId = this.mirror.localIdFor(input.id);
+      if (refusedAsRetracted(error)) {
+        this.mirror.applyRetraction(localId);
+        throw new KnowledgeRetractedError();
+      }
       // Offline-first corrections: when the memory is mirrored, apply the
       // revision locally now and queue the remote revision for the outbox;
       // a transport outage must not block a correction.
@@ -2154,7 +2184,8 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
           queued: true,
           warning: `Remote revision queued locally: ${reason}`,
         } as KnowledgeRevisionResult & { queued: boolean; warning: string };
-      } catch {
+      } catch (mirrorError) {
+        if (mirrorError instanceof KnowledgeRetractedError) throw mirrorError;
         this.mirror.queuePending("sync", payload, { knowledgeId: localId });
         throw new Error(`Remote knowledge revision queued locally: ${reason}`);
       }
@@ -2404,6 +2435,13 @@ class RemoteKnowledgeBackend implements KnowledgeBackend {
         this.mirror.markPending(item.id, "synced");
         synced += 1;
       } catch (error) {
+        if (item.operation === "sync" && item.knowledgeId && refusedAsRetracted(error)) {
+          this.mirror.applyRetraction(item.knowledgeId);
+          warnings.push(
+            `Memory ${item.knowledgeId} was retracted, so an edit made offline was not published.`,
+          );
+          continue;
+        }
         // Rejections surface as failures, never as "queued"; the backoff on
         // attempts throttles the retry cadence.
         this.mirror.markPending(item.id, "failed", error);

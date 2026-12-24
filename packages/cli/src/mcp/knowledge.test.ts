@@ -145,6 +145,32 @@ describe("local private knowledge backend", () => {
     local.close();
   });
 
+  test("use and conflict reports leave a retracted note retracted", async () => {
+    const store = backend();
+    const { id } = await store.remember({
+      kind: "fact",
+      title: "Old port",
+      content: "5432",
+      sourceDigest: "sha256:port",
+    });
+    await store.retract(id);
+    for (const installationId of ["one", "two"]) {
+      const use = await store.recordUse({
+        knowledgeId: id,
+        installationId,
+        episodeId: `episode-${installationId}`,
+        outcome: "ineffective",
+        verificationLevel: "high",
+        appliedSummary: "did not help",
+      });
+      expect(use.status).toBe("retracted");
+    }
+    const report = await store.reportConflict({ knowledgeId: id, reason: "wrong port" });
+    expect(report.status).toBe("retracted");
+    expect((await store.get(id)).item.status).toBe("retracted");
+    store.close();
+  });
+
   test("the phone-number rule ignores UUIDs but still catches phone numbers", () => {
     expect(violatesDenyList({ messageId: "550e8400-e29b-41d4-a716-446655440000#0" })).toBe(false);
     expect(violatesDenyList("call +1 555-123-4567")).toBe(true);

@@ -98,19 +98,24 @@ const MAX_SYNC_PAGES = 200;
  */
 export async function syncKnowledgeMirror(
   config: ServerConfig,
-): Promise<{ pushed: number; remaining: number; pulled: number } | null> {
+): Promise<{ pushed: number; remaining: number; pulled: number; warnings: string[] } | null> {
   if (config.mode !== "remote" || !config.apiKey) return null;
   // Every call throws KnowledgeAccountMismatchError when the mirror belongs to another workspace.
   const backend = createKnowledgeBackend(config, "remote");
   try {
-    const outbox = (await backend.syncPending?.()) ?? { synced: 0, remaining: 0 };
+    const outbox = (await backend.syncPending?.()) ?? { synced: 0, remaining: 0, warnings: [] };
     let pulled = 0;
     for (let page = 0; page < MAX_SYNC_PAGES && backend.sync; page++) {
       const result = await backend.sync({ limit: 100 });
       pulled += result.items.length;
       if (!result.hasMore) break;
     }
-    return { pushed: outbox.synced, remaining: outbox.remaining, pulled };
+    return {
+      pushed: outbox.synced,
+      remaining: outbox.remaining,
+      pulled,
+      warnings: outbox.warnings,
+    };
   } finally {
     backend.close?.();
   }

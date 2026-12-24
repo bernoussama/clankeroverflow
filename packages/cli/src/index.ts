@@ -499,6 +499,7 @@ export function createProgram(options: CreateProgramOptions = {}) {
             pc.green(pc.bold("✔ Memory")) +
               ` pushed ${memory.pushed} queued write(s) (${memory.remaining} remaining), pulled ${memory.pulled} note(s).`,
           );
+          for (const warning of memory.warnings) console.log(pc.yellow(`  ${warning}`));
           refreshTeamIndexSafely(config);
         }
       } catch (error: any) {

@@ -98,6 +98,11 @@ vi.mock("./trpc", () => ({
         mutate: async (input: Record<string, unknown>) => {
           down();
           server.calls.push({ op: "revise", input });
+          if (server.item?.status === "retracted") {
+            throw Object.assign(new Error("Knowledge item was retracted"), {
+              data: { code: "PRECONDITION_FAILED" },
+            });
+          }
           if (input.codeAnchors) server.item = { ...server.item, codeAnchors: input.codeAnchors };
           return {
             id: "remote-1",
@@ -561,6 +566,46 @@ test("retracting a note drops its queued revision, which would bring it back", a
   mirror.close();
   backend.close?.();
 });
+
+test("an offline edit of a note a teammate retracted is dropped, not retried or revived", async () => {
+  const data = join(tempRoot(), "data");
+  const backend = backendAt(data);
+  const { id } = await backend.remember(fix);
+  server.offline = true;
+  await backend.revise({ ...fix, id, title: "Raise it more" });
+  server.offline = false;
+  server.item = { ...server.item, status: "retracted" };
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_600_000);
+  const result = await syncKnowledgeMirror(configAt(data));
+  expect(result).toMatchObject({ pushed: 0, remaining: 0 });
+  expect(result!.warnings).toEqual([expect.stringContaining("was retracted")]);
+  expect(backend.list!()).toEqual([]);
+  // The edit's text is not lost: it stays in this machine's history.
+  const mirror = mirrorAt(data);
+  const detail = await mirror.get(mirror.localIdFor(id));
+  expect(detail.item.status).toBe("retracted");
+  expect(detail.history!.map((row) => row.title)).toContain("Raise it more");
+  mirror.close();
+  backend.close?.();
+});
+
+test.each([false, true])(
+  "revising a retracted note is an error and queues nothing (offline: %s)",
+  async (offline) => {
+    const data = join(tempRoot(), "data");
+    const backend = backendAt(data);
+    const { id } = await backend.remember(fix);
+    server.item = { ...server.item, status: "retracted" };
+    if (offline) await backend.retract(id);
+    server.offline = offline;
+    await expect(backend.revise({ ...fix, id })).rejects.toThrow(/was retracted/);
+    expect(backend.list!()).toEqual([]);
+    const mirror = mirrorAt(data);
+    expect(mirror.listPending()).toEqual([]);
+    mirror.close();
+    backend.close?.();
+  },
+);
 
 test("a write that loses the mirror to another workspace mid-flight leaves nothing in it", async () => {
   const data = join(tempRoot(), "data");
