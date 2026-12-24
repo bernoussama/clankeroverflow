@@ -6,3 +6,4 @@ export * from "./query";
 export * from "./sanitize";
 export * from "./validation";
 export * from "./contracts/knowledge-backend";
+export * from "./code-anchors";

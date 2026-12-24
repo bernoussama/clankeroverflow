@@ -49,7 +49,8 @@ export function registerMemoryCommands(program: Command, deps: Deps) {
           return;
         }
         for (const item of items) {
-          console.log(`${pc.cyan(item.id)}  ${item.kind}  ${item.status}  ${item.title}`);
+          const status = item.codeChanged ? `${item.status} (code changed)` : item.status;
+          console.log(`${pc.cyan(item.id)}  ${item.kind}  ${status}  ${item.title}`);
         }
       } catch (error) {
         console.error(pc.red(safeErrorMessage(error)));

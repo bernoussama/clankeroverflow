@@ -8,6 +8,7 @@ import {
   type KnowledgeSearchResult,
   type SearchKnowledgeInput,
 } from "../mcp/knowledge";
+import { CODE_CHANGED_RANK_PENALTY, demoteChanged } from "../mcp/code-anchors";
 
 /** Which store a memory lives in. Personal notes never sync anywhere. */
 export type MemoryLayer = "team" | "personal";
@@ -68,16 +69,25 @@ export async function searchLayers(
   input: SearchKnowledgeInput,
   personalRepo: string | null,
 ): Promise<LayeredResult[]> {
+  // The code-changed rank penalty is applied once, after merging; per store it
+  // would let a changed hit in one store outrank a fresh hit in the other.
+  const demote = !input.includeStale && input.rankCodeChanged !== false;
+  const perStore = {
+    ...input,
+    limit: demote ? input.limit + CODE_CHANGED_RANK_PENALTY : input.limit,
+    rankCodeChanged: false,
+  };
   const [teamResults, personalResults] = await Promise.all([
-    team.search(input),
+    team.search(perStore),
     personal && personalRepo
       ? personal
-          .search({ ...input, scope: "repository", repositoryId: personalRepo })
+          .search({ ...perStore, scope: "repository", repositoryId: personalRepo })
           .then((items) => items.filter((item) => item.repositoryId === personalRepo))
           .catch(() => [])
       : [],
   ]);
-  return mergeLayers(teamResults, personalResults, input.limit);
+  const merged = mergeLayers(teamResults, personalResults, perStore.limit);
+  return (demote ? demoteChanged(merged) : merged).slice(0, input.limit);
 }
 
 /**

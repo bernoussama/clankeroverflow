@@ -11,10 +11,12 @@ import {
   type KnowledgeUseOutcome,
 } from "@clankeroverflow/db";
 import {
+  codeAnchorsSchema,
   recommendReuse,
   payloadHash,
   postgresOrTsQueryText,
   reciprocalRankFusion,
+  type CodeAnchor,
   type RecommendationDecision,
 } from "@clankeroverflow/memory-core";
 import type { Context } from "../context";
@@ -118,6 +120,8 @@ const rememberSchema = z
     evidence: z.array(evidenceSchema).max(50).default([]),
     operationId: z.string().trim().min(8).max(200).optional(),
     incompatible: z.boolean().default(false),
+    /** Files the note depends on. On revise, omitted keeps them and [] clears them. */
+    codeAnchors: codeAnchorsSchema.optional(),
   })
   .superRefine((input, ctx) => {
     if (input.scope === "repository" && !input.repositoryId) {
@@ -198,6 +202,8 @@ const reviseSchema = z
     evidence: z.array(evidenceSchema).max(50).default([]),
     operationId: z.string().trim().min(8).max(200).optional(),
     incompatible: z.boolean().default(false),
+    /** Files the note depends on. On revise, omitted keeps them and [] clears them. */
+    codeAnchors: codeAnchorsSchema.optional(),
   })
   .superRefine((input, ctx) => {
     if (input.scope === "repository" && !input.repositoryId) {
@@ -362,6 +368,7 @@ function labelFor(decision: RecommendationDecision): "reuse" | "candidate" | "ab
 
 function compactKnowledge(row: {
   seq?: number | null;
+  codeAnchors?: CodeAnchor[] | null;
   incompatible?: boolean | null;
   id: string;
   originId: string | null;
@@ -388,6 +395,7 @@ function compactKnowledge(row: {
   return {
     ...row,
     seq: row.seq ?? null,
+    codeAnchors: row.codeAnchors ?? [],
     originId: row.originId,
     stale,
     deletedAt: row.deletedAt,
@@ -472,6 +480,14 @@ async function runIdempotent<TInput extends { operationId?: string }>(
   const workspaceId = ctx.workspaceId;
   const { operationId } = input;
   if (!operationId) return impl(ctx, input);
+  // Code anchors hash the caller's working tree, which may move between
+  // retries of one operation, and expectedRevision is a precondition, not
+  // content; neither decides whether it is a replay (the CLI mirror agrees).
+  const {
+    codeAnchors: _codeAnchors,
+    expectedRevision: _expectedRevision,
+    ...hashed
+  } = input as TInput & { codeAnchors?: unknown; expectedRevision?: unknown };
 
   const stored = await ctx.db
     .select({
@@ -488,7 +504,7 @@ async function runIdempotent<TInput extends { operationId?: string }>(
     .limit(1);
   const first = stored[0];
   if (first) {
-    if (first.hash !== payloadHash(input)) {
+    if (first.hash !== payloadHash(hashed)) {
       throw new TRPCError({
         code: "CONFLICT",
         message: "Operation ID was already used with different content; use a new operation ID",
@@ -501,7 +517,7 @@ async function runIdempotent<TInput extends { operationId?: string }>(
     id: crypto.randomUUID(),
     operationId,
     workspaceId,
-    payloadHash: payloadHash(input),
+    payloadHash: payloadHash(hashed),
     resultJson: result as never,
     createdBy: authenticatedUserId(ctx),
   });
@@ -565,6 +581,7 @@ async function rememberImpl(ctx: RouterCtx, input: z.infer<typeof rememberSchema
         kind: input.kind,
         status: "provisional",
         incompatible: input.incompatible,
+        codeAnchors: input.codeAnchors ?? [],
         title: input.title,
         summary: input.summary ?? null,
         currentRevision: 1,
@@ -656,7 +673,9 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
       ),
     )
     .limit(1);
-  if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
+  // A deleted note keeps no content, so a late revision must not put any back.
+  if (!current || current.deletedAt != null)
+    throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
   if (input.expectedRevision !== undefined && input.expectedRevision !== current.currentRevision) {
     throw new TRPCError({
       code: "CONFLICT",
@@ -731,7 +750,7 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
           createdAt: now,
         })),
       );
-      await tx
+      const updated = await tx
         .update(schema.knowledge)
         .set({
           kind: input.kind,
@@ -750,11 +769,20 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
           // The reviser now owns the content, so independence is judged
           // against them: they cannot verify their own revision.
           authorInstallationId: ctx.installationId,
+          ...(input.codeAnchors ? { codeAnchors: input.codeAnchors } : {}),
           updatedAt: now,
         })
         .where(
-          and(eq(schema.knowledge.id, current.id), eq(schema.knowledge.workspaceId, workspaceId)),
-        );
+          and(
+            eq(schema.knowledge.id, current.id),
+            eq(schema.knowledge.workspaceId, workspaceId),
+            isNull(schema.knowledge.deletedAt),
+          ),
+        )
+        .returning({ id: schema.knowledge.id });
+      // Deleted since it was read: roll the new revision back.
+      if (updated.length === 0)
+        throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
     }),
     DB_TIMEOUT_MS,
     "Knowledge revision timed out",
@@ -764,6 +792,8 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
     revision,
     status: "provisional" as const,
     reuseRecommendation: "candidate" as const,
+    // Authoritative anchors after this revision, so a client mirror can apply them as-is.
+    codeAnchors: input.codeAnchors ?? current.codeAnchors ?? [],
   };
 }
 
@@ -1019,6 +1049,19 @@ export const knowledgeRouter = router({
     const now = new Date();
     await withTimeout(
       ctx.db.transaction(async (tx) => {
+        // First, so a concurrent revision either finishes before the purge
+        // below or sees the tombstone and rolls back.
+        await tx
+          .update(schema.knowledge)
+          .set({
+            title: "",
+            summary: null,
+            sourceDigest: "",
+            codeAnchors: [],
+            deletedAt: now,
+            updatedAt: now,
+          })
+          .where(eq(schema.knowledge.id, item.id));
         await tx
           .delete(schema.knowledgeRevision)
           .where(eq(schema.knowledgeRevision.knowledgeId, item.id));
@@ -1033,10 +1076,6 @@ export const knowledgeRouter = router({
               eq(schema.knowledgeLink.toKnowledgeId, item.id),
             ),
           );
-        await tx
-          .update(schema.knowledge)
-          .set({ title: "", summary: null, sourceDigest: "", deletedAt: now, updatedAt: now })
-          .where(eq(schema.knowledge.id, item.id));
       }),
       DB_TIMEOUT_MS,
       "Knowledge delete timed out",
@@ -1079,6 +1118,7 @@ export const knowledgeRouter = router({
       sourceValidUntil: schema.knowledge.sourceValidUntil,
       updatedAt: schema.knowledge.updatedAt,
       deletedAt: schema.knowledge.deletedAt,
+      codeAnchors: schema.knowledge.codeAnchors,
     };
     const listQuery = (where: SQL | undefined, order: SQL) =>
       withTimeout(
@@ -1174,6 +1214,8 @@ export const knowledgeRouter = router({
           sourceValidUntil: schema.knowledge.sourceValidUntil,
           updatedAt: schema.knowledge.updatedAt,
           deletedAt: schema.knowledge.deletedAt,
+          codeAnchors: schema.knowledge.codeAnchors,
+          incompatible: schema.knowledge.incompatible,
         })
         .from(schema.knowledge)
         .where(
@@ -1208,6 +1250,8 @@ export const knowledgeRouter = router({
       items: visibleRows.map(compactKnowledge),
       nextCursor,
       hasMore,
+      // Lets a client tell a rotated key from a key for another workspace.
+      workspaceId,
     };
   }),
 

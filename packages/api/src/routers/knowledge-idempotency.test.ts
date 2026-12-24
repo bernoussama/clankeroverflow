@@ -177,4 +177,48 @@ describe("knowledge operation idempotency", () => {
     await caller.knowledge.remember({ ...rememberInput, operationId: "op_remember_0002" });
     expect(operations).toHaveLength(2);
   });
+
+  test("code anchors are stored with the note, validated, and do not decide replays", async () => {
+    await tagSchema({
+      knowledge: "knowledge",
+      knowledgeRevision: "knowledge_revision",
+      knowledgeEvidence: "knowledge_evidence",
+      knowledgeOperation: "knowledge_operation",
+    });
+    const { db, operations, inserts, state } = fakeDb();
+    const caller = createCaller({
+      auth: null,
+      db,
+      session: null,
+      apiKey: { id: "installation-a", referenceId: "user-a" },
+      installationId: "installation-a",
+      workspaceId: "workspace-a",
+    } as never);
+    const anchor = (sha: string) => ({
+      repo: "github.com/acme/app",
+      path: "src/db.ts",
+      sha256: sha.repeat(64),
+    });
+
+    state.operationIdFilter = "op_remember_0001";
+    const first = await caller.knowledge.remember({ ...rememberInput, codeAnchors: [anchor("a")] });
+    const stored = inserts.find((entry) => entry.table === "knowledge")!.values as Record<
+      string,
+      unknown
+    >;
+    expect(stored.codeAnchors).toEqual([anchor("a")]);
+    // A retry after the file moved on hashes differently; it is still the same operation.
+    await expect(
+      caller.knowledge.remember({ ...rememberInput, codeAnchors: [anchor("b")] }),
+    ).resolves.toEqual(first);
+    expect(operations).toHaveLength(1);
+
+    await expect(
+      caller.knowledge.remember({
+        ...rememberInput,
+        operationId: "op_remember_0003",
+        codeAnchors: [{ ...anchor("a"), path: "/home/me/app/src/db.ts" }],
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
 });

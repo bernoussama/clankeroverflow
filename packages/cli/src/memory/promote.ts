@@ -60,6 +60,9 @@ export async function promoteNotes(input: {
         scope: repositoryId ? "repository" : "workspace",
         repositoryId,
         provenance: { promotedFrom: "personal", personalId: item.id },
+        // Anchors name the repository and repo-relative paths, so teammates'
+        // checkouts can tell when the code behind a promoted fix changed.
+        codeAnchors: item.codeAnchors?.length ? item.codeAnchors : undefined,
       });
       // A queued result carries a local mirror id, not the team id; the
       // origin_id makes a later retry resolve to the real entry.

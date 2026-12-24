@@ -4,7 +4,7 @@ import type { Auth } from "@clankeroverflow/auth";
 import type { Database } from "@clankeroverflow/db";
 
 import type { PostHogClient } from "./posthog";
-import { resolveUserWorkspaceId } from "./workspace";
+import { resolveApiKeyWorkspaceId, resolveUserWorkspaceId } from "./workspace";
 
 function getRequestIdentity(headers: Headers) {
   const forwardedFor = headers.get("cf-connecting-ip") ?? headers.get("x-forwarded-for");
@@ -81,7 +81,7 @@ export async function createContext({ context }: CreateContextOptions) {
   // fallback workspace. Procedures reject requests without a workspace.
   let workspaceId: string | undefined;
   if (apiKey) {
-    workspaceId = (apiKey as (VerifiedApiKey & { workspaceId?: string }) | null)?.workspaceId;
+    workspaceId = await resolveApiKeyWorkspaceId(db, apiKey.id);
   } else if (session?.user?.id) {
     try {
       workspaceId = await resolveUserWorkspaceId(db, session.user.id);

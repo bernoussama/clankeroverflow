@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeIndexFile } from "../dream/index-file";
 import { INDEX_MAX_BYTES, memoryIndexPath } from "../dream/paths";
 import { runHookEvent } from "../hooks/controller";
+import { anchorFiles } from "../mcp/code-anchors";
 import { LocalKnowledgeBackend } from "../mcp/knowledge";
 import { readMemoryContext } from "./inject";
 import { teamIndexText, writeTeamIndex } from "./team-index";
@@ -45,6 +47,35 @@ describe("readMemoryContext", () => {
     const out = readMemoryContext(home, "/work/app", REPO);
     expect(Buffer.byteLength(out)).toBeLessThanOrEqual(INDEX_MAX_BYTES);
     expect(out.endsWith(")")).toBe(true); // clipped at a line boundary
+  });
+});
+
+describe("code-changed notes at session start", () => {
+  it("drops a cached team index entry whose anchored file changed after the index was written", async () => {
+    const repo = join(home, "app");
+    mkdirSync(repo);
+    execFileSync("git", ["init", "-q", repo]);
+    const file = join(repo, "db.ts");
+    writeFileSync(file, "pool 10\n");
+    const dbPath = join(home, "team.sqlite");
+    const store = new LocalKnowledgeBackend({ dbPath });
+    const note = await store.remember({
+      kind: "fix",
+      title: "Raise the pool",
+      content: "pool 10",
+      sourceDigest: "sha256:x",
+      codeAnchors: anchorFiles([file], repo),
+    });
+    store.close();
+    writeIndexFile(
+      memoryIndexPath(home, REPO, "team"),
+      `- fix: Raise the pool (mem:${note.id})\n- other (mem:t2)\n`,
+    );
+    expect(readMemoryContext(home, repo, REPO, dbPath)).toContain(`mem:${note.id}`);
+    writeFileSync(file, "pool 99\n");
+    const out = readMemoryContext(home, repo, REPO, dbPath);
+    expect(out).not.toContain(`mem:${note.id}`);
+    expect(out).toContain("mem:t2");
   });
 });
 

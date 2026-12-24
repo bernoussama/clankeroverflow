@@ -4,7 +4,12 @@ import { homedir } from "node:os";
 import { renderIndex, writeIndexFile, type IndexLine } from "../dream/index-file";
 import { INDEX_MAX_LINES, memoryIndexPath } from "../dream/paths";
 import type { ServerConfig } from "../mcp/config";
-import { LocalKnowledgeBackend, type KnowledgeSearchResult } from "../mcp/knowledge";
+import {
+  createKnowledgeBackend,
+  knowledgeAccount,
+  LocalKnowledgeBackend,
+  type KnowledgeSearchResult,
+} from "../mcp/knowledge";
 import { repoKey } from "../sessions/repo-key";
 
 const firstSentence = (text: string) => /^.*?[.!?](?=\s|$)/s.exec(text.trim())?.[0] ?? text.trim();
@@ -45,7 +50,16 @@ export function writeTeamIndex(options: {
  * knowledge database.
  */
 export function refreshTeamIndexSafely(
-  config: Pick<ServerConfig, "localDbPath" | "workspaceId" | "repositoryId">,
+  config: Pick<
+    ServerConfig,
+    | "localDbPath"
+    | "workspaceId"
+    | "repositoryId"
+    | "mode"
+    | "serverUrl"
+    | "apiKey"
+    | "installationCredential"
+  >,
   home = process.env.HOME ?? homedir(),
   cwd = process.cwd(),
 ) {
@@ -57,11 +71,47 @@ export function refreshTeamIndexSafely(
       workspaceId: config.workspaceId || "local",
     });
     try {
+      // A mirror bound to another account must not feed this account's sessions.
+      const account = config.mode === "remote" ? knowledgeAccount(config) : null;
+      const bound = account ? store.boundAccount() : null;
+      if (account && bound && bound !== account) {
+        rmSync(memoryIndexPath(home, repo, "team"), { force: true });
+        return null;
+      }
       return writeTeamIndex({ home, repo, repositoryId: config.repositoryId, store });
     } finally {
       store.close();
     }
   } catch {
     return null;
+  }
+}
+
+/** Feed pages pulled per sync at most; each page holds up to 100 notes. */
+const MAX_SYNC_PAGES = 200;
+
+/**
+ * Remote mode: push queued knowledge writes, then pull the hosted feed into
+ * the local mirror until it is caught up, so search fallback and the team
+ * index see what other machines and teammates saved (anchors included).
+ * Null in local mode or without an API key.
+ */
+export async function syncKnowledgeMirror(
+  config: ServerConfig,
+): Promise<{ pushed: number; remaining: number; pulled: number } | null> {
+  if (config.mode !== "remote" || !config.apiKey) return null;
+  // Every call throws KnowledgeAccountMismatchError when the mirror belongs to another workspace.
+  const backend = createKnowledgeBackend(config, "remote");
+  try {
+    const outbox = (await backend.syncPending?.()) ?? { synced: 0, remaining: 0 };
+    let pulled = 0;
+    for (let page = 0; page < MAX_SYNC_PAGES && backend.sync; page++) {
+      const result = await backend.sync({ limit: 100 });
+      pulled += result.items.length;
+      if (!result.hasMore) break;
+    }
+    return { pushed: outbox.synced, remaining: outbox.remaining, pulled };
+  } finally {
+    backend.close?.();
   }
 }

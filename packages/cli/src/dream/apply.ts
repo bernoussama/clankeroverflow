@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { EXCERPT_MAX_BYTES } from "@clankeroverflow/memory-core";
 
+import { anchorFiles, MAX_CODE_ANCHORS, type CodeAnchor } from "../mcp/code-anchors";
 import { violatesDenyList, type LocalKnowledgeBackend } from "../mcp/knowledge";
 import { NOTE_CONTENT_CHARS, type NoteView } from "./notes";
 import type { DreamOp } from "./schema";
@@ -68,6 +69,29 @@ function originIdFor(backend: LocalKnowledgeBackend, repo: string, kind: string,
     if (!existing || (!existing.deleted && !RETIRED.has(existing.status))) return originId;
   }
   throw new Error("too many retired notes with this title");
+}
+
+const EDIT_TOOL = /edit|write|patch/i;
+
+/**
+ * Paths a file-editing tool call names: Claude's file_path/notebook_path in
+ * the stored JSON, Codex apply_patch file headers (a move's destination
+ * included; its missing source is skipped when hashing). Regex, not JSON.parse,
+ * because stored tool text may be capped mid-object.
+ */
+export function editedPaths(message: Pick<BatchMessage, "kind" | "toolName" | "text">): string[] {
+  if (message.kind !== "tool_call" || !EDIT_TOOL.test(message.toolName ?? "")) return [];
+  const out: string[] = [];
+  for (const m of message.text.matchAll(/"(?:file_path|notebook_path)":"((?:[^"\\]|\\.)*)"/g)) {
+    try {
+      out.push(JSON.parse(`"${m[1]}"`) as string);
+    } catch {
+      // A path cut by the cap is not usable.
+    }
+  }
+  for (const m of message.text.matchAll(/^\*\*\* (?:Update File|Add File|Move to): (.+)$/gm))
+    out.push(m[1]!.trim());
+  return out;
 }
 
 const STALE = /revision is stale|Knowledge item not found/;
@@ -140,6 +164,29 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
   const byTitle = new Map<string, Tracked>(
     [...byId.values()].map((n) => [titleKey(n.kind, n.title), n]),
   );
+  const cwdBySession = new Map(ctx.batch.sessions.map((s) => [s.id, s.cwd]));
+  /** Anchor a fix to the files its cited edit tool calls changed, as they are now. */
+  const anchorsFor = (aliases: string[]): CodeAnchor[] => {
+    const out: CodeAnchor[] = [];
+    for (const alias of aliases) {
+      const m = messages.get(alias)!;
+      const paths = editedPaths(m);
+      if (paths.length === 0) continue;
+      // Anchors are limited to the session's checkout, so no cwd means none.
+      const base = cwdBySession.get(m.sessionId);
+      if (!base) continue;
+      for (const anchor of anchorFiles(paths, base)) {
+        if (!out.some((a) => a.repo === anchor.repo && a.path === anchor.path)) out.push(anchor);
+      }
+    }
+    return out.slice(0, MAX_CODE_ANCHORS);
+  };
+
+  const reanchor = (id: string, op: Extract<DreamOp, { op: "remember" }>) => {
+    const anchors = op.kind === "fix" ? anchorsFor(op.evidence) : [];
+    if (anchors.length > 0) ctx.backend.setCodeAnchors(id, anchors);
+  };
+
   const conflict = (op: DreamOp, why: string) => {
     result.counts.conflicts += 1;
     result.errors.push(`conflict: ${op.op} op ${op.idx}: ${why}`);
@@ -147,6 +194,7 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
 
   const revise = async (note: Tracked, content: string, reason: string, evidence: string[]) => {
     const ev = evidenceFor(evidence);
+    const anchors = note.kind === "fix" ? anchorsFor(evidence) : [];
     const revised = await ctx.backend.revise({
       id: note.id,
       expectedRevision: note.revision,
@@ -158,6 +206,8 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
       evidenceRefs: ev.refs,
       sessionId: ev.sessionId,
       provenance: { ...ev.provenance, reason },
+      // No cited edits: keep the anchors the note already has.
+      codeAnchors: anchors.length > 0 ? anchors : undefined,
     });
     note.revision = revised.revision;
     note.content = content.slice(0, NOTE_CONTENT_CHARS);
@@ -175,6 +225,9 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
           // Same title as a live note: identical content is a duplicate, new content revises it.
           result.createdByIdx.set(op.idx, live.id);
           if (op.content.slice(0, NOTE_CONTENT_CHARS) === live.content) {
+            // The same fix applied again re-anchors it to the code as it is now,
+            // but only when the whole body is known to match (live.content is clipped).
+            if (op.content.length < NOTE_CONTENT_CHARS) reanchor(live.id, op);
             result.counts.duplicates += 1;
           } else {
             await revise(live, op.content, "remembered again with new content", op.evidence);
@@ -195,19 +248,31 @@ export async function applyOps(ctx: ApplyContext, ops: DreamOp[]): Promise<Apply
           evidenceRefs: ev.refs,
           sessionId: ev.sessionId,
           provenance: ev.provenance,
+          codeAnchors: op.kind === "fix" ? anchorsFor(op.evidence) : undefined,
         });
         result.createdByIdx.set(op.idx, stored.id);
+        // A reused origin is an existing note outside the prompt; track its stored
+        // body, so later ops in this batch compare against what is really there.
+        const storedContent = stored.reused
+          ? (await ctx.backend.get(stored.id, false)).content
+          : op.content;
         const tracked = {
           id: stored.id,
           kind: op.kind,
           title: op.title,
-          content: op.content.slice(0, NOTE_CONTENT_CHARS),
+          content: (typeof storedContent === "string"
+            ? storedContent
+            : JSON.stringify(storedContent)
+          ).slice(0, NOTE_CONTENT_CHARS),
           revision: stored.revision,
         };
         byId.set(tracked.id, tracked);
         byTitle.set(titleKey(op.kind, op.title), tracked);
-        if (stored.reused) result.counts.duplicates += 1;
-        else result.counts.remembered += 1;
+        if (stored.reused) {
+          // Re-anchor only if the stored body matches this fix exactly.
+          if (storedContent === op.content) reanchor(stored.id, op);
+          result.counts.duplicates += 1;
+        } else result.counts.remembered += 1;
       } else {
         const note = byId.get(notes.get(op.id)!.id);
         if (!note) {
