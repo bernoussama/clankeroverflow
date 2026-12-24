@@ -377,6 +377,19 @@ function initializeKnowledgeSchema(db: LocalDb) {
   addColumn(db, "knowledge_sync_state", "account", "TEXT");
   // Server URL and the workspace id it reported; outlives key rotation.
   addColumn(db, "knowledge_sync_state", "remote_workspace", "TEXT");
+  // Hosted revision the mirrored content is based on; behind current_revision
+  // while edits made offline wait in the queue.
+  if (!hasColumn(db, "knowledge", "remote_revision")) {
+    addColumn(db, "knowledge", "remote_revision", "INTEGER");
+    db.exec(`
+      UPDATE knowledge SET remote_revision = current_revision
+        WHERE remote_id IS NOT NULL AND id NOT IN (
+          SELECT knowledge_id FROM knowledge_pending_queue
+            WHERE operation = 'sync' AND status <> 'synced' AND knowledge_id IS NOT NULL);
+      -- The feed now carries note content: pull it again from the start.
+      UPDATE knowledge_sync_state SET last_seq = 0;
+    `);
+  }
 }
 
 /**

@@ -34,8 +34,8 @@ export const workspaceProcedure = t.procedure.use(({ ctx, next }) => {
     });
   }
 
-  // A credential without a server-side workspace binding grants nothing.
-  // There is deliberately no fallback workspace.
+  // A credential without a workspace, or whose owner is no longer a member of
+  // it, grants nothing. There is deliberately no fallback workspace.
   if (!ctx.workspaceId) {
     throw new TRPCError({
       code: "UNAUTHORIZED",

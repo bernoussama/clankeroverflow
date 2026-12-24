@@ -51,6 +51,13 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
   const personalRepo = () =>
     cachedRepo === undefined ? (cachedRepo = repoKey(process.cwd())) : cachedRepo;
 
+  /**
+   * Revision of each memory this session last read. It is the default for
+   * expected_revision, so an edit based on text someone replaced since is
+   * refused instead of silently overwriting theirs.
+   */
+  const shown = new Map<string, number>();
+
   const withBackend = async <T>(
     source: "configured" | "local" | "remote",
     work: (backend: KnowledgeBackend) => Promise<T>,
@@ -150,6 +157,8 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
             codeAnchors: files ? anchorFiles(files, process.cwd()) : undefined,
           }),
         );
+        // A reused note may hold someone else's text, which was not shown.
+        if (!result.reused) shown.set(result.id, result.revision);
         return {
           content: [
             {
@@ -210,6 +219,9 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         } finally {
           personal?.close();
         }
+        // A hit shows an excerpt, not the text: it never replaces what get_memory showed.
+        for (const item of results)
+          if (!shown.has(item.id)) shown.set(item.id, item.currentRevision);
         return {
           content: [{ type: "text" as const, text: JSON.stringify(results, null, 2) }],
           structuredContent: { items: results },
@@ -243,6 +255,8 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         } finally {
           personal?.close();
         }
+        shown.set(id, result.item.currentRevision);
+        shown.set(result.item.id, result.item.currentRevision);
         return {
           content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }],
           structuredContent: result,
@@ -258,10 +272,15 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
     "revise_memory",
     {
       description:
-        "Append a new revision to a memory. Revisions reset the item to provisional and must carry expected_revision when concurrent edits are possible.",
+        "Append a new revision to a memory, replacing its text for everyone. Read it with get_memory first: a revision based on text that someone else replaced since is refused, so read it again and merge. Revisions reset the item to provisional.",
       inputSchema: z.object({
         memory_id: z.string().trim().min(1).max(200),
-        expected_revision: z.number().int().positive().optional(),
+        expected_revision: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe("Revision your edit is based on; defaults to the one you last read"),
         operation_id: z.string().trim().min(8).max(200).optional(),
         kind: z.enum(KNOWLEDGE_KINDS),
         title: z.string().trim().min(1).max(500),
@@ -308,7 +327,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
         const result = await withBackend(source, (backend) =>
           backend.revise({
             id: memory_id,
-            expectedRevision: expected_revision,
+            expectedRevision: expected_revision ?? shown.get(memory_id),
             operationId: operation_id,
             kind: kind as KnowledgeKind,
             title,
@@ -326,6 +345,8 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
             codeAnchors: files ? anchorFiles(files, process.cwd()) : undefined,
           }),
         );
+        shown.set(memory_id, result.revision);
+        shown.set(result.id, result.revision);
         return {
           content: [
             {
@@ -380,13 +401,16 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
               episodeId: episode_id,
               reason: conflict_reason ?? "Agent reported a conflict without a reason.",
               evidence: conflict_evidence ?? null,
+              revision: shown.get(memory_id),
             }),
           );
           return {
             content: [
               {
                 type: "text" as const,
-                text: `Memory ${sanitizeForLog(memory_id, "memory_id")} was quarantined after a conflict; it will not be reused.`,
+                text: result.quarantined
+                  ? `Memory ${sanitizeForLog(memory_id, "memory_id")} was quarantined after a conflict; it will not be reused.`
+                  : `Conflict recorded against an older revision of memory ${sanitizeForLog(memory_id, "memory_id")}, which was revised since; read it again.`,
               },
             ],
             structuredContent: result,
@@ -403,6 +427,7 @@ export function registerMemoryTools(deps: MemoryToolsDeps) {
             appliedSummary: applied_summary ?? `Reported ${outcome} via record_memory_outcome.`,
             verificationEvidence: verification_evidence ?? null,
             verificationLevel: verification_level,
+            revision: shown.get(memory_id),
           }),
         );
         return {

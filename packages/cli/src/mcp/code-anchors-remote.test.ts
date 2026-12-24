@@ -206,6 +206,7 @@ test("a fix saved on machine A syncs its anchors and is flagged on machine B onc
       repo: "github.com/acme/pool",
       path: "db.ts",
       sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      blob: expect.stringMatching(/^[0-9a-f]{40}$/),
     },
   ]);
   expect(JSON.stringify(server.calls[0]!.input.codeAnchors)).not.toContain(root);

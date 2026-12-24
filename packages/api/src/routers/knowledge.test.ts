@@ -8,7 +8,7 @@ const createCaller = t.createCallerFactory(appRouter);
 function caller(overrides: Record<string, unknown> = {}) {
   return createCaller({
     auth: null as any,
-    db: {} as any,
+    db: { transaction: (run: (tx: unknown) => unknown) => run({}) } as any,
     session: null,
     apiKey: { id: "installation-a", referenceId: "user-a" },
     installationId: "installation-a",
@@ -76,12 +76,18 @@ describe("knowledgeRouter", () => {
       ];
       const updates: unknown[] = [];
       const chain = (rows: () => unknown[]) => {
-        const node: any = { from: () => node, where: () => node, limit: () => node };
+        const node: any = {
+          from: () => node,
+          where: () => node,
+          limit: () => node,
+          for: () => node,
+        };
         node.then = (resolve: (value: unknown) => void) => resolve(rows());
         return node;
       };
       let uses: Array<{ installationId: string; outcome: string }> = [];
       const db = {
+        transaction: (fn: (tx: unknown) => Promise<unknown>) => fn(db),
         select: () => {
           const queued = selects.shift();
           return chain(() => queued ?? uses);
@@ -145,18 +151,19 @@ describe("knowledgeRouter", () => {
     const select: any = {
       from: () => select,
       where: () => select,
-      limit: () => Promise.resolve([current]),
+      limit: () => ({ for: async () => [current] }),
     };
     const tx = {
+      select: () => select,
       insert: () => ({ values: () => Promise.resolve() }),
       update: () => ({
         set: (value: Record<string, unknown>) => {
           updates.push(value);
-          return { where: () => ({ returning: async () => [{ id: "k1" }] }) };
+          return { where: () => Promise.resolve() };
         },
       }),
     };
-    const db = { select: () => select, transaction: (fn: (t: unknown) => Promise<void>) => fn(tx) };
+    const db = { transaction: (fn: (t: unknown) => Promise<void>) => fn(tx) };
     await caller({ db }).knowledge.revise({
       knowledgeId: "k1",
       kind: "fact",

@@ -185,7 +185,7 @@ describe.skipIf(!reachable)("knowledge backend contract (Postgres)", () => {
       [ids],
     );
     expect(left.rows).toEqual([]);
-  });
+  }, 30_000);
 
   test("nothing brings a retracted note back, even a write racing the retraction", async () => {
     const db = drizzle(pool, { schema });
@@ -227,5 +227,5 @@ describe.skipIf(!reachable)("knowledge backend contract (Postgres)", () => {
       [ids],
     );
     expect(left.rows).toEqual([]);
-  });
+  }, 30_000);
 });

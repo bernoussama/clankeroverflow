@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import Database from "better-sqlite3";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { LocalKnowledgeBackend } from "./knowledge";
@@ -17,6 +18,30 @@ describe("outbox stale in_flight recovery", () => {
   afterEach(() => {
     for (const directory of directories.splice(0))
       rmSync(directory, { recursive: true, force: true });
+  });
+
+  test("a mirror from an older version pulls note text again and keeps queued edits' bases unset", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "clanker-mirror-upgrade-"));
+    directories.push(directory);
+    const dbPath = join(directory, "knowledge.sqlite");
+    const note = { kind: "fix" as const, title: "t", content: "c", sourceDigest: "sha256:x" };
+    const old = new LocalKnowledgeBackend({ dbPath });
+    const synced = await old.remember({ ...note, remoteId: "r1" } as never);
+    const edited = await old.remember({ ...note, title: "u", remoteId: "r2" } as never);
+    old.queuePending("sync", { knowledgeId: "r2" }, { knowledgeId: edited.id });
+    old.close();
+    const raw = new Database(dbPath);
+    raw.exec("ALTER TABLE knowledge DROP COLUMN remote_revision");
+    raw.exec(
+      "INSERT INTO knowledge_sync_state (workspace_id, last_seq, updated_at) VALUES ('local', 9, '') ON CONFLICT DO UPDATE SET last_seq = 9",
+    );
+    raw.close();
+
+    const upgraded = new LocalKnowledgeBackend({ dbPath });
+    expect(upgraded.lastSyncSeq()).toBe(0);
+    expect(upgraded.revisions(synced.id)?.hosted).toBe(1);
+    expect(upgraded.revisions(edited.id)?.hosted).toBeUndefined();
+    upgraded.close();
   });
 
   test("a live second process reclaims an item orphaned by a crashed process", () => {

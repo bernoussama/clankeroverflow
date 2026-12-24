@@ -9,6 +9,7 @@ import {
   type KnowledgeSourceValidity,
   type KnowledgeStatus,
   type KnowledgeUseOutcome,
+  type Database,
 } from "@clankeroverflow/db";
 import {
   codeAnchorsSchema,
@@ -27,6 +28,8 @@ import { DB_TIMEOUT_MS, withTimeout } from "../utils/withTimeout";
 
 const MAX_TEXT = 20_000;
 const MAX_CONTENT = 100_000;
+/** Note content per sync page; a page past this ends early with `hasMore`. */
+const MAX_SYNC_PAGE_CHARS = 1_000_000;
 
 function contentFitsEnvelope(value: unknown) {
   try {
@@ -233,6 +236,8 @@ const useSchema = z.object({
   appliedSummary: z.string().trim().min(1).max(MAX_TEXT),
   verificationEvidence: z.unknown(),
   verificationLevel: z.enum(["high", "medium"]).default("medium"),
+  /** Revision that was applied; omitted means the current one. */
+  revision: z.number().int().positive().optional(),
   operationId: z.string().trim().min(8).max(200).optional(),
 });
 
@@ -241,6 +246,8 @@ const conflictSchema = z.object({
   episodeId: z.string().trim().max(200).optional(),
   reason: z.string().trim().min(1).max(MAX_TEXT),
   evidence: z.unknown(),
+  /** Revision that conflicted; omitted means the current one. */
+  revision: z.number().int().positive().optional(),
   operationId: z.string().trim().min(8).max(200).optional(),
 });
 
@@ -465,21 +472,23 @@ function reuseRecommendation(input: {
 }
 
 type RouterCtx = Context & { workspaceId: string; installationId: string };
+type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 /**
- * Idempotent mutation runner (plan §3.11): the first execution stores its
- * canonical payload hash and result under the operation ID; an identical
- * replay returns the stored result; the same ID with different content is
- * a CONFLICT. Mutations without an operation ID run directly.
+ * Runs a mutation in one transaction, exactly once per operation ID (plan
+ * §3.11): the write and the record of its payload hash and result commit
+ * together, so an identical replay returns the stored result and never
+ * applies twice, even when it races the original or follows a lost response.
+ * The same ID with different content is a CONFLICT. `impl` must use `tx` for
+ * every query: the pooled runtime has a single connection.
  */
-async function runIdempotent<TInput extends { operationId?: string }>(
+async function runMutation<TInput extends { operationId?: string }, TResult>(
   args: { ctx: RouterCtx; input: TInput },
-  impl: (ctx: RouterCtx, input: TInput) => Promise<unknown>,
-): Promise<unknown> {
+  impl: (ctx: RouterCtx, tx: Tx, input: TInput) => Promise<TResult>,
+): Promise<TResult> {
   const { ctx, input } = args;
-  const workspaceId = ctx.workspaceId;
+  const { workspaceId } = ctx;
   const { operationId } = input;
-  if (!operationId) return impl(ctx, input);
   // Code anchors hash the caller's working tree, which may move between
   // retries of one operation, and expectedRevision is a precondition, not
   // content; neither decides whether it is a replay (the CLI mirror agrees).
@@ -489,67 +498,88 @@ async function runIdempotent<TInput extends { operationId?: string }>(
     ...hashed
   } = input as TInput & { codeAnchors?: unknown; expectedRevision?: unknown };
 
-  const stored = await ctx.db
-    .select({
-      hash: schema.knowledgeOperation.payloadHash,
-      result: schema.knowledgeOperation.resultJson,
-    })
-    .from(schema.knowledgeOperation)
+  return withTimeout(
+    ctx.db.transaction(async (tx) => {
+      if (!operationId) return impl(ctx, tx, input);
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`${workspaceId}:${operationId}`}, 0))`,
+      );
+      const [first] = await tx
+        .select({
+          hash: schema.knowledgeOperation.payloadHash,
+          result: schema.knowledgeOperation.resultJson,
+        })
+        .from(schema.knowledgeOperation)
+        .where(
+          and(
+            eq(schema.knowledgeOperation.operationId, operationId),
+            eq(schema.knowledgeOperation.workspaceId, workspaceId),
+          ),
+        )
+        .limit(1);
+      if (first) {
+        if (first.hash !== payloadHash(hashed)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Operation ID was already used with different content; use a new operation ID",
+          });
+        }
+        return first.result as TResult;
+      }
+      const result = await impl(ctx, tx, input);
+      await tx.insert(schema.knowledgeOperation).values({
+        id: crypto.randomUUID(),
+        operationId,
+        workspaceId,
+        payloadHash: payloadHash(hashed),
+        resultJson: result as never,
+        createdBy: authenticatedUserId(ctx),
+      });
+      return result;
+    }),
+    DB_TIMEOUT_MS,
+    "Knowledge write timed out",
+  );
+}
+
+/** The live note, locked until the transaction ends so writers take turns. */
+async function lockKnowledge(tx: Tx, workspaceId: string, knowledgeId: string) {
+  const [item] = await tx
+    .select()
+    .from(schema.knowledge)
+    .where(and(eq(schema.knowledge.id, knowledgeId), eq(schema.knowledge.workspaceId, workspaceId)))
+    .limit(1)
+    .for("update");
+  // A deleted note keeps no content, so nothing late may attach to it.
+  if (!item || item.deletedAt != null)
+    throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
+  return item;
+}
+
+/** Row of the revision a report is about: the one the agent used, else the current one. */
+async function reportedRevision(
+  tx: Tx,
+  item: { id: string; currentRevision: number },
+  revision: number | undefined,
+) {
+  const [row] = await tx
+    .select({ id: schema.knowledgeRevision.id })
+    .from(schema.knowledgeRevision)
     .where(
       and(
-        eq(schema.knowledgeOperation.operationId, operationId),
-        eq(schema.knowledgeOperation.workspaceId, workspaceId),
+        eq(schema.knowledgeRevision.knowledgeId, item.id),
+        eq(schema.knowledgeRevision.revision, revision ?? item.currentRevision),
       ),
     )
     .limit(1);
-  const first = stored[0];
-  if (first) {
-    if (first.hash !== payloadHash(hashed)) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "Operation ID was already used with different content; use a new operation ID",
-      });
-    }
-    return first.result;
-  }
-  const result = await impl(ctx, input);
-  await ctx.db.insert(schema.knowledgeOperation).values({
-    id: crypto.randomUUID(),
-    operationId,
-    workspaceId,
-    payloadHash: payloadHash(hashed),
-    resultJson: result as never,
-    createdBy: authenticatedUserId(ctx),
-  });
-  return result;
+  if (!row) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge revision not found" });
+  return row;
 }
 
-async function rememberImpl(ctx: RouterCtx, input: z.infer<typeof rememberSchema>) {
+async function rememberImpl(ctx: RouterCtx, tx: Tx, input: z.infer<typeof rememberSchema>) {
   assertPrivateInput(input);
   const workspaceId = ctx.workspaceId;
   const originId = input.originId ?? crypto.randomUUID();
-  const [existing] = await ctx.db
-    .select({
-      id: schema.knowledge.id,
-      revision: schema.knowledge.currentRevision,
-      status: schema.knowledge.status,
-    })
-    .from(schema.knowledge)
-    .where(
-      and(eq(schema.knowledge.workspaceId, workspaceId), eq(schema.knowledge.originId, originId)),
-    )
-    .limit(1);
-  if (existing) {
-    return {
-      id: existing.id,
-      revision: existing.revision,
-      status: existing.status,
-      originId,
-      reuseRecommendation:
-        existing.status === "verified" ? ("reuse" as const) : ("candidate" as const),
-      reused: true as const,
-    };
-  }
   const id = crypto.randomUUID();
   const revisionId = crypto.randomUUID();
   const createdBy = authenticatedUserId(ctx);
@@ -570,79 +600,101 @@ async function rememberImpl(ctx: RouterCtx, input: z.infer<typeof rememberSchema
       ];
   const now = new Date();
 
-  await withTimeout(
-    ctx.db.transaction(async (tx) => {
-      await tx.insert(schema.knowledge).values({
-        id,
-        originId,
-        workspaceId,
-        scope: input.scope,
-        repositoryId: input.repositoryId ?? null,
-        kind: input.kind,
-        status: "provisional",
-        incompatible: input.incompatible,
-        codeAnchors: input.codeAnchors ?? [],
-        title: input.title,
-        summary: input.summary ?? null,
-        currentRevision: 1,
-        sourceDigest: input.sourceDigest,
-        sourceRef,
-        authorInstallationId: ctx.installationId,
-        sourceValidity: input.sourceValidity,
-        sourceObservedAt: input.sourceObservedAt ?? null,
-        sourceValidFrom: input.sourceValidFrom ?? null,
-        sourceValidUntil: input.sourceValidUntil ?? null,
-        sourceCheckedAt: input.sourceCheckedAt ?? null,
-        deletedAt: null,
-        createdBy,
-        createdAt: now,
-        updatedAt: now,
-      });
-      await tx.insert(schema.knowledgeRevision).values({
-        id: revisionId,
-        knowledgeId: id,
-        workspaceId,
-        revision: 1,
-        scope: input.scope,
-        repositoryId: input.repositoryId ?? null,
-        kind: input.kind,
-        status: "provisional",
-        incompatible: input.incompatible,
-        title: input.title,
-        summary: input.summary ?? null,
-        content: input.content as never,
-        provenance: input.provenance,
-        sourceDigest: input.sourceDigest,
-        sourceRef,
-        sourceValidity: input.sourceValidity,
-        sourceObservedAt: input.sourceObservedAt ?? null,
-        sourceValidFrom: input.sourceValidFrom ?? null,
-        sourceValidUntil: input.sourceValidUntil ?? null,
-        sourceCheckedAt: input.sourceCheckedAt ?? null,
-        createdBy,
-        createdAt: now,
-      });
-      await tx.insert(schema.knowledgeEvidence).values(
-        evidence.map((entry) => ({
-          id: crypto.randomUUID(),
-          knowledgeId: id,
-          revisionId,
-          workspaceId,
-          type: entry.type,
-          sourceRef: entry.sourceRef,
-          sourceDigest: entry.sourceDigest,
-          sourceValidity: entry.sourceValidity,
-          observedAt: entry.observedAt ?? null,
-          validUntil: entry.validUntil ?? null,
-          details: entry.details as never,
-          provenance: entry.provenance,
-          createdBy,
-          createdAt: now,
-        })),
-      );
-    }),
-    DB_TIMEOUT_MS,
-    "Knowledge insert timed out",
+  // The origin decides identity: a second writer of the same origin waits here
+  // for the first to commit, then gets its note back.
+  const inserted = await tx
+    .insert(schema.knowledge)
+    .values({
+      id,
+      originId,
+      workspaceId,
+      scope: input.scope,
+      repositoryId: input.repositoryId ?? null,
+      kind: input.kind,
+      status: "provisional",
+      incompatible: input.incompatible,
+      codeAnchors: input.codeAnchors ?? [],
+      title: input.title,
+      summary: input.summary ?? null,
+      currentRevision: 1,
+      sourceDigest: input.sourceDigest,
+      sourceRef,
+      authorInstallationId: ctx.installationId,
+      sourceValidity: input.sourceValidity,
+      sourceObservedAt: input.sourceObservedAt ?? null,
+      sourceValidFrom: input.sourceValidFrom ?? null,
+      sourceValidUntil: input.sourceValidUntil ?? null,
+      sourceCheckedAt: input.sourceCheckedAt ?? null,
+      deletedAt: null,
+      createdBy,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoNothing({ target: [schema.knowledge.workspaceId, schema.knowledge.originId] })
+    .returning({ id: schema.knowledge.id });
+  if (inserted.length === 0) {
+    const [existing] = await tx
+      .select({
+        id: schema.knowledge.id,
+        revision: schema.knowledge.currentRevision,
+        status: schema.knowledge.status,
+      })
+      .from(schema.knowledge)
+      .where(
+        and(eq(schema.knowledge.workspaceId, workspaceId), eq(schema.knowledge.originId, originId)),
+      )
+      .limit(1);
+    return {
+      id: existing!.id,
+      revision: existing!.revision,
+      status: existing!.status,
+      originId,
+      reuseRecommendation:
+        existing!.status === "verified" ? ("reuse" as const) : ("candidate" as const),
+      reused: true as const,
+    };
+  }
+  await tx.insert(schema.knowledgeRevision).values({
+    id: revisionId,
+    knowledgeId: id,
+    workspaceId,
+    revision: 1,
+    scope: input.scope,
+    repositoryId: input.repositoryId ?? null,
+    kind: input.kind,
+    status: "provisional",
+    incompatible: input.incompatible,
+    title: input.title,
+    summary: input.summary ?? null,
+    content: input.content as never,
+    provenance: input.provenance,
+    sourceDigest: input.sourceDigest,
+    sourceRef,
+    sourceValidity: input.sourceValidity,
+    sourceObservedAt: input.sourceObservedAt ?? null,
+    sourceValidFrom: input.sourceValidFrom ?? null,
+    sourceValidUntil: input.sourceValidUntil ?? null,
+    sourceCheckedAt: input.sourceCheckedAt ?? null,
+    createdBy,
+    createdAt: now,
+  });
+  await tx.insert(schema.knowledgeEvidence).values(
+    evidence.map((entry) => ({
+      id: crypto.randomUUID(),
+      knowledgeId: id,
+      revisionId,
+      workspaceId,
+      type: entry.type,
+      sourceRef: entry.sourceRef,
+      sourceDigest: entry.sourceDigest,
+      sourceValidity: entry.sourceValidity,
+      observedAt: entry.observedAt ?? null,
+      validUntil: entry.validUntil ?? null,
+      details: entry.details as never,
+      provenance: entry.provenance,
+      createdBy,
+      createdAt: now,
+    })),
   );
 
   addRequestLogFields(ctx, {
@@ -670,27 +722,15 @@ const retractedError = () =>
     message: "Knowledge item was retracted and can no longer be revised",
   });
 
-async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
+async function reviseImpl(ctx: RouterCtx, tx: Tx, input: z.infer<typeof reviseSchema>) {
   assertPrivateInput(input);
   const workspaceId = ctx.workspaceId;
-  const [current] = await ctx.db
-    .select()
-    .from(schema.knowledge)
-    .where(
-      and(
-        eq(schema.knowledge.id, input.knowledgeId),
-        eq(schema.knowledge.workspaceId, workspaceId),
-      ),
-    )
-    .limit(1);
-  // A deleted note keeps no content, so a late revision must not put any back.
-  if (!current || current.deletedAt != null)
-    throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
+  const current = await lockKnowledge(tx, workspaceId, input.knowledgeId);
   if (current.status === "retracted") throw retractedError();
   if (input.expectedRevision !== undefined && input.expectedRevision !== current.currentRevision) {
     throw new TRPCError({
       code: "CONFLICT",
-      message: "Knowledge revision is stale; refetch before revising",
+      message: `Revision ${input.expectedRevision} is stale, the note is at ${current.currentRevision}; refetch before revising`,
     });
   }
   if (input.scope === "repository" && input.repositoryId !== current.repositoryId) {
@@ -718,94 +758,70 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
         },
       ];
   const now = new Date();
-  await withTimeout(
-    ctx.db.transaction(async (tx) => {
-      await tx.insert(schema.knowledgeRevision).values({
-        id: revisionId,
-        knowledgeId: current.id,
-        workspaceId,
-        revision,
-        scope: current.scope,
-        repositoryId: current.repositoryId,
-        kind: input.kind,
-        status: "provisional",
-        title: input.title,
-        summary: input.summary ?? null,
-        content: input.content as never,
-        provenance: input.provenance,
-        sourceDigest: input.sourceDigest,
-        sourceRef,
-        sourceValidity: input.sourceValidity,
-        sourceObservedAt: input.sourceObservedAt ?? null,
-        sourceValidFrom: input.sourceValidFrom ?? null,
-        sourceValidUntil: input.sourceValidUntil ?? null,
-        sourceCheckedAt: input.sourceCheckedAt ?? null,
-        createdBy,
-        createdAt: now,
-      });
-      await tx.insert(schema.knowledgeEvidence).values(
-        evidence.map((entry) => ({
-          id: crypto.randomUUID(),
-          knowledgeId: current.id,
-          revisionId,
-          workspaceId,
-          type: entry.type,
-          sourceRef: entry.sourceRef,
-          sourceDigest: entry.sourceDigest,
-          sourceValidity: entry.sourceValidity,
-          observedAt: entry.observedAt ?? null,
-          validUntil: entry.validUntil ?? null,
-          details: entry.details as never,
-          provenance: entry.provenance,
-          createdBy,
-          createdAt: now,
-        })),
-      );
-      const updated = await tx
-        .update(schema.knowledge)
-        .set({
-          kind: input.kind,
-          status: "provisional",
-          incompatible: input.incompatible,
-          title: input.title,
-          summary: input.summary ?? null,
-          currentRevision: revision,
-          sourceDigest: input.sourceDigest,
-          sourceRef,
-          sourceValidity: input.sourceValidity,
-          sourceObservedAt: input.sourceObservedAt ?? null,
-          sourceValidFrom: input.sourceValidFrom ?? null,
-          sourceValidUntil: input.sourceValidUntil ?? null,
-          sourceCheckedAt: input.sourceCheckedAt ?? null,
-          // The reviser now owns the content, so independence is judged
-          // against them: they cannot verify their own revision.
-          authorInstallationId: ctx.installationId,
-          ...(input.codeAnchors ? { codeAnchors: input.codeAnchors } : {}),
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(schema.knowledge.id, current.id),
-            eq(schema.knowledge.workspaceId, workspaceId),
-            isNull(schema.knowledge.deletedAt),
-            ne(schema.knowledge.status, "retracted"),
-          ),
-        )
-        .returning({ id: schema.knowledge.id });
-      // Deleted or retracted since it was read: roll the new revision back.
-      if (updated.length === 0) {
-        const [now] = await tx
-          .select({ deletedAt: schema.knowledge.deletedAt })
-          .from(schema.knowledge)
-          .where(eq(schema.knowledge.id, current.id))
-          .limit(1);
-        if (now && now.deletedAt == null) throw retractedError();
-        throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
-      }
-    }),
-    DB_TIMEOUT_MS,
-    "Knowledge revision timed out",
+  await tx.insert(schema.knowledgeRevision).values({
+    id: revisionId,
+    knowledgeId: current.id,
+    workspaceId,
+    revision,
+    scope: current.scope,
+    repositoryId: current.repositoryId,
+    kind: input.kind,
+    status: "provisional",
+    title: input.title,
+    summary: input.summary ?? null,
+    content: input.content as never,
+    provenance: input.provenance,
+    sourceDigest: input.sourceDigest,
+    sourceRef,
+    sourceValidity: input.sourceValidity,
+    sourceObservedAt: input.sourceObservedAt ?? null,
+    sourceValidFrom: input.sourceValidFrom ?? null,
+    sourceValidUntil: input.sourceValidUntil ?? null,
+    sourceCheckedAt: input.sourceCheckedAt ?? null,
+    createdBy,
+    createdAt: now,
+  });
+  await tx.insert(schema.knowledgeEvidence).values(
+    evidence.map((entry) => ({
+      id: crypto.randomUUID(),
+      knowledgeId: current.id,
+      revisionId,
+      workspaceId,
+      type: entry.type,
+      sourceRef: entry.sourceRef,
+      sourceDigest: entry.sourceDigest,
+      sourceValidity: entry.sourceValidity,
+      observedAt: entry.observedAt ?? null,
+      validUntil: entry.validUntil ?? null,
+      details: entry.details as never,
+      provenance: entry.provenance,
+      createdBy,
+      createdAt: now,
+    })),
   );
+  await tx
+    .update(schema.knowledge)
+    .set({
+      kind: input.kind,
+      status: "provisional",
+      incompatible: input.incompatible,
+      title: input.title,
+      summary: input.summary ?? null,
+      currentRevision: revision,
+      sourceDigest: input.sourceDigest,
+      sourceRef,
+      sourceValidity: input.sourceValidity,
+      sourceObservedAt: input.sourceObservedAt ?? null,
+      sourceValidFrom: input.sourceValidFrom ?? null,
+      sourceValidUntil: input.sourceValidUntil ?? null,
+      sourceCheckedAt: input.sourceCheckedAt ?? null,
+      // The reviser now owns the content, so independence is judged
+      // against them: they cannot verify their own revision.
+      authorInstallationId: ctx.installationId,
+      ...(input.codeAnchors ? { codeAnchors: input.codeAnchors } : {}),
+      updatedAt: now,
+    })
+    .where(eq(schema.knowledge.id, current.id));
   return {
     id: current.id,
     revision,
@@ -816,47 +832,17 @@ async function reviseImpl(ctx: RouterCtx, input: z.infer<typeof reviseSchema>) {
   };
 }
 
-async function recordUseImpl(ctx: RouterCtx, input: z.infer<typeof useSchema>) {
+async function recordUseImpl(ctx: RouterCtx, tx: Tx, input: z.infer<typeof useSchema>) {
   assertPrivateContent(input.appliedSummary, "appliedSummary");
   assertPrivateContent(input.verificationEvidence, "verificationEvidence");
   const workspaceId = ctx.workspaceId;
-  const [item] = await ctx.db
-    .select({
-      id: schema.knowledge.id,
-      status: schema.knowledge.status,
-      currentRevision: schema.knowledge.currentRevision,
-      sourceRef: schema.knowledge.sourceRef,
-      authorInstallationId: schema.knowledge.authorInstallationId,
-      sourceValidity: schema.knowledge.sourceValidity,
-    })
-    .from(schema.knowledge)
-    .where(
-      and(
-        eq(schema.knowledge.id, input.knowledgeId),
-        eq(schema.knowledge.workspaceId, workspaceId),
-      ),
-    )
-    .limit(1);
-  if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
-  const [revision] = await ctx.db
-    .select({ id: schema.knowledgeRevision.id })
-    .from(schema.knowledgeRevision)
-    .where(
-      and(
-        eq(schema.knowledgeRevision.knowledgeId, input.knowledgeId),
-        eq(schema.knowledgeRevision.workspaceId, workspaceId),
-        eq(schema.knowledgeRevision.revision, item.currentRevision),
-      ),
-    )
-    .limit(1);
-  if (!revision) {
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: "Knowledge current revision missing",
-    });
-  }
+  const item = await lockKnowledge(tx, workspaceId, input.knowledgeId);
+  const revision = await reportedRevision(tx, item, input.revision);
+  // Evidence about replaced content is kept with that revision, but says
+  // nothing about what the note claims now.
+  const isCurrent = input.revision === undefined || input.revision === item.currentRevision;
   const useId = crypto.randomUUID();
-  await ctx.db.insert(schema.knowledgeUse).values({
+  await tx.insert(schema.knowledgeUse).values({
     id: useId,
     knowledgeId: input.knowledgeId,
     revisionId: revision.id,
@@ -870,7 +856,7 @@ async function recordUseImpl(ctx: RouterCtx, input: z.infer<typeof useSchema>) {
     createdBy: authenticatedUserId(ctx),
     createdAt: new Date(),
   });
-  const uses = await ctx.db
+  const uses = await tx
     .select({
       installationId: schema.knowledgeUse.installationId,
       outcome: schema.knowledgeUse.outcome,
@@ -894,12 +880,14 @@ async function recordUseImpl(ctx: RouterCtx, input: z.infer<typeof useSchema>) {
   const sourceIsIndependent =
     item.authorInstallationId != null && item.authorInstallationId !== ctx.installationId;
   const promoted =
+    isCurrent &&
     item.status === "provisional" &&
     input.outcome === "decisive" &&
     Boolean(input.episodeId) &&
     (hasIndependentDecisiveUse || sourceIsIndependent) &&
     input.verificationLevel !== undefined;
   const needsRevalidation =
+    isCurrent &&
     ineffectiveInstallations.size >= 2 &&
     !["disputed", "reverted", "retracted"].includes(item.status);
   const nextStatus: KnowledgeStatus = promoted
@@ -908,16 +896,10 @@ async function recordUseImpl(ctx: RouterCtx, input: z.infer<typeof useSchema>) {
       ? "needs_revalidation"
       : item.status;
   if (nextStatus !== item.status) {
-    await ctx.db
+    await tx
       .update(schema.knowledge)
       .set({ status: nextStatus, updatedAt: new Date() })
-      .where(
-        and(
-          eq(schema.knowledge.id, input.knowledgeId),
-          eq(schema.knowledge.workspaceId, workspaceId),
-          ne(schema.knowledge.status, "retracted"),
-        ),
-      );
+      .where(eq(schema.knowledge.id, item.id));
   }
   const recommendation = reuseRecommendation({
     status: nextStatus,
@@ -936,40 +918,14 @@ async function recordUseImpl(ctx: RouterCtx, input: z.infer<typeof useSchema>) {
   };
 }
 
-async function reportConflictImpl(ctx: RouterCtx, input: z.infer<typeof conflictSchema>) {
+async function reportConflictImpl(ctx: RouterCtx, tx: Tx, input: z.infer<typeof conflictSchema>) {
   assertPrivateContent(input.reason, "reason");
   assertPrivateContent(input.evidence, "evidence");
   const workspaceId = ctx.workspaceId;
-  const [item] = await ctx.db
-    .select({ id: schema.knowledge.id, currentRevision: schema.knowledge.currentRevision })
-    .from(schema.knowledge)
-    .where(
-      and(
-        eq(schema.knowledge.id, input.knowledgeId),
-        eq(schema.knowledge.workspaceId, workspaceId),
-      ),
-    )
-    .limit(1);
-  if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
-  const [revision] = await ctx.db
-    .select({ id: schema.knowledgeRevision.id })
-    .from(schema.knowledgeRevision)
-    .where(
-      and(
-        eq(schema.knowledgeRevision.knowledgeId, input.knowledgeId),
-        eq(schema.knowledgeRevision.workspaceId, workspaceId),
-        eq(schema.knowledgeRevision.revision, item.currentRevision),
-      ),
-    )
-    .limit(1);
-  if (!revision) {
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message: "Knowledge current revision missing",
-    });
-  }
+  const item = await lockKnowledge(tx, workspaceId, input.knowledgeId);
+  const revision = await reportedRevision(tx, item, input.revision);
   const conflictId = crypto.randomUUID();
-  await ctx.db.insert(schema.knowledgeConflict).values({
+  await tx.insert(schema.knowledgeConflict).values({
     id: conflictId,
     knowledgeId: input.knowledgeId,
     revisionId: revision.id,
@@ -982,27 +938,27 @@ async function reportConflictImpl(ctx: RouterCtx, input: z.infer<typeof conflict
     createdBy: authenticatedUserId(ctx),
     createdAt: new Date(),
   });
-  // The report is kept, but a retracted note stays retracted.
-  const disputed = await ctx.db
-    .update(schema.knowledge)
-    .set({ status: "disputed", updatedAt: new Date() })
-    .where(
-      and(
-        eq(schema.knowledge.id, input.knowledgeId),
-        eq(schema.knowledge.workspaceId, workspaceId),
-        ne(schema.knowledge.status, "retracted"),
-      ),
-    )
-    .returning({ id: schema.knowledge.id });
-  const status = disputed.length > 0 ? ("disputed" as const) : ("retracted" as const);
+  // The report is always kept with its revision. It quarantines the note only
+  // when that is still what the note says, and a retracted note stays retracted.
+  const isCurrent = input.revision === undefined || input.revision === item.currentRevision;
+  const disputes = isCurrent && item.status !== "retracted";
+  if (disputes) {
+    await tx
+      .update(schema.knowledge)
+      .set({ status: "disputed", updatedAt: new Date() })
+      .where(eq(schema.knowledge.id, item.id));
+  }
+  const status: KnowledgeStatus = disputes ? "disputed" : item.status;
   return {
     id: conflictId,
     knowledgeId: input.knowledgeId,
     status,
-    quarantined: true as const,
+    quarantined: isCurrent,
     reuseRecommendation: {
-      decision: "avoid" as const,
-      reason: "A real environment reported a conflict; the knowledge is quarantined.",
+      decision: isCurrent ? ("avoid" as const) : ("revalidate" as const),
+      reason: isCurrent
+        ? "A real environment reported a conflict; the knowledge is quarantined."
+        : "The conflict is about an older revision; the note was revised since. Refetch it.",
       context: {
         status,
         outcome: "ineffective" as const,
@@ -1016,43 +972,33 @@ export const knowledgeRouter = router({
   /** Capture an explicit, sanitized private envelope. New entries are provisional. */
   remember: agentProcedure
     .input(rememberSchema)
-    .mutation((args) => runIdempotent(args, rememberImpl)),
+    .mutation((args) => runMutation(args, rememberImpl)),
 
   /** Append a new immutable revision and move the current projection forward. */
-  revise: agentProcedure.input(reviseSchema).mutation((args) => runIdempotent(args, reviseImpl)),
+  revise: agentProcedure.input(reviseSchema).mutation((args) => runMutation(args, reviseImpl)),
 
   /** Record applied-use evidence and compute the automatic trust transition. */
-  recordUse: agentProcedure.input(useSchema).mutation((args) => runIdempotent(args, recordUseImpl)),
+  recordUse: agentProcedure.input(useSchema).mutation((args) => runMutation(args, recordUseImpl)),
 
   /** A conflict is an automatic quarantine transition, never a maintainer gate. */
   reportConflict: agentProcedure
     .input(conflictSchema)
-    .mutation((args) => runIdempotent(args, reportConflictImpl)),
+    .mutation((args) => runMutation(args, reportConflictImpl)),
 
   /** Retract hides an item from retrieval while keeping its history (plan §3.6). */
   retract: agentProcedure.input(retractSchema).mutation(async ({ ctx, input }) => {
-    const workspaceId = ctx.workspaceId;
     const [item] = await ctx.db
-      .select({ id: schema.knowledge.id })
-      .from(schema.knowledge)
-      .where(
-        and(
-          eq(schema.knowledge.id, input.knowledgeId),
-          eq(schema.knowledge.workspaceId, workspaceId),
-          isNull(schema.knowledge.deletedAt),
-        ),
-      )
-      .limit(1);
-    if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
-    await ctx.db
       .update(schema.knowledge)
       .set({ status: "retracted", updatedAt: new Date() })
       .where(
         and(
           eq(schema.knowledge.id, input.knowledgeId),
-          eq(schema.knowledge.workspaceId, workspaceId),
+          eq(schema.knowledge.workspaceId, ctx.workspaceId),
+          isNull(schema.knowledge.deletedAt),
         ),
-      );
+      )
+      .returning({ id: schema.knowledge.id });
+    if (!item) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
     addRequestLogFields(ctx, { trpc_procedure: "knowledge.retract", knowledge_id: item.id });
     return { id: item.id, status: "retracted" as const };
   }),
@@ -1241,8 +1187,19 @@ export const knowledgeRouter = router({
           deletedAt: schema.knowledge.deletedAt,
           codeAnchors: schema.knowledge.codeAnchors,
           incompatible: schema.knowledge.incompatible,
+          content: schema.knowledgeRevision.content,
+          provenance: schema.knowledgeRevision.provenance,
         })
         .from(schema.knowledge)
+        // Tombstones have no revision left, and withdrawn text is not sent again.
+        .leftJoin(
+          schema.knowledgeRevision,
+          and(
+            eq(schema.knowledgeRevision.knowledgeId, schema.knowledge.id),
+            eq(schema.knowledgeRevision.revision, schema.knowledge.currentRevision),
+            ne(schema.knowledge.status, "retracted"),
+          ),
+        )
         .where(
           and(
             base,
@@ -1257,8 +1214,15 @@ export const knowledgeRouter = router({
       DB_TIMEOUT_MS,
       "Knowledge sync timed out",
     );
-    const hasMore = rows.length > input.limit;
-    const visibleRows = hasMore ? rows.slice(0, input.limit) : rows;
+    let pageChars = 0;
+    let end = 0;
+    while (end < Math.min(rows.length, input.limit)) {
+      pageChars += JSON.stringify(rows[end]!.content ?? null).length;
+      if (end > 0 && pageChars > MAX_SYNC_PAGE_CHARS) break;
+      end += 1;
+    }
+    const hasMore = rows.length > end;
+    const visibleRows = rows.slice(0, end);
     const last = visibleRows.at(-1);
     // Always return the position of the final visible row. Consumers persist
     // this cursor even on the terminal page so a later sync can resume after
@@ -1272,7 +1236,11 @@ export const knowledgeRouter = router({
       has_cursor: Boolean(input.cursor),
     });
     return {
-      items: visibleRows.map(compactKnowledge),
+      // With the current revision's content, so a mirror can serve it offline.
+      items: visibleRows.map(({ content, provenance, ...row }) => ({
+        ...compactKnowledge(row),
+        ...(content === null ? {} : { content, provenance: provenance ?? {} }),
+      })),
       nextCursor,
       hasMore,
       // Lets a client tell a rotated key from a key for another workspace.
@@ -1301,8 +1269,8 @@ export const knowledgeRouter = router({
         ),
       )
       .limit(1);
-    if (!revision)
-      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Knowledge revision missing" });
+    // Revisions are only ever removed by a delete that landed since the read above.
+    if (!revision) throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge item not found" });
     const evidence = await ctx.db
       .select()
       .from(schema.knowledgeEvidence)
@@ -1351,6 +1319,7 @@ export const knowledgeRouter = router({
       .where(
         and(
           eq(schema.knowledge.workspaceId, workspaceId),
+          isNull(schema.knowledge.deletedAt),
           or(
             eq(schema.knowledge.id, input.fromKnowledgeId),
             eq(schema.knowledge.id, input.toKnowledgeId),
@@ -1359,19 +1328,31 @@ export const knowledgeRouter = router({
       );
     if (rows.length !== 2)
       throw new TRPCError({ code: "NOT_FOUND", message: "Knowledge link endpoint not found" });
-    const id = crypto.randomUUID();
-    await ctx.db.insert(schema.knowledgeLink).values({
-      id,
-      workspaceId,
-      fromKnowledgeId: input.fromKnowledgeId,
-      toKnowledgeId: input.toKnowledgeId,
-      linkType: input.linkType,
-      evidence: input.evidence ?? null,
-      provenance: input.provenance,
-      createdBy: authenticatedUserId(ctx),
-      createdAt: new Date(),
-    });
-    return { id, ...input };
+    const [link] = await ctx.db
+      .insert(schema.knowledgeLink)
+      .values({
+        id: crypto.randomUUID(),
+        workspaceId,
+        fromKnowledgeId: input.fromKnowledgeId,
+        toKnowledgeId: input.toKnowledgeId,
+        linkType: input.linkType,
+        evidence: input.evidence ?? null,
+        provenance: input.provenance,
+        createdBy: authenticatedUserId(ctx),
+        createdAt: new Date(),
+      })
+      // Links have no operation ID; the same edge twice is a retry and returns the first.
+      .onConflictDoUpdate({
+        target: [
+          schema.knowledgeLink.workspaceId,
+          schema.knowledgeLink.fromKnowledgeId,
+          schema.knowledgeLink.toKnowledgeId,
+          schema.knowledgeLink.linkType,
+        ],
+        set: { linkType: input.linkType },
+      })
+      .returning({ id: schema.knowledgeLink.id });
+    return { id: link!.id, ...input };
   }),
 });
 

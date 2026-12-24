@@ -144,6 +144,13 @@ export async function provisionBenchmarkWorkspace(options: ProvisionOptions) {
       name: `Benchmark ${options.benchmarkId} repetition ${repetition}`,
     })),
   );
+  await db.insert(schema.workspaceMember).values(
+    Object.values(credentials.repetitions).map((value) => ({
+      workspaceId: value.workspaceId,
+      userId,
+      role: "owner" as const,
+    })),
+  );
   await db.insert(schema.apikey).values(
     Object.entries(credentials.repetitions).flatMap(([repetition, value]) =>
       value.workers.map((worker) => ({

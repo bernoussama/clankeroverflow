@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 
 const onboardingSource = readFileSync(new URL("./onboarding.tsx", import.meta.url), "utf8");
 describe("onboarding API key setup", () => {
-  it("creates keys through the Better Auth client plugin", () => {
-    expect(onboardingSource).toContain("authClient.apiKey.create");
-    expect(onboardingSource).not.toContain("trpc.apiKeys.create");
+  it("creates keys in the user's workspace", () => {
+    expect(onboardingSource).toContain("trpcClient.workspace.createKey");
+    expect(onboardingSource).not.toContain("authClient.apiKey.create");
   });
 
   it("uses the same streamlined MCP setup content as the dashboard", () => {

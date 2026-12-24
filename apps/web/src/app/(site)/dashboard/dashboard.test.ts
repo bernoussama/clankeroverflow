@@ -12,9 +12,11 @@ describe("dashboard API key UX", () => {
     expect(dashboardSource).toContain("invalidateQueries({ queryKey: apiKeysQueryKey })");
   });
 
-  it("loads and mutates keys through the Better Auth client plugin", () => {
+  it("creates keys in a workspace, and lists and deletes them through Better Auth", () => {
     expect(dashboardSource).toContain("authClient.apiKey.list");
-    expect(dashboardSource).toContain("authClient.apiKey.create");
+    // The Better Auth endpoint knows nothing about workspaces.
+    expect(dashboardSource).toContain("trpcClient.workspace.createKey");
+    expect(dashboardSource).not.toContain("authClient.apiKey.create");
     expect(dashboardSource).toContain("authClient.apiKey.delete");
     expect(dashboardSource).not.toContain("trpc.apiKeys");
     expect(dashboardSource).not.toContain("trpcClient.apiKeys");

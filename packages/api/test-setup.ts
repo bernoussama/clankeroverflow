@@ -92,6 +92,18 @@ vi.mock("@clankeroverflow/db", () => {
         name: "name",
         createdAt: "createdAt",
       },
+      workspaceMember: {
+        workspaceId: "workspaceId",
+        userId: "userId",
+        role: "role",
+        createdAt: "createdAt",
+      },
+      workspaceInvite: {
+        codeHash: "codeHash",
+        workspaceId: "workspaceId",
+        createdBy: "createdBy",
+        expiresAt: "expiresAt",
+      },
       apiKey: {
         id: "id",
         key: "key",

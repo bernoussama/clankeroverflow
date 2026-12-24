@@ -11,6 +11,7 @@ import Loader from "@/components/loader";
 import { Input } from "@/components/ui/input";
 import { createdApiKeySchema, type CreatedApiKey } from "@/lib/api-key-client";
 import { authClient } from "@/lib/auth-client";
+import { trpcClient } from "@/utils/trpc";
 
 type CopyTarget = "key";
 
@@ -23,11 +24,7 @@ export default function Onboarding() {
 
   const createMutation = useMutation({
     mutationFn: async ({ name }: { name: string }) =>
-      createdApiKeySchema.parse(
-        await authClient.apiKey.create({
-          name,
-        }),
-      ),
+      createdApiKeySchema.parse(await trpcClient.workspace.createKey.mutate({ name })),
     onSuccess: (data) => {
       setCreatedKey(data);
       toast.success("API key created");

@@ -139,7 +139,7 @@ describe("api context auth forwarding", () => {
     });
     // Better Auth strips unknown columns, so the binding comes from the table.
     const rows: Record<string, unknown> = { limit: async () => [{ workspaceId: "ws_1" }] };
-    for (const step of ["from", "where"]) rows[step] = () => rows;
+    for (const step of ["from", "innerJoin", "where"]) rows[step] = () => rows;
     const context = {
       req: {
         raw: new Request("http://localhost/trpc/healthCheck", {

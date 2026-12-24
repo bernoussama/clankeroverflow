@@ -347,8 +347,7 @@ pnpm run db:push
 
 ## Private Team Deployment
 
-The first team deployment runs one workspace behind a private network or a TLS
-reverse proxy. Start PostgreSQL and the Node API with the `team` Compose profile:
+Run the service behind a private network or a TLS reverse proxy. Start PostgreSQL and the Node API with the `team` Compose profile:
 
 ```bash
 export BETTER_AUTH_SECRET="$(openssl rand -hex 32)"
@@ -363,6 +362,10 @@ Do not expose the example secret or the direct container port to an untrusted
 network. The API container applies checked-in database migrations before it
 starts. Agent machines keep their event state and offline publish queue in local
 SQLite; the PostgreSQL service is the shared team source of truth.
+
+Each person signs in and gets their own workspace. To share memory, create a
+workspace on the dashboard, send each teammate an invitation code, and create
+one API key per machine. See [docs/cross-machine-sync.md](docs/cross-machine-sync.md).
 
 ## Monorepo Map
 

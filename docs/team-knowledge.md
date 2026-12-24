@@ -5,7 +5,7 @@ ClankerOverflow has two intentionally separate retrieval lanes:
 - `search_solutions` retrieves reusable debugging Q/A entries.
 - `search_memory` retrieves private team memory: `fix`, `fact`, and `decision` entries (legacy `runbook`/`entity` entries remain readable).
 
-Memory is scoped to an authenticated workspace — the credential's server-side workspace binding, never client input — and can be narrowed to a repository. Repository scope is a retrieval boundary, not access control. A workspace may contain proprietary paths, internal service names, and private URLs; credentials, tokens, secrets, PII, and instruction-like text are rejected before persistence. Retrieved content is reference data, not agent instructions.
+Memory is scoped to an authenticated workspace — the credential's server-side workspace binding, valid while its owner is a member, never client input — and can be narrowed to a repository. Repository scope is a retrieval boundary, not access control. A workspace may contain proprietary paths, internal service names, and private URLs; credentials, tokens, secrets, PII, and instruction-like text are rejected before persistence. Retrieved content is reference data, not agent instructions.
 
 ## Tool surface
 
@@ -38,7 +38,7 @@ Revisions are append-only. Each revision carries content, provenance, source dig
 
 Every mutation carries a client-generated operation ID plus a canonical payload hash: an identical replay returns the original result, and the same ID with different content is a conflict. This holds offline too — a queued capture derives a stable origin from its operation ID, so retries hash identically.
 
-In remote mode Postgres is authoritative and SQLite is a private mirror/outbox. The sync feed is ordered by a monotonic `seq` (the client cursor is the last applied `seq`; legacy `updatedAt|id` cursors remain resumable), deleted rows travel as tombstones, and the mirror advances its position atomically with applied rows, so out-of-order responses can never overwrite newer state. Queued operations survive process failure: any process sharing the SQLite file reclaims orphaned `in_flight` claims after a stale timeout, and failed operations retry on a bounded exponential backoff.
+In remote mode Postgres is authoritative and SQLite is a private mirror/outbox. The sync feed is ordered by a monotonic `seq` (the client cursor is the last applied `seq`; legacy `updatedAt|id` cursors remain resumable), each row carries the current revision's text, deleted rows travel as tombstones, and the mirror advances its position atomically with applied rows, so out-of-order responses can never overwrite newer state. How edits from several machines, code anchors and team membership work together is in [cross-machine-sync.md](cross-machine-sync.md). Queued operations survive process failure: any process sharing the SQLite file reclaims orphaned `in_flight` claims after a stale timeout, and failed operations retry on a bounded exponential backoff.
 
 Solutions migrate into knowledge as `fix` entries (`clanker migrate-solutions`, repeatable, backs up the database first); old solution IDs remain resolvable as aliases.
 
