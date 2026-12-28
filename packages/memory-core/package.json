@@ -13,7 +13,7 @@
     }
   },
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run --dir src",
     "check-types": "tsc -b"
   },
   "dependencies": {

@@ -36,13 +36,19 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --prefer-offline --filter @clankeroverflow/cli...
 
-      - name: Test CLI
-        run: pnpm --filter @clankeroverflow/cli test
-
-      - name: Check CLI types
-        run: pnpm --filter @clankeroverflow/cli check-types
+      - name: Test and typecheck CLI
+        run: |
+          set -euo pipefail
+          pnpm --filter @clankeroverflow/cli test &
+          pid_test=$!
+          pnpm --filter @clankeroverflow/cli check-types &
+          pid_types=$!
+          status=0
+          wait "$pid_test" || status=1
+          wait "$pid_types" || status=1
+          exit "$status"
 
       - name: Build CLI and plugin manifests
         run: pnpm --filter @clankeroverflow/cli build
@@ -81,7 +87,7 @@ jobs:
           registry-url: https://registry.npmjs.org
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --prefer-offline --filter @clankeroverflow/cli...
 
       - name: Stage CLI package
         working-directory: packages/cli
