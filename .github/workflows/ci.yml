@@ -7,16 +7,135 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  detect-changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      postgres: ${{ steps.filter.outputs.postgres }}
+    steps:
+      - name: Check changed paths
+        id: filter
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.issue.number,
+              per_page: 100,
+            });
+            const postgresPatterns = [
+              /^packages\/(db|api|auth|memory-core|cli|env|config)\//,
+              /^apps\/server\//,
+              /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|turbo\.json|tsconfig\.json)$/,
+              /^\.github\/workflows\/ci\.yml$/,
+            ];
+            const needsPostgres = files.some((f) =>
+              postgresPatterns.some((re) => re.test(f.filename)),
+            );
+            core.setOutput("postgres", String(needsPostgres));
+
   checks:
     name: Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Fetch base branch
+        run: git fetch --no-tags origin ${{ github.base_ref }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Cache Turborepo
+        uses: actions/cache@v4
+        with:
+          path: .turbo
+          key: turbo-checks-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            turbo-checks-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Format and lint
+        run: |
+          set -euo pipefail
+          pnpm run format:check &
+          pid_fmt=$!
+          pnpm run lint &
+          pid_lint=$!
+          status=0
+          wait "$pid_fmt" || status=1
+          wait "$pid_lint" || status=1
+          exit "$status"
+
+      - name: Check types and test (affected)
+        run: pnpm exec turbo run check-types test --concurrency=4 --filter=...[origin/${{ github.base_ref }}]
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Fetch base branch
+        run: git fetch --no-tags origin ${{ github.base_ref }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Cache Turborepo and Next.js
+        uses: actions/cache@v4
+        with:
+          path: |
+            .turbo
+            apps/web/.next/cache
+          key: turbo-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            turbo-build-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            turbo-build-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Build (affected)
+        env:
+          NEXT_PUBLIC_SERVER_URL: http://localhost:3000
+        run: pnpm exec turbo run build --filter=...[origin/${{ github.base_ref }}]
+
+  postgres-tests:
+    name: Postgres integration tests
+    needs: detect-changes
+    if: needs.detect-changes.outputs.postgres == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     services:
       postgres:
@@ -28,15 +147,13 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-interval 1s
+          --health-timeout 2s
+          --health-retries 20
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
-      - name: Fetch base branch
-        run: git fetch origin ${{ github.base_ref }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -49,24 +166,24 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: >-
+          pnpm install --frozen-lockfile --prefer-offline
+          --filter .
+          --filter @clankeroverflow/db...
+          --filter @clankeroverflow/api...
+          --filter @clankeroverflow/cli...
 
-      - name: Check formatting
-        run: pnpm run format:check
-
-      - name: Lint
-        run: pnpm run lint
-
-      - name: Check types (affected)
-        run: pnpm run check-types --filter=...[origin/${{ github.base_ref }}]
-      - name: Build (affected)
-        env:
-          NEXT_PUBLIC_SERVER_URL: http://localhost:3000
-        run: pnpm run build --filter=...[origin/${{ github.base_ref }}]
-      - name: Test (affected)
-        run: pnpm run test --filter=...[origin/${{ github.base_ref }}]
       - name: Test sync and storage against Postgres
         run: |
-          pnpm --filter @clankeroverflow/db run test:integration
-          pnpm --filter @clankeroverflow/api run test:contract
-          pnpm --filter @clankeroverflow/cli run test:sync
+          set -euo pipefail
+          pnpm --filter @clankeroverflow/db run test:integration &
+          pid_db=$!
+          pnpm --filter @clankeroverflow/api run test:contract &
+          pid_api=$!
+          pnpm --filter @clankeroverflow/cli run test:sync &
+          pid_cli=$!
+          status=0
+          wait "$pid_db" || status=1
+          wait "$pid_api" || status=1
+          wait "$pid_cli" || status=1
+          exit "$status"
